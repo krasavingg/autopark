@@ -19,7 +19,7 @@ function syncAudio(){
     button.setAttribute('aria-pressed',String(audioPrefs[button.dataset.audio]));
   }
   if(!audioCtx)return;
-  musicGain.gain.setTargetAtTime(audioPrefs.music ? .30 : 0,audioCtx.currentTime,.025);
+  musicGain.gain.setTargetAtTime(audioPrefs.music ? .21 : 0,audioCtx.currentTime,.025);
   fxGain.gain.setTargetAtTime(audioPrefs.sound ? .52 : 0,audioCtx.currentTime,.012);
 }
 function unlockAudio(){

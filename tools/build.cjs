@@ -9,7 +9,7 @@ const base64=file=>fs.readFileSync(file).toString('base64');
 const art=files('art',base64);
 const icons=files('icons',file=>read(file).trim());
 const styles=Object.entries(art).map(([name,data])=>'--'+name+':url(data:image/webp;base64,'+data+');').join('\n');
-const js=['audio','ui','game'].map(name=>read('src/'+name+'.js')).join('\n')
+const js=['audio','ui','economy','match','effects','game'].map(name=>read('src/'+name+'.js')).join('\n')
   .replace('/* AUDIO_DATA */{}',()=>JSON.stringify(files('audio',base64)))
   .replace('/* ICON_DATA */{}',()=>JSON.stringify(icons));
 const html=read('src/index.html')

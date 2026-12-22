@@ -13,11 +13,11 @@
 <section class="stats" id="stats"></section><div class="roundrail" id="rail"></div>
 <section id="tutorial" class="tutorial" hidden></section>
 <div class="layout"><div class="left">
-<section class="panel field-panel"><div class="panel-head"><h2 id="fieldTitle">Поле боя</h2><span id="fieldHint"></span><div class="field-actions"><button id="enemyBtn" aria-label="Посмотреть противника">Противник</button><button id="synergyBtn" aria-label="Синергии взвода">Синергии 0</button></div></div><div class="arena-frame"><div class="active-strip" id="activeStrip"></div><div class="stage"><div id="arena" class="arena"></div>
+<section class="panel field-panel"><nav id="fields" aria-label="Поля боя" hidden></nav><div class="panel-head"><h2 id="fieldTitle">Поле боя</h2><span id="fieldHint"></span><div class="field-actions"><button id="enemyBtn" aria-label="Посмотреть противника">Противник</button><button id="synergyBtn" aria-label="Синергии взвода">Синергии 0</button></div></div><div class="arena-frame"><div class="active-strip" id="activeStrip"></div><div class="stage"><div id="arena" class="arena"></div>
 <section class="panel shop-panel" id="shopPanel"><div class="panel-head"><h2>Магазин</h2><div class="shop-heading-actions"><button id="shopStatus" aria-label="Шансы выпадения техники"></button><button id="closeShopBtn" aria-label="Закрыть магазин"></button></div></div><div class="shop" id="shop"></div></section>
 </div><div class="bench-head"><span>Резерв</span><span id="benchCount"></span></div><div class="bench" id="bench"></div><div class="sell-area" id="selectedInfo"></div></div></section>
 
-<div id="battleControls" class="battle-controls"></div>
+<button id="backToField" class="primary">Вернуться на своё поле</button><div id="battleControls" class="battle-controls"></div>
 </div><aside class="right">
 <section class="panel synergy-panel" id="synergyPanel"><div class="panel-head"><h2>Синергии взвода</h2><span id="activeCount"></span></div><div class="side-content" id="synergies"></div></section>
 <section class="panel enemy-panel" id="enemyPanel"><div class="panel-head"><h2 id="enemyTitle">Противник</h2><span id="enemyThreat"></span></div><div class="side-content" id="enemyInfo"></div></section>
