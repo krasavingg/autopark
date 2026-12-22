@@ -146,6 +146,35 @@ nav button{min-height:50px;font-size:11px;gap:3px}nav button svg{width:21px;heig
 .art{width:43px;height:43px}
 }
 @media(max-height:650px) and (max-width:700px){#world{height:27%;min-height:110px}#mapTask{display:none}header{height:51px}#actions{padding:7px 12px 10px}.head p{display:none}#content{padding-top:10px}.ordmeta{margin-top:6px}nav button{min-height:42px}}
+/* First-run coaching and progressive navigation */
+[hidden]{display:none!important}
+.lesson{max-width:480px;margin:auto}
+.lessonLabel{color:var(--gold);font-size:12px;font-weight:750;letter-spacing:1px;text-transform:uppercase}
+.lesson h2{margin:12px 0 6px;font-size:25px;line-height:1.15}
+.lesson>p,.coach p{font-size:15px;line-height:1.45;color:#c3d5df;margin:0 0 14px}
+.lesson .order{cursor:default}
+.lesson .order:active{transform:none}
+.lesson .card{margin-top:12px}
+.lesson .fare{display:grid;grid-template-columns:1fr auto;gap:7px 12px;font-size:15px}
+.lesson .fare b{text-align:right}
+.coach{margin:0 0 15px;border:1px solid #536054;border-left:3px solid var(--gold);padding:12px 14px;border-radius:12px;background:#213233}
+.coach p{margin:5px 0 10px;font-size:14px}
+.riskLine{display:block;color:#ffad98;font-weight:700;font-size:14px;padding:7px 0 0;text-align:left}
+.lesson .skip{color:#b9c9d4;padding:9px 0 9px 8px;font-size:13px}
+#actions .primary{white-space:normal}
+#app.training #world{height:auto;pointer-events:none}
+#app.training #content{display:flex;flex-direction:column}
+#app.training .lesson{width:100%}
+@media(max-width:700px){
+ #app.training #world{height:31%;min-height:100px}
+ .lesson h2{font-size:22px;margin-top:8px}
+ .lesson>p{font-size:14px;margin-bottom:10px}
+ .lesson .card{padding:10px;margin:9px 0}
+ .lesson .fare{font-size:14px;gap:4px 10px}
+}
+@media(max-height:660px) and (max-width:700px){
+ #app.training #world{height:22%;min-height:75px}
+}
 </style>
 </head>
 <body>
@@ -240,12 +269,15 @@ function dateKey(){let d=new Date();return [d.getFullYear(),d.getMonth()+1,d.get
 function daily(){return {date:dateKey(),done:0,boxes:0,combined:0,claimed:[false,false,false],earned:0}}
 function newTruck(m,id){return {m,id,hp:100,trip:null,runs:0,total:0}}
 function init(){
-return {cash:12000,xp:0,risk:0,rep:0,trucks:[newTruck(0,1)],build:[0,0,0,0,0,0],orders:[],serial:0,log:[],day:daily(),income:0,spent:0,delivered:0,checks:0,packs:0,puzzle:null,ach:[],first:true,refresh:0,sound:true}
+return {cash:12000,xp:0,risk:0,rep:0,trucks:[newTruck(0,1)],build:[0,0,0,0,0,0],orders:[],serial:0,log:[],day:daily(),income:0,spent:0,delivered:0,checks:0,packs:0,puzzle:null,ach:[],intro:{step:0,seen:[],all:false},first:true,refresh:0,sound:true}
 }
 let storageOK=true,G=init();
 try{let raw=localStorage.getItem(KEY);if(raw)G=JSON.parse(raw);else if(EMBED)G=EMBED}catch(e){storageOK=false;if(EMBED)G=EMBED}
 if(EMBED&&(!G.savedAt||EMBED.savedAt>G.savedAt))G=EMBED;
+// Training on an existing company uses a throwaway state.
+let practice=null;
 function save(){
+ if(practice)return;
  G.savedAt=now();
  try{localStorage.setItem(KEY,JSON.stringify(G));storageOK=true}catch(e){storageOK=false}
 }
@@ -278,10 +310,16 @@ function replenish(){
  while(G.orders.filter(o=>!o.grey).length<6)G.orders.push(randomOrder(false,G.orders.filter(o=>!o.grey&&o.weight<=350).length<2));
  while(G.orders.filter(o=>o.grey).length<2)G.orders.push(randomOrder(true,true))
 }
-if(!G.orders.length){
+function seedOrders(){
  G.orders=[makeOrder(0,1,400,3500),makeOrder(2,2,300,2900),makeOrder(1,3,550,4300),makeOrder(3,5,350,3200),makeOrder(4,4,250,2650),makeOrder(7,6,600,3350),makeOrder(8,7,500,7900,true),makeOrder(8,8,300,6300,true)];
 }
-if(G.first)selected=[G.orders[0].id];
+if(!G.orders.length)seedOrders();
+// Keep all previously available sections in established 0.1 saves.
+if(!G.intro){
+ const played=!G.first||G.delivered||G.packs||G.trucks.length>1||G.build.some(Boolean);
+ G.intro=played?{step:6,all:true,seen:[],offer:true}:{step:0,all:false,seen:[]};
+ if(!played){G.serial=0;seedOrders()}
+}
 function dist(a,b){return Math.abs(towns[a][1]-towns[b][1])+Math.abs(towns[a][2]-towns[b][2])}
 function picks(){return selected.map(id=>G.orders.find(o=>o.id===id)).filter(Boolean)}
 function routePrice(orders,t=activeTruck(),mode=longMode){
@@ -327,15 +365,20 @@ function optimize(){
  toast(old===cost?'Маршрут уже оптимальный':'Сэкономлено '+(old-cost)*3+' км');render(true)
 }
 function moveStop(i){if(i>0){[selected[i-1],selected[i]]=[selected[i],selected[i-1]];render(true)}}
-function dispatch(){
+function dispatch(confirmed=false){
  if(valid())return toast(valid());
  let t=activeTruck(),orders=picks(),q=routePrice(orders,t);
+ if(q.grey&&!confirmed)return confirmGrey(q);
+ if(teaching()){
+   q.seconds=G.intro.step===1?7:10;
+   G.intro.step=G.intro.step===1?2:5;
+ }
  let totalRisk=q.grey?q.risk:G.risk;
  let audit=q.grey&&Math.random()*100<chance(totalRisk);
  let fine=audit?Math.round(q.revenue*(.78+Math.random()*.52)):0;
  let start=now();
  let trip={...q,orders,start,end:start+q.seconds*1000,fine,mode:longMode,bonus:0};
- t.trip=trip;
+ t.trip=trip;staticDirty=true;
  addLog('Расходы на рейс №'+t.id,-q.cost);
  G.risk=q.risk;
  G.orders=G.orders.filter(o=>!selected.includes(o.id));
@@ -358,6 +401,11 @@ function finishTrips(){
  G.xp+=count*14+(count>1?8:0)+(q.mode?12:0);
  G.delivered+=count;G.day.done+=count;if(count>1)G.day.combined++;
  t.hp=Math.max(0,t.hp-q.wear);t.total+=q.profit+q.bonus-actualFine;t.runs++;t.trip=null;
+ if(teaching()){
+   G.intro.receipt={revenue:q.revenue,cost:q.cost,profit:q.profit};
+   if(G.intro.step===5)G.intro.step=6;
+   else G.intro.step=3;
+ }
  completed.push({t,q,actualFine});
  }
  return completed;
@@ -371,8 +419,8 @@ function tick(silent=false){
  let net=completed.reduce((a,x)=>a+x.q.profit+x.q.bonus-x.actualFine,0);
  let fine=completed.reduce((a,x)=>a+x.actualFine,0);
  beep(600);beep(830,.13);
- if(!silent)toast((fine?'Проверка! Штраф '+fmt(fine)+' · ':'Рейс завершён · ')+(net>=0?'+':'')+fmt(net)+(level()>oldLevel?' · Новый уровень!':''));
- if(silent||fine){
+ if(!silent&&!G.intro.receipt)toast((fine?'Проверка! Штраф '+fmt(fine)+' · ':'Рейс завершён · ')+(net>=0?'+':'')+fmt(net)+(level()>oldLevel?' · Новый уровень!':''));
+ if((silent||fine)&&!G.intro.receipt){
  let details=completed.map(({t,q,actualFine})=>`<div class="card"><strong>${truckName(t)}</strong><p>${q.orders.length} заказа в рейсе · ${q.units*3} км</p><div class="between"><span>Выручка</span><b class="good">${fmt(q.revenue+q.bonus)}</b></div><div class="between"><span>Расходы</span><span>${fmt(q.cost)}</span></div>${actualFine?`<div class="between bad"><span>Штраф за серый груз</span><b>${fmt(actualFine)}</b></div>`:''}</div>`).join('');
  if(!modalType)openModal(fine?'Проверка компании':'С возвращением!',`<p>${fine?'Инспекция обнаружила неофициальный контракт. Штраф уже удержан.':'Пока тебя не было, водители завершили назначенные рейсы.'}</p>${details}<div class="between"><b>Итог</b><h2 class="${net>=0?'good':'bad'}">${fmt(net)}</h2></div><button class="primary" onclick="closeModal()">Продолжить</button>`,'report');
  }
@@ -383,7 +431,10 @@ function refreshOrders(){
  if(now()<G.refresh)return toast('Новые предложения через '+sec((G.refresh-now())/1000));
  G.orders=[];selected=[];replenish();G.refresh=now()+30000;save();render();toast('Биржа обновлена')
 }
-function go(k){tab=k;expanded=false;selected=selected.filter(id=>G.orders.some(o=>o.id===id));render();beep(380)}
+function go(k){
+ if(!available(k))return;
+ if(k!=='orders'&&!G.intro.seen.includes(k)){G.intro.seen.push(k);save()}
+ tab=k;expanded=false;selected=selected.filter(id=>G.orders.some(o=>o.id===id));render();beep(380)}
 function buyTruck(i){
  let m=models[i];
  if(level()<m.unlock)return toast('Требуется уровень '+m.unlock);
@@ -436,20 +487,163 @@ function truckArt(m){
  return `<svg viewBox="0 0 145 80" width="120" height="68"><ellipse cx="73" cy="62" rx="63" ry="11" fill="#080f1644"/><path d="M8 17L77 13 99 23 99 52 28 59 8 49Z" fill="#8597a1"/><path d="M8 17L77 13 99 23 28 29Z" fill="#eef2ed"/><path d="M28 29L99 23 99 52 28 59Z" fill="#b9c9cc"/><path d="M31 33l65-5v5l-65 5z" fill="${m.color}"/><path d="M9 18l18 11v29L9 48z" fill="#718b98"/><path d="M34 55L126 47 135 57 42 67Z" fill="#26353d"/><path d="M100 27L120 25 134 43 135 57 100 61Z" fill="${m.color}"/><path d="M104 30l14-1 10 13-24 2z" fill="#273f52"/><path d="M123 30l10 12 4 7-6-6z" fill="#91bfc9"/><path d="M102 47l27-2m-26 5 5-.5" stroke="#fff" stroke-opacity=".6" stroke-width="2"/><path d="M128 50h7v5h-7z" fill="#fff1bc"/><path d="M32 58l67-6" stroke="#3b4952" stroke-width="3"/>${[43,78,115].map(x=>`<circle cx="${x}" cy="${66-x*.06}" r="8.5" fill="#101a22"/><circle cx="${x}" cy="${66-x*.06}" r="4.3" fill="#8195a3"/><circle cx="${x}" cy="${66-x*.06}" r="2" fill="#33444f"/>`).join('')}</svg>`
 }
 function head(title,sub,extra=''){return `<div class="head"><div class="between"><h2>${title}</h2>${extra}</div>${sub?`<p>${sub}</p>`:''}</div>`}
+
+// Guided trips share the real dispatch, ledger and settlement code.
+const unlocks=[
+ [2,'warehouse','Склад','Пока фургон в пути, заполни кузов на складе. За каждую сборку получишь деньги и опыт.','Попробовать погрузку'],
+ [3,'fleet','Автопарк','Каждый рейс изнашивает машину. Когда ресурс упадёт ниже 15%, понадобится ремонт. Здесь же можно купить второй фургон.','Осмотреть фургон'],
+ [4,'base','База','Чтобы купить вторую машину, расширь стоянку. Другие постройки снижают расходы и ускоряют рейсы.','Посмотреть улучшения'],
+ [5,'shift','Смены','Заказы и погрузки уже засчитаны. Открой задания и забери доступные премии до полуночи.','Проверить задания'],
+ [6,'grey','Серые заказы','За них платят больше. У первого серого рейса с одним таким грузом вероятность штрафа — 6%. Можно всю игру возить обычные заказы без штрафов.','Как устроены штрафы'],
+ [7,'company','Бизнес','В журнале видно, на что ушли деньги. За выполненные достижения можно забрать премии.','Открыть журнал']
+];
+function teaching(){return G.intro.step<6||!!G.intro.receipt}
+function runs(){return G.trucks.reduce((s,t)=>s+t.runs,0)}
+function available(k){
+ if(k==='orders')return true;
+ if(teaching())return false;
+ const item=unlocks.find(x=>x[1]===k);
+ return G.intro.all||!!item&&runs()>=item[0]
+}
+function restoreLesson(){
+ if(!teaching())return;
+ const s=G.intro.step;
+ selected=[];
+ if(s===1)selected=[G.orders[0].id];
+ if((s===3&&!G.intro.receipt)||s===4)selected=[G.orders.find(o=>o.type===2).id];
+ if(s===4)selected.unshift(G.orders.find(o=>o.type===4).id);
+}
+restoreLesson();
+function startPractice(){
+ if(practice)return;
+ practice={G,tab,selected,truckId,filter,longMode,part,cam,expanded};
+ const sound=G.sound;
+ G=init();G.sound=sound;seedOrders();selected=[];truckId=1;filter='all';longMode=0;part=0;
+ closeModal();resetCamera();go('orders')
+}
+function endPractice(){
+ if(!practice)return;
+ ({G,tab,selected,truckId,filter,longMode,part,cam,expanded}=practice);practice=null;
+ closeModal();staticDirty=true;tick(true);render();toast('Ты снова в своей компании')
+}
+function skipLessons(){
+ if(practice)return endPractice();
+ G.intro={step:6,all:true,seen:[]};G.first=false;
+ closeModal();selected=[];save();render()
+}
+function lessonNext(){
+ let a=G.intro;
+ if(a.receipt){
+   if(a.step===6&&practice)return endPractice();
+   delete a.receipt;
+ }else if(a.step===0)a.step=1;
+ else if(a.step===3)a.step=4;
+ else if(a.step===1||a.step===4)return dispatch();
+ else return;
+ restoreLesson();save();render();beep(490)
+}
+function tutorialCard(o){
+ return `<div class="card row"><div class="art">${cargoArt(o.type)}</div><div class="grow"><h3>${types[o.type][0]}</h3><span class="muted">${towns[o.dest][0]} · ${o.weight} кг</span></div><b class="good money">${fmt(o.pay)}</b></div>`
+}
+function settlement(q){
+ return `<div class="card fare"><span>Оплата клиента</span><b>${fmt(q.revenue)}</b><span>Расходы на рейс</span><b>−${fmt(q.cost)}</b><strong>Чистая прибыль</strong><b class="good">+${fmt(q.profit)}</b></div>`
+}
+function lessonView(){
+ const {step:s,receipt}=G.intro,t=activeTruck(),second=s>3||(s===3&&!receipt);
+ let title,note,body='',cta='';
+ if(receipt){
+   title=second?'Два груза доставлены':'Первый рейс оплачен';
+   note=second?'Ты сэкономил на обратной дороге. Теперь можешь выбирать заказы сам.':'Деньги уже на балансе. В следующий раз загрузим два заказа в один фургон.';
+   body=settlement(receipt);
+   cta=second?(practice?'Вернуться в свою компанию':'Открыть биржу'):'Попробовать догрузку';
+ }else if(t.trip){
+   title='Фургон в пути';
+   note='Расходы уже списаны. Клиент заплатит, когда машина вернётся на базу.';
+   body=tripBlock(t);
+ }else if(!s){
+   title='Отвези мебель на рынок';
+   note='У тебя есть фургон и 12 000 ₽. Клиент заплатит за доставку 3 500 ₽. Сначала возьми заказ.';
+   body=tutorialCard(G.orders[0]);cta='Взять заказ';
+ }else if(s===3){
+   const extra=G.orders.find(o=>o.type===4);
+   title='Возьми второй груз по пути';
+   note='Продукты уже в кузове. Осталось 450 кг свободного места. Текстиль весит 250 кг и едет на вокзал по пути в Северный.';
+   body=`<div class="between"><b>Продукты</b><span>300 / 750 кг</span></div>${bar(40)}${tutorialCard(extra)}`;
+   cta='Добавить текстиль';
+ }else{
+   const q=routePrice(picks());
+   title=second?'Один рейс, два клиента':'Отправь фургон';
+   note=second?'В кузове 550 из 750 кг. За оба груза получишь оплату, а на базу вернёшься один раз.':'База оплачивает поездку сразу. Вычти расходы из оплаты клиента — столько ты заработаешь.';
+   if(second){
+     const saving=picks().reduce((a,o)=>a+routePrice([o]).cost,0)-q.cost;
+     body=`<b class="good">Экономия на поездке ${fmt(saving)}</b>`;
+   }
+   body+=settlement(q);cta=second?'Доставить оба заказа':'Отправить в рейс';
+ }
+ $('content').innerHTML=`<div class="lesson"><div class="between"><span class="lessonLabel">${practice?'Тренировка':'Обучение'} · рейс ${second?2:1} из 2</span><button class="skip" onclick="skipLessons()">${practice?'Выйти':'Пропустить'}</button></div>${bar(receipt?(second?100:50):[8,22,36,60,74,88][s])}<h2>${title}</h2><p>${note}</p>${body}</div>`;
+ $('actions').innerHTML=cta?`<button class="primary" onclick="lessonNext()">${cta}</button>`:''
+}
+function dismissTip(k){
+ if(k==='practice')G.intro.offer=false;
+ else if(!G.intro.seen.includes(k))G.intro.seen.push(k);
+ save();render(true)
+}
+function openTip(k){
+ dismissTip(k);
+ if(k==='practice')return startPractice();
+ if(k==='grey')return riskHelp();
+ go(k)
+}
+function coaching(){
+ if(tab!=='orders')return '';
+ let tip=G.intro.offer?[0,'practice','Обучение доступно','Попробуй два коротких рейса в учебной компании. Твой баланс и автопарк сохранятся.','Пройти обучение']:
+   G.intro.all?null:unlocks.find(x=>x[0]===runs()&&!G.intro.seen.includes(x[1]));
+ if(!tip)return '';
+ const [,k,title,desc,action]=tip;
+ return `<aside class="coach"><div class="between"><strong class="gold">${k==='practice'?title:'Открыто · '+title}</strong><button aria-label="Закрыть подсказку" onclick="dismissTip('${k}')">${icon('close',18)}</button></div><p>${desc}</p><button class="secondary compact" onclick="openTip('${k}')">${action}</button></aside>`
+}
+function fineLabel(q){
+ return `Вероятность штрафа — ${chance(q.risk)}%`
+}
+function confirmGrey(q){
+ const min=Math.round(q.revenue*.78),max=Math.round(q.revenue*1.30);
+ openModal('Серый рейс',`<p class="bold">${fineLabel(q)}</p><p>Если налоговая обнаружит серый груз, ты заплатишь штраф и потеряешь до 5 очков репутации.</p>
+ <div class="card"><div class="between"><span>Без штрафа</span><b class="good money">+${fmt(q.profit)}</b></div>
+ <div class="sep"></div><div>Возможный штраф</div><b>${fmt(min)} — ${fmt(max)}</b>
+ <div style="margin-top:10px">Итог рейса при штрафе</div><b class="bad">от ${fmt(q.profit-max)} до ${fmt(q.profit-min)}</b></div>
+ <p class="small">Расчёт до ограничения штрафа. На балансе останется резерв до 1 000 ₽. Обычные рейсы проходят без штрафов.</p>
+ <button class="primary" onclick="closeModal();dispatch(true)">Подтвердить серый рейс</button>
+ <button class="secondary full" onclick="closeModal()">Вернуться к заказам</button>`,'grey')
+}
+
 function renderHud(){
- $('hud').innerHTML=`<button class="hudstat" onclick="go('company')"><small>Баланс</small><strong class="money">${fmt(G.cash)}</strong></button><button class="hudstat" onclick="go('company')"><small>Уровень ${level()}</small><div style="width:76px;margin-top:4px">${bar(G.xp%100)}</div></button><button class="hudstat" onclick="riskHelp()"><small>Риск проверки</small><strong class="${G.risk>60?'bad':G.risk?'gold':'good'}">${G.risk}<span style="font-size:11px;opacity:.7"> / 100</span></strong></button>`;
+ const guideMode=teaching();
+ $('app').classList.toggle('training',guideMode);
+ $('mapTask').hidden=!available('shift');
+ $('mapBottom').hidden=!available('fleet');
+ $('mapControls').hidden=guideMode;
+ $('nav').hidden=guideMode;
+ if(guideMode){
+   $('nav').innerHTML='';
+   $('hud').innerHTML=`<div class="hudstat"><small>${practice?'Учебный баланс':'Баланс'}</small><strong class="money">${fmt(G.cash)}</strong></div>`;
+   return
+ }
+ const balance=`<small>Баланс</small><strong class="money">${fmt(G.cash)}</strong>`;
+ $('hud').innerHTML=(available('company')?`<button class="hudstat" onclick="go('company')">${balance}</button>`:`<div class="hudstat">${balance}</div>`)
+ + (available('fleet')?`<div class="hudstat"><small>Уровень ${level()}</small><div style="width:76px;margin-top:4px">${bar(G.xp%100)}</div></div>`:'')
+ + (available('grey')?`<button class="hudstat" onclick="riskHelp()"><small>Серые рейсы</small><strong style="font-size:14px">${icon('shield',16)} Условия</strong></button>`:'');
  let i=G.day.claimed.indexOf(false),m=missions[i];
  $('mapTask').innerHTML=i<0?`<div class="good bold">${icon('check',16)} Все смены пройдены</div>`:`<div class="between"><span class="bold">${m[0]}</span><span class="gold small">${Math.min(G.day.done,m[2])}/${m[2]}</span></div><div class="small">${ready(i)?'Забрать '+fmt(m[5]):'Премия '+fmt(m[5])}</div>${bar((Math.min(G.day.done/m[2],1)+Math.min(G.day.boxes/m[3],1)+Math.min(G.day.combined/m[4],1))*100/3)}`;
- $('nav').innerHTML=[['orders','route','Биржа'],['fleet','truck','Автопарк'],['base','garage','База'],['warehouse','box','Склад'],['shift','tasks','Смены'],['company','chart','Бизнес']].map(([k,ic,name])=>`<button class="${tab===k?'active':''}" onclick="go('${k}')">${icon(ic,23)}${name}${(k==='shift'&&missions.some((m,i)=>ready(i)&&!G.day.claimed[i]))||(k==='company'&&achievements.some((a,i)=>a[1]()&&!G.ach.includes(i)))?'<i class="dot"></i>':''}</button>`).join('');
+ $('nav').innerHTML=[['orders','route','Биржа'],['fleet','truck','Автопарк'],['base','garage','База'],['warehouse','box','Склад'],['shift','tasks','Смены'],['company','chart','Бизнес']].filter(([k])=>available(k)).map(([k,ic,name])=>`<button class="${tab===k?'active':''}" onclick="go('${k}')">${icon(ic,23)}${name}${(k==='shift'&&missions.some((m,i)=>ready(i)&&!G.day.claimed[i]))||(k==='company'&&achievements.some((a,i)=>a[1]()&&!G.ach.includes(i)))?'<i class="dot"></i>':''}</button>`).join('');
 }
 function tripBlock(t){
  let q=t.trip;
- return `<div class="card"><div class="between"><div><h3>${truckName(t)}</h3><span class="small">${q.orders.map(o=>towns[o.dest][0]).join(' · ')}</span></div><span class="tag green" data-time="${t.id}"></span></div><div style="margin:12px 0"><div class="track"><i data-progress="${t.id}" style="background:var(--green)"></i></div></div><div class="between"><span class="small">${q.mode?'Дальний рейс':'Городская доставка'} · ${q.weight} кг</span><b class="good">+${fmt(q.profit+q.bonus)}</b></div>${q.grey?'<div class="small bad" style="margin-top:7px">Возможна проверка при доставке</div>':''}</div>`
+ return `<div class="card"><div class="between"><div><h3>${truckName(t)}</h3><span class="small">${q.orders.map(o=>towns[o.dest][0]).join(' · ')}</span></div><span class="tag green" data-time="${t.id}"></span></div><div style="margin:12px 0"><div class="track"><i data-progress="${t.id}" style="background:var(--green)"></i></div></div><div class="between"><span class="small">${q.mode?'Дальний рейс':'Городская доставка'} · ${q.weight} кг</span><b class="good">${q.grey?'Без штрафа ':''}+${fmt(q.profit+q.bonus)}</b></div>${q.grey?`<div class="small bad" style="margin-top:7px">${fineLabel(q)}</div>`:''}</div>`
 }
 function ordersView(){
  let t=activeTruck(),m=models[t.m],q=routePrice(picks(),t);
  let running=G.trucks.filter(t=>t.trip);
- let h=head('Биржа заказов',G.first?'Первый груз уже выбран. Добавь продукты по пути и отправляй машину.':'Собери подходящие грузы в один маршрут.',`<button class="iconbtn" onclick="refreshOrders()" title="Обновить биржу">${icon('refresh',18)}</button>`);
+ let h=head('Биржа заказов','Выбери грузы по весу. После выбора нажми «План рейса», чтобы изменить маршрут и время.',`<button class="iconbtn" onclick="refreshOrders()" title="Обновить биржу">${icon('refresh',18)}</button>`);
  if(G.trucks.length>1)h+=`<div class="row wrap" style="margin-bottom:12px">${G.trucks.map(x=>`<button class="secondary compact" style="${x.id===t.id?'border-color:var(--gold);color:var(--gold)':''}" onclick="switchTruck(${x.id})">${icon('truck',16)} №${x.id} ${x.trip?'· в пути':''}</button>`).join('')}</div>`;
  if(t.trip){
  h+=running.map(tripBlock).join('');
@@ -460,11 +654,11 @@ function ordersView(){
  h+=`<div class="between"><div class="row">${icon('truck',19)}<strong>${m.name}</strong></div><span class="small ${t.hp<25?'bad':''}">${t.hp}% ресурс</span></div><div style="margin:8px 0 4px">${bar(q.weight/m.cap*100)}</div><div class="between small"><span>Загрузка кузова</span><b style="color:#e5edf1">${q.weight} / ${m.cap} кг</b></div>`;
  if(t.hp<15)h+=`<button class="secondary full" style="margin-top:10px" onclick="repair(${t.id})">Ремонт · ${fmt(repairCost(t))}</button>`;
  }
- h+=`<div class="tabs">${[['all','Все'],['white','Обычные'],['grey','Серые']].map(([k,v])=>`<button class="${filter===k?'active':''}" onclick="filter='${k}';render(true)">${v}</button>`).join('')}</div>`;
+ if(available('grey'))h+=`<div class="tabs">${[['all','Все'],['white','Обычные'],['grey','Серые']].map(([k,v])=>`<button class="${filter===k?'active':''}" onclick="filter='${k}';render(true)">${v}</button>`).join('')}</div>`;
  if(filter==='grey')h+=`<div class="card shady"><div class="between"><b>Неофициальные перевозки</b><button onclick="riskHelp()">${icon('shield',18)}</button></div><p>Больше оплата, выше риск потерять прибыль при проверке.</p></div>`;
- h+=G.orders.filter(o=>filter==='all'||(filter==='grey')===o.grey).map(o=>{
+ h+=G.orders.filter(o=>(!o.grey||available('grey'))&&(filter==='all'||(filter==='grey')===o.grey)).slice(0,available('fleet')?G.orders.length:3).map(o=>{
  let on=selected.includes(o.id),num=selected.indexOf(o.id)+1;
- return `<button class="card order ${on?'selected':''} ${o.grey?'shady':''}" onclick="toggleOrder(${o.id})"><div class="row"><div class="art">${cargoArt(o.type)}</div><div class="grow"><h3>${types[o.type][0]}</h3><span class="small">${towns[o.dest][0]}</span></div><b class="amount money ${o.grey?'bad':'good'}">${fmt(o.pay)}</b></div><div class="ordmeta"><span>${icon('box',14)}${o.weight} кг</span><span>${icon('route',14)}${dist(0,o.dest)*3} км</span>${o.grey?'<span class="bad">+22 риска</span>':`<span>${icon('time',14)}${sec(routePrice([o],t,0).seconds)}</span>`}<span class="check">${on?num:''}</span></div></button>`
+ return `<button class="card order ${on?'selected':''} ${o.grey?'shady':''}" onclick="toggleOrder(${o.id})"><div class="row"><div class="art">${cargoArt(o.type)}</div><div class="grow"><h3>${types[o.type][0]}</h3><span class="small">${towns[o.dest][0]}</span></div><b class="amount money ${o.grey?'bad':'good'}">${fmt(o.pay)}</b></div><div class="ordmeta"><span>${icon('box',14)}${o.weight} кг</span><span>${icon('route',14)}${dist(0,o.dest)*3} км</span>${o.grey?'<span class="bad">Серый груз</span>':`<span>${icon('time',14)}${sec(routePrice([o],t,0).seconds)}</span>`}<span class="check">${on?num:''}</span></div></button>`
  }).join('');
  h+=`<p class="small" style="text-align:center;padding:6px">Все грузы отправляются с базы. Расстояние на карточке указано в одну сторону.</p>`;
  return h
@@ -475,7 +669,7 @@ function actionView(){
  if(t.trip)return `<button class="primary" onclick="go('warehouse')">${icon('box',19)} На склад · подработка</button>`;
  let q=routePrice(picks(),t),error=valid();
  if(!selected.length)return `<div class="between"><span class="muted">Выбери один или несколько грузов</span>${icon('route',20)}</div>`;
- return `<div class="between"><div><span class="small">Чистая прибыль</span><div class="money good" style="font-size:21px">+${fmt(q.profit)}</div></div><button class="secondary compact" onclick="routeModal()">${icon('route',16)} ${q.units*3} км · ${sec(q.seconds)}</button></div>${q.grey?`<div class="small bad">Проверка ${chance(q.risk)}% · риск после отправки ${q.risk}/100</div>`:''}<button class="primary" ${error?'disabled':''} onclick="dispatch()">${icon('truck',21)} ${error||'Отправить в рейс'}</button>`
+ return `<div class="between"><div><span class="small">${q.grey?'Прибыль без штрафа':'Чистая прибыль'}</span><div class="money good" style="font-size:21px">+${fmt(q.profit)}</div></div><button class="secondary compact" onclick="routeModal()">План рейса · ${sec(q.seconds)}</button></div>${q.grey?`<button class="riskLine" onclick="riskHelp()">${fineLabel(q)} ${icon('shield',16)}</button>`:''}<button class="primary" ${error?'disabled':''} onclick="dispatch()">${icon('truck',21)} ${error||(q.grey?'Посмотреть условия':'Отправить в рейс')}</button>`
 }
 function fleetView(){
  let h=head('Автопарк',`${G.trucks.length} из ${1+G.build[0]} мест занято · ${G.trucks.filter(t=>t.trip).length} в рейсе`);
@@ -497,7 +691,7 @@ function shiftView(){
  }).join('')+'<p class="small">Прогресс смен обновляется в полночь по местному времени. Деньги, опыт, машины и здания сохраняются. Забирай заработанные премии до конца дня.</p>'
 }
 function companyView(){
- return head('Моя компания','Сосновск · транспортные услуги')+`<div class="card"><div class="between"><h3>Уровень ${level()}</h3><b class="gold">${G.xp%100} / 100 XP</b></div><div style="margin:12px 0">${bar(G.xp%100)}</div><div class="statgrid"><div class="stat"><small>Выручка</small><b class="good">${fmt(G.income)}</b></div><div class="stat"><small>Все расходы</small><b>${fmt(G.spent)}</b></div><div class="stat"><small>Доставлено</small><b>${G.delivered}</b></div><div class="stat"><small>Репутация</small><b>${G.rep}</b></div></div><button class="secondary full" onclick="riskHelp()">${icon('shield',17)} Риск ${G.risk}/100 · штрафов ${G.checks}</button></div><div class="section">Достижения</div>`+achievements.map(([name,check,reward],i)=>`<div class="card between"><div class="grow"><b>${name}</b><div class="small">Премия ${fmt(reward)}</div></div>${G.ach.includes(i)?'<span class="good">'+icon('check')+'</span>':`<button class="secondary compact" ${check()?'':'disabled'} onclick="claimAch(${i})">${check()?'Забрать':icon('lock',16)}</button>`}</div>`).join('')+`<div class="section">Журнал операций</div>`+(G.log.length?G.log.map(e=>`<div class="between" style="padding:11px 0;border-bottom:1px solid #ffffff12"><div class="grow">${e.name}<div class="small">${new Date(e.at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</div></div><b class="money ${e.sum>=0?'good':'bad'}">${e.sum>0?'+':''}${fmt(e.sum)}</b></div>`).join(''):'<p class="small">Здесь появятся первые операции компании.</p>')
+ return head('Моя компания','Сосновск · транспортные услуги')+`<div class="card"><div class="between"><h3>Уровень ${level()}</h3><b class="gold">${G.xp%100} / 100 XP</b></div><div style="margin:12px 0">${bar(G.xp%100)}</div><div class="statgrid"><div class="stat"><small>Выручка</small><b class="good">${fmt(G.income)}</b></div><div class="stat"><small>Все расходы</small><b>${fmt(G.spent)}</b></div><div class="stat"><small>Доставлено</small><b>${G.delivered}</b></div><div class="stat"><small>Репутация</small><b>${G.rep}</b></div></div><button class="secondary full" onclick="riskHelp()">${icon('shield',17)} Серые заказы · штрафов ${G.checks}</button></div><div class="section">Достижения</div>`+achievements.map(([name,check,reward],i)=>`<div class="card between"><div class="grow"><b>${name}</b><div class="small">Премия ${fmt(reward)}</div></div>${G.ach.includes(i)?'<span class="good">'+icon('check')+'</span>':`<button class="secondary compact" ${check()?'':'disabled'} onclick="claimAch(${i})">${check()?'Забрать':icon('lock',16)}</button>`}</div>`).join('')+`<div class="section">Журнал операций</div>`+(G.log.length?G.log.map(e=>`<div class="between" style="padding:11px 0;border-bottom:1px solid #ffffff12"><div class="grow">${e.name}<div class="small">${new Date(e.at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</div></div><b class="money ${e.sum>=0?'good':'bad'}">${e.sum>0?'+':''}${fmt(e.sum)}</b></div>`).join(''):'<p class="small">Здесь появятся первые операции компании.</p>')
 }
 const colors=['#e3a343','#63acbe','#91b864','#d47e65','#a28ac7','#65b594','#d194a2','#7393cf','#d6ba68','#7bbaae','#b98b60','#689bbb'];
 function normalize(coords){let x=Math.min(...coords.map(p=>p[0])),y=Math.min(...coords.map(p=>p[1]));return coords.map(p=>[p[0]-x,p[1]-y])}
@@ -527,8 +721,35 @@ function boardCells(){
  let a=Array(24).fill(-1);G.puzzle.ps.forEach((p,i)=>{if(p.placed)p.placed.forEach(j=>a[j]=i)});return a
 }
 function puzzleReward(){return Math.max(450,1700+level()*150-G.puzzle.hints*250)}
+
+function firstLoad(){
+ const ps=[[0,1,6,7],[2,3,4,5,8,9,10,11],[12,13,14,15,18,19,20,21],[16,17,22,23]].map(original=>({
+   original,placed:null,shape:normalize(original.map(i=>[i%6,Math.floor(i/6)]))
+ }));
+ ps[2].shape=rotate(ps[2].shape);
+ return {ps,hints:0,lesson:true}
+}
+function loadingLesson(){
+ const parts=G.puzzle.ps;
+ part=parts.findIndex(p=>!p.placed);
+ const piece=parts[part],turn=piece.shape.some(([x,y])=>y>1);
+ const instructions=[
+   'Первый ящик уже выбран. Нажми на выделенный угол, чтобы поставить его в кузов.',
+   'Следующий груз займёт свободное место справа. Нажми на выделенную клетку.',
+   turn?'Длинный ящик не помещается по высоте. Поверни его.':'Теперь он помещается. Нажми на выделенный угол.',
+   'Остался один ящик. Положи его в правый нижний угол и получи оплату.'
+ ];
+ return head('Первая погрузка',instructions[part],`<b class="good money">+${fmt(puzzleReward())}</b>`)
+ +`<div class="row"><div class="part on">${shapeHTML(piece.shape,colors[part])}</div><b>Груз ${part+1} из 4</b></div>
+ <div id="board">${boardCells().map((v,i)=>{
+   const target=!turn&&i===piece.original[0],slot=!turn&&piece.original.includes(i);
+   const css=v>=0?'background:'+colors[v]:slot?'background:#634d2d;border-color:#ffc260':'';
+   return `<button aria-label="${target?'Поставить груз':'Клетка '+(i+1)}" ${target?`onclick="place(${i})"`:'disabled'} style="${css};opacity:1" class="cell ${v>=0?'filled':''}">${target?'<b class="gold" style="font-size:22px">+</b>':''}</button>`
+ }).join('')}</div>`+(turn?`<button class="primary" onclick="turnPart()">${icon('refresh')} Повернуть ящик</button>`:'')
+}
 function warehouseView(){
- if(!G.puzzle){G.puzzle=generatePuzzle();part=0;save()}
+ if(!G.puzzle){G.puzzle=!G.packs&&!G.intro.all?firstLoad():generatePuzzle();part=0;save()}
+ if(G.puzzle.lesson)return loadingLesson();
  let q=G.puzzle,a=boardCells();
  if(!q.ps[part]||q.ps[part].placed)part=q.ps.findIndex(p=>!p.placed);
  return head('Погрузка','Заполни весь кузов без зазоров.',`<span class="tag green">+${fmt(puzzleReward())}</span>`)+`<div class="between small"><span>Кузов 6 × 4</span><span>${24-a.filter(x=>x<0).length} / 24</span></div><div id="board">${a.map((v,i)=>`<button aria-label="Ячейка ${i+1}" class="cell ${v>=0?'filled':''}" ${v>=0?`style="background:${colors[v]}"`:''} onclick="place(${i})"></button>`).join('')}</div><div id="parts">${q.ps.map((p,i)=>`<button class="part ${part===i?'on':''} ${p.placed?'done':''}" onclick="selectPart(${i})">${shapeHTML(p.shape,colors[i])}</button>`).join('')}</div><div class="row" style="margin:12px 0"><button class="secondary grow" onclick="turnPart()">${icon('refresh',16)} Повернуть</button><button class="secondary grow" onclick="hint()">Подсказка</button></div><p class="small">Выбери фигуру и нажми на клетку для её верхнего левого угла. Нажми на установленную фигуру, чтобы убрать. Подсказка восстановит правильную раскладку для одной дополнительной фигуры.</p><div class="sep"></div><div class="between"><button class="secondary compact" onclick="resetPuzzle()">С начала</button><button class="secondary compact" onclick="go('orders')">К заказам</button></div>`
@@ -563,7 +784,8 @@ function render(keep=false){
  $('world').className=expanded?'expanded':tab==='orders'?'':'short';
  renderHud();
  let views={orders:ordersView,fleet:fleetView,base:baseView,warehouse:warehouseView,shift:shiftView,company:companyView};
- $('content').innerHTML=views[tab]();
+ if(teaching()){lessonView();$('content').scrollTop=0;updateTimers();return}
+ $('content').innerHTML=coaching()+views[tab]();
  $('actions').innerHTML=actionView();
  $('content').scrollTop=keep?scroll:0;
  let t=activeTruck();
@@ -585,13 +807,19 @@ $('overlay').onclick=e=>{if(e.target===$('overlay'))closeModal()};
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
 function routeModal(){
  let q=routePrice(picks());
- openModal('План рейса',`<p>Порядок доставки влияет на расстояние и расходы. Нажми на точку, чтобы передвинуть её раньше.</p><div class="routeLine"><span class="routechip">База</span>${picks().map((o,i)=>`<button class="routechip" onclick="moveStop(${i});routeModal()"><i>${i+1}</i>${towns[o.dest][0]}</button>`).join('')}<span class="routechip">База</span></div><button class="secondary full" onclick="optimize();routeModal()">Оптимизировать маршрут</button><div class="section">Длительность</div><div class="tabs">${['Город','30 минут','4 часа'].map((n,i)=>`<button class="${longMode===i?'active':''}" onclick="longMode=${i};render(true);routeModal()">${n}</button>`).join('')}</div><p>${longMode?'Водитель выполняет серию перевозок по этому маршруту, даже если ты закроешь игру.':'Короткий рейс по городу для активной игры.'}</p><div class="card"><div class="between"><span>Выручка</span><b>${fmt(q.revenue)}</b></div><div class="between"><span>Транспортные расходы</span><b>−${fmt(q.cost)}</b></div><div class="between"><span>Износ</span><b>${q.wear}%</b></div><div class="between"><span>Время</span><b>${sec(q.seconds)}</b></div>${q.grey?`<div class="between bad"><span>Шанс проверки</span><b>${chance(q.risk)}%</b></div>`:''}<div class="sep"></div><div class="between good"><b>Прибыль до штрафов</b><h3>${fmt(q.profit)}</h3></div></div><button class="primary" ${valid()?'disabled':''} onclick="closeModal();dispatch()">${valid()||'Отправить машину'}</button>`,'route')
+ openModal('План рейса',`<p>Порядок доставки влияет на расстояние и расходы. Нажми на точку, чтобы передвинуть её раньше.</p><div class="routeLine"><span class="routechip">База</span>${picks().map((o,i)=>`<button class="routechip" onclick="moveStop(${i});routeModal()"><i>${i+1}</i>${towns[o.dest][0]}</button>`).join('')}<span class="routechip">База</span></div><button class="secondary full" onclick="optimize();routeModal()">Оптимизировать маршрут</button><div class="section">Длительность</div><div class="tabs">${['Город','30 минут','4 часа'].map((n,i)=>`<button class="${longMode===i?'active':''}" onclick="longMode=${i};render(true);routeModal()">${n}</button>`).join('')}</div><p>${longMode?'Водитель выполняет серию перевозок по этому маршруту, даже если ты закроешь игру.':'Короткий рейс по городу для активной игры.'}</p><div class="card"><div class="between"><span>Выручка</span><b>${fmt(q.revenue)}</b></div><div class="between"><span>Транспортные расходы</span><b>−${fmt(q.cost)}</b></div><div class="between"><span>Износ</span><b>${q.wear}%</b></div><div class="between"><span>Время</span><b>${sec(q.seconds)}</b></div>${q.grey?`<div class="between bad"><span>${fineLabel(q)}</span></div>`:''}<div class="sep"></div><div class="between good"><b>${q.grey?'Прибыль без штрафа':'Чистая прибыль'}</b><h3>${fmt(q.profit)}</h3></div></div><button class="primary" ${valid()?'disabled':''} onclick="closeModal();dispatch()">${valid()||(q.grey?'Посмотреть условия':'Отправить машину')}</button>`,'route')
 }
 function riskHelp(){
- openModal('Серые контракты',`<div style="margin:20px 0" class="between"><strong>Внимание инспекции</strong><h2 class="bad">${G.risk} / 100</h2></div>${bar(G.risk,'var(--red)')}<p>Серые заказы приносят примерно вдвое больше денег. Каждый добавляет 22 пункта риска. Обычный рейс снижает показатель на 7.</p><p>Для рейса с серым грузом шанс проверки рассчитывается после добавления риска. При проверке штраф составит от 78 до 130% выручки рейса, а репутация снизится на 5.</p><div class="card"><div class="between"><span>Проверок со штрафом</span><b>${G.checks}</b></div><div class="between"><span>Следующий серый заказ</span><b class="bad">${chance(Math.min(100,G.risk+22))}% проверки</b></div></div><p class="small">Это вымышленная игровая экономика. При штрафе компания сохраняет небольшой резерв на продолжение работы.</p><button class="primary" onclick="closeModal()">Понятно</button>`)
+ const next=routePrice(picks());
+ const p=next.grey?chance(next.risk):chance(Math.min(100,G.risk+22));
+ openModal('Серые заказы',`<p>Налоговая может оштрафовать компанию за серый груз. В обычном рейсе вероятность штрафа — 0%.</p>
+ <div class="card"><small>${next.grey?'Выбранный рейс':'Если взять один серый заказ сейчас'}</small><h3 style="margin-top:6px;color:#ffad98">Вероятность штрафа — ${p}%</h3></div>
+ <p>Чем чаще возишь серые грузы, тем выше вероятность штрафа. Обычные рейсы постепенно её снижают.</p><p>Штраф составляет от 78 до 130% оплаты за весь рейс, включая обычные грузы. Расходы не возвращаются.</p>
+ <p>До отправки можно посмотреть возможный убыток и передумать.</p><button class="primary" onclick="closeModal()">Понятно</button>`)
 }
 function settings(){
- openModal('Настройки',`<p>Свой автопарк · Прототип 0.1</p><div class="card"><b class="${storageOK?'good':'gold'}">${storageOK?'Локальное сохранение активно':'Хранилище браузера недоступно'}</b><p>Прогресс хранится на этом устройстве. Для переноса скачай копию игры со своим сохранением.</p></div><button class="secondary full" onclick="G.sound=!G.sound;save();settings();beep()">Звуки · ${G.sound?'включены':'выключены'}</button><button class="secondary full" onclick="downloadGame()">Скачать игру с прогрессом</button><button class="secondary full" onclick="guide()">Как играть</button><button class="secondary full" onclick="resetCamera();closeModal()">Вернуть камеру в центр</button><button class="secondary full bad" onclick="confirmReset()">Начать заново</button>`,'settings')
+ if(practice)return openModal('Тренировка',`<p>Учебная компания не меняет основное сохранение.</p><button class="primary" onclick="endPractice()">Вернуться в свою компанию</button>`);
+ openModal('Настройки',`<p>Свой автопарк · Прототип 0.2</p>${teaching()||!available('company')?'<button class="secondary full" onclick="skipLessons()">Открыть все разделы</button>':''}${!teaching()?'<button class="secondary full" onclick="startPractice()">Пройти обучение заново</button>':''}<div class="card"><b class="${storageOK?'good':'gold'}">${storageOK?'Локальное сохранение активно':'Хранилище браузера недоступно'}</b><p>Прогресс хранится на этом устройстве. Для переноса скачай копию игры со своим сохранением.</p></div><button class="secondary full" onclick="G.sound=!G.sound;save();settings();beep()">Звуки · ${G.sound?'включены':'выключены'}</button><button class="secondary full" onclick="downloadGame()">Скачать игру с прогрессом</button><button class="secondary full" onclick="guide()">Как играть</button><button class="secondary full" onclick="resetCamera();closeModal()">Вернуть камеру в центр</button><button class="secondary full bad" onclick="confirmReset()">Начать заново</button>`,'settings')
 }
 function guide(){
  openModal('Первые шаги',`<p><b class="gold">1. Собери маршрут.</b> На бирже выбери несколько грузов в пределах вместимости фургона. Нажми на время рейса, чтобы настроить маршрут.</p><p><b class="gold">2. Заработай.</b> Отправь машину. Расходы спишутся сразу, оплата придёт после возвращения. Пока водитель в пути, можно поработать на складе.</p><p><b class="gold">3. Развивай парк.</b> Чини машины, расширяй стоянку на базе и покупай транспорт с водителями.</p><p><b class="gold">4. Оставляй длинные рейсы.</b> Перед выходом в плане рейса выбери 30 минут или 4 часа.</p><p><b class="gold">5. Получай премии.</b> На вкладках «Смены» и «Бизнес» находятся дополнительные награды.</p><p>Карту можно двигать мышью или пальцем. Нажимай на названия объектов для выбора заказов.</p><button class="primary" onclick="closeModal()">Всё ясно</button>`)
@@ -600,14 +828,14 @@ function confirmReset(){
  openModal('Начать заново?',`<p>Все машины, деньги и достижения этой компании будут удалены из локального сохранения.</p><button class="secondary full bad" onclick="resetGame()">Удалить прогресс</button><button class="primary" onclick="closeModal()">Продолжить игру</button>`)
 }
 function resetGame(){
- G=init();G.orders=[makeOrder(0,1,400,3500),makeOrder(2,2,300,2900)];replenish();truckId=1;selected=[G.orders[0].id];filter='all';longMode=0;part=0;staticDirty=true;save();closeModal();resetCamera();go('orders');toast('Новая компания создана')
+ G=init();seedOrders();truckId=1;selected=[];filter='all';longMode=0;part=0;staticDirty=true;save();closeModal();resetCamera();go('orders');toast('Новая компания создана')
 }
 function downloadGame(){
  save();
  let html=BASEHTML.replace(/const EMBED=(?:null|\{[^\n]*\});/,()=>`const EMBED=${JSON.stringify(G).replace(/</g,'\\u003c')};`);
  let blob=new Blob([html],{type:'text/html;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
- a.href=url;a.download='autopark.html';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
- toast('Если загрузка разрешена, открой autopark.html в браузере')
+ a.href=url;a.download='autopark-0.2.html';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
+ toast('Если загрузка разрешена, открой autopark-0.2.html в браузере')
 }
 $('logo').innerHTML=icon('truck',31);$('settings').innerHTML=icon('settings',20);$('pin').innerHTML=icon('pin',17);$('center').innerHTML=icon('center',18);$('expand').innerHTML=icon('expand',17);
 
@@ -880,6 +1108,7 @@ function draw(time){
  stroke3(pts,'#543a1d99',6);stroke3(pts,'#ffd06a',3.3,[8,5]);
  }
  let on=new Set(picks().map(o=>o.dest));
+ if(teaching()&&G.intro.step===0)on.add(G.orders[0].dest);
  for(let t of G.trucks){
  if(!t.trip)continue;
  let q=t.trip,r=clamp((now()-q.start)/(q.end-q.start),0,1),pts=routePoints(q.stops);
@@ -892,7 +1121,7 @@ function draw(time){
  }
  hitLabels=[];label(0,true);
  for(let i of on)label(i,true);
- if(H>180)for(let i=1;i<towns.length;i++)if(!on.has(i))label(i)
+ if(available('fleet')&&H>180)for(let i=1;i<towns.length;i++)if(!on.has(i))label(i)
 }
 let drag=null;
 canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,moved:false}});
@@ -903,13 +1132,13 @@ canvas.addEventListener('pointermove',e=>{
  if(drag.moved){cam.x=clamp(drag.cx+dx,-W*.9,W*.9);cam.y=clamp(drag.cy+dy,-H,H);staticDirty=true}
 });
 canvas.addEventListener('pointerup',e=>{
- if(drag&&!drag.moved){
+ if(drag&&!drag.moved&&!teaching()){
  let r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
  let item=hitLabels.find(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h+5);
  if(item){
- if(item.i===0)go('base');
+ if(item.i===0)go(available('base')?'base':'orders');
  else{
- let offers=G.orders.filter(o=>o.dest===item.i);
+ let offers=G.orders.filter(o=>o.dest===item.i&&(!o.grey||available('grey')));
  openModal(towns[item.i][0],`<p>Расстояние от базы — ${dist(0,item.i)*3} км.</p>`+(offers.length?offers.map(o=>`<button class="secondary full between" onclick="closeModal();go('orders');filter='all';toggleOrder(${o.id})"><span>${types[o.type][0]} · ${o.weight} кг</span><b class="good">${fmt(o.pay)}</b></button>`).join(''):'<p>Сейчас заказов в этот район нет.</p>')+'<button class="primary" onclick="closeModal();go(\'orders\')">Открыть биржу</button>')
  }
  }
