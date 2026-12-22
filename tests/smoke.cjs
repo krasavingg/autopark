@@ -175,6 +175,32 @@ assert.equal(payRound(bot,true,false).losses,0);
 assert.equal(payRound(bot,false,false).recovery,0);
 console.log('PASS shared loss streak, rewards, cap, reset after win or draw and resume');
 
+startNew(false);
+s.board[0]=makeUnit('t55');
+for(let n=1;n<=3*2+1;n++){
+  const before=s.coins,base=6+interest(),extra=Number(n%3===0);
+  startBattle();setWinner(battle,0);clearFields();
+  assert.equal(s.winStreak,n);assert.equal(s.result.winBonus,extra);
+  assert.equal(s.result.recovery,0);assert.equal(s.result.payout,base+extra);
+  assert.equal(s.coins,before+base+extra);
+  if(extra){
+    assert($('modal').innerHTML.includes('Побед подряд · '+n));
+    assert($('battleControls').innerHTML.includes('Серия побед +1'));
+  }
+  if(n===3-1){
+    showMenu();resume();assert.equal(s.winStreak,n);assert.equal(s.coins,before+base+extra);
+  }
+  nextRound();
+}
+startBattle();battle.done=true;battle.win=false;battle.draw=true;clearFields();
+assert.equal(s.winStreak,0);assert.equal(s.result.winBonus,0);
+const winner=createBot(2,1);
+for(let n=1;n<=3;n++)assert.equal(payRound(winner,true,false).winBonus,Number(n===3));
+assert.equal(payRound(winner,false,false).winStreak,0);
+assert.equal(payRound(winner,true,false).winBonus,0);
+assert.equal(winner.losses,0);
+console.log('PASS win milestones, accumulated interest, player and bots, draw, defeat and save/restore');
+
 for(const d of roster){
   const u=[{id:d.id,uid:1,star:1,pos:17},{id:'m48',uid:2,star:1,pos:16}];
   const v=[{id:'t72',uid:-1,star:3,pos:12},{id:'t55',uid:-2,star:3,pos:11}];
@@ -194,4 +220,4 @@ for(const d of roster){
 console.log('PASS all 18 abilities emit their own model and actual targets');
 // Export a real archive under one local identity; import as a separate user.
 profile.name='Tester A';profile.rating=1030;profile.snapshots=[{round:1,units:[{id:'t55',star:1,pos:17},{id:'bmp1',star:1,pos:18}]},{round:4,units:[{id:'t72',star:2,pos:25}]}];let code=shareCode();let orig=profile.id;assert(code.startsWith(CODE_PREFIX));assert.throws(()=>decodeCode(code));profile={id:'testerB123',name:'Tester B',rating:1000,rankGames:0,rankWins:0,snapshots:[],friends:[]};let imported=decodeCode(code);assert.equal(imported.id,orig);assert.equal(imported.snapshots.length,2);profile.friends.push(imported);assert.equal(findRankedOpponent().id,orig);s.phase='end';save();launchAsync(imported,'ranked');assert.equal(s.mode,'ranked');assert.equal(s.enemy[0].pos,12);assert.equal(s.enemy[0].id,'t55');assert.equal(s.enemy.length,2);let vs=makeBattle([{id:'t55',uid:1,star:1,pos:17}],[{id:'t55',uid:-1,star:1,pos:12}],1,true);assert.equal(vs.fighters[0].maxHp,vs.fighters[1].maxHp);s.round=4;s.enemy=opponentForRound(4);assert.equal(s.enemy[0].id,'t72');assert.equal(s.enemy[0].star,2);s.hp=40;s.enemyHP=2;s.board[0]=makeUnit('t55',2);startBattle();assert.equal(fields.length,1);setWinner(battle,0);skipBattle();assert.equal(s.phase,'end');assert(profile.rating>1000);assert.equal(profile.rankGames,1);let after=profile.rating;onOperationEnd();assert.equal(profile.rating,after);console.log('PASS exchange codes, mirrored async archived squads, fair units, local Elo once');`,ctx);
-console.log('PASS entire v0.7 smoke test');
+console.log('PASS entire v0.7.1 smoke test');

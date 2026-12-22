@@ -3,12 +3,17 @@ const ROLL_COST=2, XP_COST=3, BANK_STEP=8, START_COINS=7;
 function interest(coins=s.coins){return Math.min(3,Math.floor(coins/BANK_STEP))}
 const POOL_SIZE=[0,24,18,15,12,10];
 const COPIES=[0,1,3,9];
+// Pay once at each milestone, not on every win after reaching it.
+const WIN_INTERVAL=3;
+function winStreakBonus(wins){return Number(wins>0&&wins%WIN_INTERVAL===0)}
 function payRound(commander,win,draw){
+  commander.winStreak=win&&!draw?(commander.winStreak||0)+1:0;
+  const winBonus=winStreakBonus(commander.winStreak);
   commander.losses=win||draw?0:(commander.losses||0)+1;
   const recovery=Math.min(3,Math.floor(commander.losses/2));
-  const payout=5+Number(win)+interest(commander.coins)+recovery;
+  const payout=5+Number(win&&!draw)+interest(commander.coins)+recovery+winBonus;
   commander.coins+=payout;
-  return {losses:commander.losses,recovery,payout};
+  return {winStreak:commander.winStreak,winBonus,losses:commander.losses,recovery,payout};
 }
 // Derive remaining copies from holdings, never from combat snapshots or ghosts.
 // Old saves may already hold more copies than a new match allows.

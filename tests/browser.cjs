@@ -110,6 +110,16 @@ for(const [width,height] of [[320,568],[360,640],[375,667],[390,844],[430,932],[
     }
   }
 }
+// Verify the third win breakdown at the smallest supported size.
+await p.setViewportSize({width:320,height:568});
+await p.evaluate(()=>{
+  startNew(false);s.winStreak=2;s.board[2]=makeUnit('t55');s.enemy=[];
+  startBattle();skipBattle();watchField(1);skipBattle();
+});
+assert.equal(await p.textContent('.reward-item strong'),'+7');
+assert.match(await p.textContent('.reward-breakdown'),/Побед подряд · 3\+1 ◈/);
+await click('.modal .primary');
+assert.equal(await p.evaluate('s.winStreak'),3);
 assert.deepEqual(issues,[]);
 console.log('PASS mobile tutorial, HQ hits, audio playback and preferences, panels, previews, concurrent battles, skip, six viewport sizes');
 }finally{await browser.close()}})();

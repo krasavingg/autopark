@@ -10,7 +10,7 @@ function showMenu(){
   $('game').hidden=true;$('menu').hidden=false;
   const has=readSave(), ongoing=has&&has.s.phase!=='end';
   $('menu').innerHTML=`
-    <div class="menu-top">${insignia}<span>V 0.7</span><div class="actions">${audioButtons()}</div></div>
+    <div class="menu-top">${insignia}<span>V 0.7.1</span><div class="actions">${audioButtons()}</div></div>
     <h1 aria-label="Танкобатлер">${wordmark}</h1>
     <div class="subtitle">Тактический автобатлер</div>
     <div class="embers" aria-hidden="true">${Array.from({length:16},(_,i)=>`<i style="left:${(i*37)%99}%;animation-delay:-${i*.73}s;animation-duration:${4+i%5}s"></i>`).join('')}</div>
