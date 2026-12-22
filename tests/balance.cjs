@@ -20,8 +20,10 @@ function simulate(){
     let live=[0,1,2,3],ghost=-1;
     const hp=live.map(()=>HQ_MAX),teams=[];
     for(let round=1;round<=80;round++){
-      for(const i of live){
-        const bot=bots[i],team=teams[i]=botSquad(bot,round,hp[i]);
+      const stock=stockFor(live.flatMap(i=>bots[i].units));
+      const pivot=(round-1)%live.length;
+      for(const i of [...live.slice(pivot),...live.slice(0,pivot)]){
+        const bot=bots[i],team=teams[i]=botSquad(bot,round,hp[i],stock);
         assert(bot.coins>=0&&team.length>0&&team.length<=bot.level&&bot.units.length<=bot.level+8);
         assert.equal(new Set(team.map(u=>u.pos)).size,team.length);
         if(round===12){
@@ -30,6 +32,11 @@ function simulate(){
           x.pair3+=Number(team.filter(u=>u.star===3&&DB[u.id].role==='artillery').length>=2);
         }
       }
+      const held=live.flatMap(i=>bots[i].units);
+      for(const d of roster){
+        const used=held.reduce((n,u)=>n+(u.id===d.id?COPIES[u.star]:0),0);
+        assert.equal(stock[d.id]+used,POOL_SIZE[d.cost]);
+      }
       const pairs=live.length===2?[live]:ROTATION[(round-1)%3];
       for(const [a,b] of pairs){
         const fight=makeBattle(teams[a].map(u=>({...u,pos:29-u.pos})),teams[b]);
@@ -37,7 +44,7 @@ function simulate(){
         for(const [team,i] of [a,b].entries()){
           if(i===ghost)continue;
           const x=stats[bots[i].style];
-          bots[i].won=!fight.draw&&fight.win===(team===0);
+          bots[i].draw=fight.draw;bots[i].won=!fight.draw&&fight.win===(team===0);
           if(!fight.draw&&!bots[i].won)hp[i]=Math.max(0,hp[i]-aliveUnits(fight,1-team).reduce((v,u)=>v+u.star,0));
           if(a===ghost||b===ghost)continue;
           x.battles++;x.wins+=Number(bots[i].won);

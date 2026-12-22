@@ -10,7 +10,7 @@ function showMenu(){
   $('game').hidden=true;$('menu').hidden=false;
   const has=readSave(), ongoing=has&&has.s.phase!=='end';
   $('menu').innerHTML=`
-    <div class="menu-top">${insignia}<span>V 0.6.1</span><div class="actions">${audioButtons()}</div></div>
+    <div class="menu-top">${insignia}<span>V 0.7</span><div class="actions">${audioButtons()}</div></div>
     <h1 aria-label="Танкобатлер">${wordmark}</h1>
     <div class="subtitle">Тактический автобатлер</div>
     <div class="embers" aria-hidden="true">${Array.from({length:16},(_,i)=>`<i style="left:${(i*37)%99}%;animation-delay:-${i*.73}s;animation-duration:${4+i%5}s"></i>`).join('')}</div>
@@ -46,16 +46,46 @@ function renderStats(){
   updateClockUI();
 }
 
+function stockPanel(){
+  if(!s.table)return '';
+  const stock=tableStock(s.shop);
+  return `<details class="stock"><summary>Общий пул · остатки техники</summary>
+    <p>Показаны свободные копии. Из запаса вычтены взводы, резервы и ваш магазин. При обновлении непроданные карточки возвращаются в пул. Одна машина 2★ занимает 3 копии, 3★ — 9.</p>
+    <div>${roster.slice().sort((a,b)=>a.cost-b.cost).map(d=>
+      `<span class="t${d.cost}" data-stock="${d.id}">${d.name}<b>${stock[d.id]} / ${POOL_SIZE[d.cost]}</b></span>`).join('')}</div>
+    </details>`;
+}
+const MARKS=[
+  'M4 13L12 6L20 13M4 19L12 12L20 19',
+  'M5 18L9 6M10 19L14 5M15 18L19 6',
+  'M4 9H14C19 9 19 4 15 4M3 13H18C22 13 22 9 20 9M6 17H12C17 17 17 21 13 21',
+  'M14 3L5 14H11L10 21L19 10H13Z'
+];
 function renderFields(){
-  const tabs=$('fields');
-  tabs.hidden=!s.table;
+  const nav=$('fields'),t=s.table;
+  nav.hidden=!t;
+  $('journalBtn').hidden=!t;
   $('backToField').hidden=!prep();
   $('game').classList.toggle('watching',viewIndex!==0);
-  if(!s.table)return;
-  tabs.innerHTML=s.table.pairs.map((pair,i)=>`
-    <button class="field-tab" data-field="${i}" aria-pressed="${viewIndex===i}">
-      <span>${fieldNames(i).join(' · ')}</span><small id="state${i}"></small>
-    </button>`).join('')+'<button id="journalBtn">Журнал</button>';
+  if(!t){nav.innerHTML='';return}
+  // Keep the two participants in each fight together. Eliminated seats go last.
+  const order=[...new Set([...t.pairs.flat(),0,1,2,3])];
+  order.sort((a,b)=>Number(!t.hp[a])-Number(!t.hp[b]));
+  nav.innerHTML=order.map(id=>{
+    const i=t.pairs.findIndex(pair=>pair.includes(id));
+    const foe=t.pairs[i]?.find(seat=>seat!==id);
+    const out=t.hp[id]===0;
+    const opponent=foe===t.ghost?'Тень':CALLSIGNS[foe];
+    const label=out?'Выбыл':`Противник — ${opponent}`;
+    return `<button class="commander seat${id}" data-seat="${id}" ${out?'disabled':`data-field="${i}"`}
+      aria-pressed="${!out&&viewIndex===i}" aria-label="${CALLSIGNS[id]}, ${t.hp[id]} HP. ${label}">
+      <svg class="crest" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${MARKS[id]}"/></svg>
+      <span class="call">${CALLSIGNS[id]}${out?'':`<b>${t.hp[id]}</b>`}</span>
+      <i><i style="width:${100*t.hp[id]/HQ_MAX}%"></i></i>
+      <small>${out?'Выбыл':icon('cross')+opponent}</small>
+      ${out?'':`<span class="duel-state" id="state${id}"></span>`}
+    </button>`;
+  }).join('');
   document.querySelectorAll('[data-field]').forEach(el=>el.onclick=()=>watchField(+el.dataset.field));
   $('journalBtn').onclick=openJournal;
   updateFieldStatus();
@@ -63,10 +93,15 @@ function renderFields(){
 function updateFieldStatus(){
   if(!s.table)return;
   s.table.pairs.forEach((pair,i)=>{
-    const b=fields[i],status=$('state'+i);
-    const text=b?(b.complete?'Завершён':b.done?b.draw?'Ничья':'Залп':aliveUnits(b,0).length+' : '+aliveUnits(b,1).length):
-      pair.map(id=>id===s.table.ghost?'Тень':s.table.hp[id]).join('  /  ')+' HP';
-    if(status&&status.textContent!==text)status.textContent=text;
+    const b=fields[i];
+    const count=b?[aliveUnits(b,0).length,aliveUnits(b,1).length]:[];
+    pair.forEach((id,side)=>{
+      const status=$('state'+id);
+      if(!status)return;
+      const text=!b?(s.result?'Итог':'Подготовка'):b.done?(b.draw?'Ничья':!b.complete?'Залп':b.win===(side===0)?'Победа':'Поражение'):
+        'Бой · '+count[side]+' : '+count[1-side];
+      if(status.textContent!==text)status.textContent=text;
+    });
   });
   const panel=$('journalLive');
   if(panel&&s.phase==='battle'){
@@ -82,7 +117,6 @@ function watchField(i){
   if(s.phase==='battle'){
     $('battleFeed').textContent=fieldNames(i).join(' · ');
     $('battleFeed').classList.remove('foe-cast');
-    $('speedBtn').disabled=false;
     $('skipBattle').textContent='Пропустить бой';
     createFightLayer();
     $('skipBattle').disabled=false;

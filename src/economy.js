@@ -1,14 +1,49 @@
 // Both human and automated commanders use the same shop, income and XP rules.
 const ROLL_COST=2, XP_COST=3, BANK_STEP=8, START_COINS=7;
 function interest(coins=s.coins){return Math.min(3,Math.floor(coins/BANK_STEP))}
-function income(coins,win){return 5+Number(win)+interest(coins)}
-function offers(level){
+const POOL_SIZE=[0,24,18,15,12,10];
+const COPIES=[0,1,3,9];
+function payRound(commander,win,draw){
+  commander.losses=win||draw?0:(commander.losses||0)+1;
+  const recovery=Math.min(3,Math.floor(commander.losses/2));
+  const payout=5+Number(win)+interest(commander.coins)+recovery;
+  commander.coins+=payout;
+  return {losses:commander.losses,recovery,payout};
+}
+// Derive remaining copies from holdings, never from combat snapshots or ghosts.
+// Old saves may already hold more copies than a new match allows.
+function stockFor(units,held=[]){
+  const stock=Object.fromEntries(roster.map(d=>[d.id,POOL_SIZE[d.cost]]));
+  for(const u of units)stock[u.id]=Math.max(0,stock[u.id]-COPIES[u.star]);
+  for(const id of held)if(id)stock[id]=Math.max(0,stock[id]-1);
+  return stock;
+}
+function tableStock(held=[]){
+  if(!s.table)return null;
+  const bots=s.table.bots.flatMap((b,i)=>b&&s.table.hp[i]>0?b.units:[]);
+  return stockFor([...owned(),...bots],held);
+}
+function offers(level,stock=null){
   const counts=new Map();
   return Array.from({length:5},()=>{
-    // Roll rarity independently. Only the model is restricted after a full triple.
-    const tier=chance(SHOP_ODDS[level]);
-    const pool=roster.filter(d=>d.cost===tier&&(counts.get(d.id)||0)<3);
-    const id=pool[Math.floor(Math.random()*pool.length)].id;
+    // Choose rarity first, then sample individual copies without replacement.
+    const weight=d=>{
+      const n=counts.get(d.id)||0;
+      return n>=3?0:stock?Math.max(0,stock[d.id]-n):1;
+    };
+    let tier=chance(SHOP_ODDS[level]);
+    const poolFor=t=>roster.filter(d=>d.cost===t&&weight(d)>0);
+    let pool=poolFor(tier);
+    if(!pool.length){
+      // Redistribute only an exhausted tier's roll. Never unlock higher tiers.
+      const odds=SHOP_ODDS[level].map((p,i)=>poolFor(i+1).length?p:0);
+      const total=odds.reduce((a,b)=>a+b,0);
+      if(!total)return null;
+      tier=chance(odds.map(p=>p*100/total));
+      pool=poolFor(tier);
+    }
+    let roll=Math.random()*pool.reduce((n,d)=>n+weight(d),0);
+    const id=pool.find(d=>(roll-=weight(d))<0).id;
     counts.set(id,(counts.get(id)||0)+1);
     return id;
   });
@@ -29,17 +64,19 @@ const PLANS=[
   ['m48','type59','m60','m109','bradley','abrams','t72','t90'],
   ['t55','bmp1','isu','t72','brem','type96','t90','type99'],
   ['type59','type63','plz','type96','wz','t72','type99','abrams'],
-  ['m48','type96','isu','m109','t72','m60','t90','abrams']
+  ['m48','type96','isu','m109','t72','wz','t90','abrams']
 ];
 function priority(bot,id){
   const rank=PLANS[bot.style].indexOf(id);
   return rank<0?0:10-rank;
 }
-function botPurchase(bot,id){
+function botPurchase(bot,id,stock){
+  if(stock&&stock[id]<=0)return;
   const size=bot.units.length,cost=DB[id].cost;
   const copies=bot.units.filter(u=>u.id===id);
   if(cost>bot.coins||copies.some(u=>u.star===3))return;
   if(size>=bot.level+8&&copies.filter(u=>u.star===1).length<2)return;
+  if(stock)stock[id]--;
   bot.coins-=cost;
   bot.units.push({id,uid:-(bot.seat*100000+(++bot.serial)),star:1});
   for(let star=1;star<3;star++){
@@ -49,8 +86,8 @@ function botPurchase(bot,id){
     bot.units=bot.units.filter(u=>u!==group[1]&&u!==group[2]);
   }
 }
-function botShop(bot,round,hp){
-  let shop=offers(bot.level);
+function botShop(bot,round,hp,stock){
+  let shop=offers(bot.level,stock).filter(Boolean);
   const reserve=hp<16?0:Math.min(16,Math.floor(round/3)*BANK_STEP);
   // Build a core first, then alternate between levels and rerolls.
   const goal=Math.min(8,2+Math.floor((round+1)/2));
@@ -66,10 +103,10 @@ function botShop(bot,round,hp){
       if(!filling&&!onPlan)continue;
       if(!filling&&bot.coins<DB[id].cost+reserve&&bot.units.length>=bot.level+2)continue;
       if(bot.units.length>=bot.level+6&&!bot.units.some(u=>u.id===id))continue;
-      botPurchase(bot,id);
+      botPurchase(bot,id,stock);
     }
     if(bot.coins<reserve+ROLL_COST+3||round===1)break;
-    bot.coins-=ROLL_COST;shop=offers(bot.level);
+    bot.coins-=ROLL_COST;shop=offers(bot.level,stock).filter(Boolean);
   }
   bot.round=round;
 }
@@ -88,14 +125,14 @@ function deployBot(bot){
     return {...u,pos};
   });
 }
-function rewardBot(bot,win){
-  bot.coins+=income(bot.coins,win);grantXP(bot,1);
-}
-function botSquad(bot,round,hp){
+function botSquad(bot,round,hp,stock=null){
   // Catch up when loading a pre-table save. Reopening the round never rerolls.
   while(bot.round<round){
-    if(bot.round)rewardBot(bot,bot.won??false);
-    botShop(bot,bot.round+1,hp);
+    if(bot.round){
+      payRound(bot,!!bot.won,bot.draw??(bot.won==null));
+      grantXP(bot,1);
+    }
+    botShop(bot,bot.round+1,hp,stock);
   }
   return deployBot(bot);
 }

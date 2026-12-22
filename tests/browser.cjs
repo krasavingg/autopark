@@ -24,12 +24,15 @@ await click('#game [data-audio=music]');
 await click('[data-buy="0"]');await click('#bench button');await click('.cell.ally:nth-child(18)');
 await click('[data-buy="1"]');await click('#bench button');await click('.cell.ally:nth-child(17)');
 await click('#fightBtn');
-await click('[data-field="1"]');
+assert.equal(await p.locator('#speedBtn').count(),0);
+assert.equal(await p.locator('#fields .commander').count(),4);
+assert.equal(await p.evaluate('s.speed'),1);
+await click('[data-seat="3"]');
 assert.equal(await p.evaluate('viewIndex'),1);
 await p.waitForFunction(()=>fields.every(b=>b.time>0));
 await click('#journalBtn');await click('.modal-actions button');
 await click('[data-field="0"]');
-await p.waitForFunction(()=>battle?.strikeStarted!=null);
+await p.waitForFunction(()=>battle?.strikeStarted!=null,null,{timeout:42000});
 await p.waitForFunction(()=>traces.some(e=>e.kind==='hq-shot'&&e.hit));
 await p.waitForFunction(()=>s.phase==='result');
 let audio=await p.evaluate(()=>window.clips);
@@ -46,11 +49,14 @@ for(const model of await p.evaluate('roster.map(d=>d.id)')){
   await click('.modal-actions button');
 }
 await click('.modal-actions button:last-child');
-await click('#continueBtn');await click('#shopStatus');await click('.modal-actions button');
+await click('#continueBtn');await click('#shopStatus');
+await click('.stock summary');assert.equal(await p.locator('[data-stock]').count(),18);
+await click('.modal-actions button');
 assert.equal(await p.locator('[data-preview]').count(),18);await click('.modal-actions button:last-child');
 await click('[data-field="1"]');await click('#backToField');
 await click('#closeShopBtn');await click('#enemyBtn');await click('.enemy-chip');await click('#closeSheet');
-await click('#synergyBtn');await click('#closeSheet');await click('#helpBtn');await click('.modal-actions button');
+await click('#synergyBtn');await click('#closeSheet');await click('#helpBtn');await p.selectOption('#playbackRate','0.5');
+assert.equal(await p.evaluate('s.speed'),.5);await click('.modal-actions button');
 await click('#fightBtn');await click('#skipBattle');
 assert.equal(await p.evaluate('s.phase'),'battle');
 assert.equal(await p.evaluate('viewIndex'),0);
@@ -69,6 +75,13 @@ for(const [width,height] of [[320,568],[360,640],[375,667],[390,844],[430,932],[
   await click('.bench-slot');await click('.cell.ally');
   assert(await p.locator('#shopPanel').isVisible());
   assert.equal(await p.evaluate('s.board[0].id'),'t55');
+  const seats=await p.locator('#fields .commander').count();
+  assert.equal(seats,4);
+  await click('[data-seat="2"]');assert.equal(await p.evaluate('viewIndex'),1);
+  await click('[data-seat="0"]');assert.equal(await p.evaluate('viewIndex'),0);
+  await p.evaluate('s.table.hp[1]=0;prepareTable();render()');
+  assert(await p.locator('[data-seat="1"]').isDisabled());
+  assert((await p.textContent('[data-seat="1"]')).includes('Выбыл'));
   for(const action of ['showMenu()','startNew(true)','startNew(false)','watchField(1)','watchField(0)','setShopOpen(false);s.board[4]=makeUnit("t55");s.bench[0]=makeUnit("type63");clickSlot("bench",0)']){
     await p.evaluate(action);await p.waitForTimeout(225);
     const bad=await p.evaluate(()=>[...document.querySelectorAll('main, .stat, .stage, #bench, .menu-buttons, .shop-card, .prep-actions, button')].filter(e=>{
@@ -77,6 +90,13 @@ for(const [width,height] of [[320,568],[360,640],[375,667],[390,844],[430,932],[
       return r.bottom>innerHeight+1||r.top< -1||r.left< -1||r.right>innerWidth+1||e.scrollWidth>e.clientWidth+3;
     }).map(e=>[e.id||e.className,e.scrollWidth,e.clientWidth]));
     if(bad.length)issues.push([width,action,bad]);
+    if(await p.locator('#fields').isVisible()){
+      assert(await p.evaluate(()=>[...document.querySelectorAll('.commander')].every(el=>{
+        const r=el.getBoundingClientRect();
+        return r.right<=document.querySelector('.cell.ally').getBoundingClientRect().left+1&&
+          el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+      })),width+' '+action);
+    }
     if(await p.locator('#shopPanel').isVisible()){
       const blocked=await p.evaluate(()=>{
         const cells=[...document.querySelectorAll('.cell.ally,.bench-slot')];

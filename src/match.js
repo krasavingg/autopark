@@ -7,7 +7,7 @@ function playerUnits(){
 }
 function prepareTable(){
   viewIndex=0;
-  if(isAsyncMode()){s.enemy=opponentForRound(s.round);return}
+  if(isAsyncMode()){s.enemy=opponentForRound(s.round);if(!s.shop.length)rollShop();return}
   const t=s.table??={hp:[s.hp,HQ_MAX,HQ_MAX,HQ_MAX],squads:[[],[],[],[]],log:[],out:[]};
   t.hp[0]=s.hp;
   const live=[1,2,3].filter(id=>t.hp[id]>0);
@@ -15,7 +15,13 @@ function prepareTable(){
     const choices=PLANS.map((_,i)=>i);
     t.bots=[null,...[1,2,3].map(id=>createBot(id,choices.splice(Math.floor(Math.random()*choices.length),1)[0]))];
   }
-  for(const id of live)t.squads[id]=botSquad(t.bots[id],s.round,t.hp[id]);
+  // Reserve the visible (including frozen) shop while bots shop in rotating order.
+  if(!s.shop.length)rollShop();
+  const stock=tableStock(s.shop);
+  const pivot=(s.round-1)%live.length;
+  for(const id of [...live.slice(pivot),...live.slice(0,pivot)]){
+    t.squads[id]=botSquad(t.bots[id],s.round,t.hp[id],stock);
+  }
   // One eliminated seat is a frozen sparring partner, never a second live player.
   t.ghost=live.length===2?t.hp.findIndex(hp=>hp===0):-1;
   t.pairs=live.length===1?[[0,live[0]]]:ROTATION[(s.round-1)%3].map(pair=>[...pair]);
@@ -90,6 +96,7 @@ function startBattle(force=false){
     while(acc>=.1){
       fields.forEach((b,i)=>{
         if(b.done)return;
+        for(const u of b.fighters){u.prevX=u.x;u.prevY=u.y}
         stepBattle(b);roundLog(b);events[i].push(...b.events);
       });
       acc-=.1;
@@ -100,7 +107,7 @@ function startBattle(force=false){
       events[i].push(...strikeEvents(now,b));
       if(now>=b.strikeEnd)b.complete=true;
     });
-    paintBattle(events[viewIndex]);
+    paintBattle(events[viewIndex],acc/.1);
     updateFieldStatus();
     if(fields.some(b=>b.complete))advanceFields();
   },16);
@@ -122,7 +129,6 @@ function advanceFields(){
   if(!b.complete||$('skipBattle').disabled)return;
   $('battleFeed').textContent=outcomeText(outcome(b,viewIndex));
   $('battleFeed').classList.toggle('foe-cast',!b.draw&&!b.win);
-  $('speedBtn').disabled=false;
   $('skipBattle').disabled=true;
   $('skipBattle').textContent='Бой завершён';
   $('fightStatus').textContent='Ждём вторую пару';
@@ -138,7 +144,10 @@ function finishBattle(){
     results.forEach((r,i)=>{
       t.pairs[i].forEach((seat,team)=>{
         if(seat===t.ghost)return;
-        if(seat)t.bots[seat].won=!r.draw&&r.win===(team===0);
+        if(seat){
+          t.bots[seat].won=!r.draw&&r.win===(team===0);
+          t.bots[seat].draw=r.draw;
+        }
         t.hp[seat]-=r.lost[team];
         if(!t.hp[seat])t.out.push({seat,round:s.round});
       });
@@ -154,7 +163,7 @@ function finishBattle(){
   const xpAward=!end&&s.level<8?1:0;
   s.result={win,draw,allies,foes,total,damage,enemyDamage,interest:bonus,xpAward,casts:castCount[0],enemyCasts:castCount[1],results};
   s.history.push({win,draw,round:s.round,damage,enemyDamage,casts:castCount[0]});
-  if(!end){s.coins+=income(s.coins,win);addXP(1)}
+  if(!end){Object.assign(s.result,payRound(s,win,draw));addXP(1)}
   stopBattle();closeModal();
   s.phase=end?'end':'result';
   if(end)onOperationEnd();
@@ -164,8 +173,8 @@ function finishBattle(){
 function nextRound(){
   if(s.phase!=='result')return;
   s.round++;s.prepRemainingMs=prepDuration(s.round)*1000;shopOpen=true;
-  prepareTable();s.phase='prep';s.result=null;
-  if(s.frozen)s.frozen=false;else rollShop();
+  if(!s.frozen)s.shop=[];
+  s.frozen=false;prepareTable();s.phase='prep';s.result=null;
   advanceTutorial('next');selected=inspect=null;saveRender();startPrepClock();
   if(s.tutorial===6)toast('Следующий раунд: деньги и опыт уже начислены.');
 }

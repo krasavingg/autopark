@@ -214,7 +214,7 @@ h1{margin:clamp(16px,5vh,48px) 2% 0}
 .battling .cell:after{display:none}.battling .cell{pointer-events:none;opacity:.46}
 .fight-layer,.fight-canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3}
 .fight-canvas{z-index:6}
-.fighter{position:absolute;width:20%;height:16.667%;container-type:size;transform:translate(-50%,-50%);transition:left .08s linear,top .08s linear,opacity .18s;--accent:var(--green)}
+.fighter{position:absolute;width:20%;height:16.667%;container-type:size;transform:translate(-50%,-50%);transition:opacity .18s;--accent:var(--green)}
 .fighter.foe{--accent:var(--red)}
 .fighter .tank{width:min(86cqw,calc(100cqh - 17px));transform:rotate(var(--angle));transition:transform .15s ease-out}
 .fighter .unit-label{font-size:9px;border:none}.fighter .stars{top:0}
@@ -229,7 +229,6 @@ h1{margin:clamp(16px,5vh,48px) 2% 0}
 .foe-cast{color:var(--red)}
 .fight-status{margin-right:auto;font-size:13px;font-weight:700}
 .battle-bar button{font-size:13px;min-height:42px}
-#speedBtn{color:var(--gold);min-width:48px}
 .result{text-align:center;font-size:12px;margin:6px 0 0}.result h3,.result p{margin:2px}
 .earn-list{display:flex;flex-wrap:wrap;justify-content:center;gap:6px;color:var(--gold);font-size:11px}
 #nextBtn{margin-top:6px;width:100%}
@@ -313,15 +312,38 @@ textarea{word-break:break-all;resize:vertical}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important}.embers{display:none}}
 .targeted .hq-structure:before{content:'';position:absolute;inset:1px 0;margin:auto;aspect-ratio:1;border:2px dashed #ffbf48;border-radius:50%;animation:lockOn 2s linear infinite;box-shadow:0 0 16px #ff920c66}
 @keyframes lockOn{from{transform:rotate(0) scale(1.2)}to{transform:rotate(180deg)}}
-/* Each tab represents one concurrent battle. */
-#fields{display:flex;gap:5px;margin-bottom:6px;min-width:0}
-#fields button{padding:5px 6px;font-size:11px;line-height:1.15;min-height:37px;border-radius:8px}
-.field-tab{flex:1;min-width:0;flex-direction:column;gap:2px}
-.field-tab[aria-pressed=true]{color:var(--gold);background:#352f25;border-color:#946f33}
-.field-tab small{font-size:10px;font-weight:600;white-space:pre}
-.field-tab[aria-pressed=true] small{color:#ffe1ad}
-.field-tab span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-#journalBtn{color:var(--blue)}
+/* Each pair occupies adjacent seats. Keep the armory full-width on narrow screens. */
+.theater{display:flex;flex:1;min-height:0;gap:7px;--rail:clamp(68px,19vw,84px)}
+.theater .stage{min-width:0}
+#fields{width:var(--rail);min-height:0;display:grid;grid-template-rows:repeat(4,minmax(0,1fr));gap:5px;container-type:size}
+.commander{--seat:#65efc3;display:flex;flex-direction:column;gap:4px;padding:4px 5px;min-height:0;line-height:1.1;position:relative;font-size:12px;background:linear-gradient(145deg,#213445,#101c28);border:1px solid #334455;overflow:hidden}
+.seat1{--seat:#ffb172}.seat2{--seat:#95bbff}.seat3{--seat:#eb9fff}
+.crest{color:var(--seat);width:29px;height:29px;border:1px solid color-mix(in srgb,var(--seat) 54%,transparent);border-radius:8px;background:color-mix(in srgb,var(--seat) 12%,#0d1b25);padding:2px}
+.commander[aria-pressed=true]{border-color:#e3b45e;background:linear-gradient(145deg,#413626,#1e2228)}
+.commander:disabled{opacity:.55;filter:grayscale(1)}
+.commander .call{display:flex;justify-content:space-between;width:100%;gap:2px}
+.call b{color:var(--seat);font-variant-numeric:tabular-nums}
+.commander>i,.commander>i>i{background:#060d14;width:100%;height:4px;border-radius:4px;display:block}
+.commander>i>i{background:var(--seat)}
+.commander small{display:flex;gap:3px;align-items:center;font-size:11px;color:#cddde9}
+.commander small svg{width:11px;height:11px;color:#a6b8c5}
+.duel-state{font-size:10px;font-weight:600;color:#a2b6ca}
+.commander[aria-pressed=true] .duel-state{color:var(--gold)}
+@container (height < 385px){.crest{display:none}}
+@container (height < 250px){.duel-state{display:none}.commander{font-size:11px;gap:2px;padding:1px 5px}.commander small{font-size:10px}}
+@container (height < 170px){.commander>i{display:none}.commander{border-radius:6px;gap:1px}}
+@media(max-width:370px){.commander{font-size:11px}.duel-state{font-size:9px}.field-panel>.panel-head{gap:4px}.field-panel>.panel-head h2{font-size:13px}.field-actions{gap:3px}.field-actions button,#journalBtn{font-size:10px;padding:6px}}
+@media(min-width:610px){#game:has(#fields:not([hidden])){width:575px}}
+.shop-open .theater:has(#fields:not([hidden])){display:grid;grid-template-rows:auto auto minmax(0,1fr) auto;grid-template-columns:100%;gap:0;container-type:size}
+.shop-open .theater:has(#fields:not([hidden])) .stage{grid-area:1/1/-1/2;grid-template-rows:subgrid;container-type:normal}
+.shop-open #fields:not([hidden]){grid-area:3/1/-1/2;z-index:2;background:var(--bg);width:calc(var(--rail) + 6px);padding:3px 6px 0 0;gap:3px}
+.shop-open .theater:has(#fields:not([hidden])) :is(.combat-grid,.hq-ally){margin-left:calc(var(--rail) + 6px)}
+#journalBtn{color:var(--blue);font-size:11px;padding:6px 7px;background:#1c3143;border:0}
+.stock{background:#0e1a25;border-radius:9px;padding:10px;font-size:12px}
+.stock summary{color:var(--blue);cursor:pointer;font-size:13px;font-weight:700}
+.stock>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+.stock span{padding:5px;background:#172b3b;border-left:2px solid var(--tier);display:flex;justify-content:space-between;font-size:11px}
+.stock b{color:var(--tier)}
 .watching .shop-panel,.watching .bench,.watching .bench-head,.watching .sell-area,.watching .active-strip,
 .watching .field-actions,.watching .tutorial,.watching .prep-actions{display:none!important}
 .watching .cell{cursor:default}
@@ -336,14 +358,16 @@ textarea{word-break:break-all;resize:vertical}
 .round-summary{display:grid;gap:3px;padding:10px;border-radius:8px;background:#0002;font-size:13px;font-weight:700}
 .round-summary>div+div{font-size:12px;color:var(--muted)}
 .hq-side{overflow:hidden;text-overflow:ellipsis}
-@media(max-height:700px){#fields button{min-height:32px;padding:3px;font-size:10px}.field-tab small{font-size:9px}.tutorial{padding:4px}.roundrail{display:none}}
+@media(max-height:700px){.tutorial{padding:4px}.roundrail{display:none}}
 .sample{position:relative;margin:15px auto 0;width:min(100%,320px);aspect-ratio:4/3;overflow:hidden;border-radius:12px;background:linear-gradient(#45263399,#0a2737bc),var(--terrain) center/cover}
 .sample canvas{position:absolute;inset:0;width:100%;height:100%}
 .sample-unit{position:absolute;transform:translate(-50%,-50%);display:flex}
 .sample-unit .tank{width:43px}
 .catalog-row button{font-size:12px;color:var(--blue);padding:6px 10px}
-#fields .field-tab:disabled{opacity:.68}
 .notice{top:4%}
+
+.playback{display:flex;align-items:center;justify-content:space-between;font-weight:700}
+.playback select{font:inherit;color:var(--gold);background:#173043;padding:7px 12px;border:1px solid #3c5264;border-radius:8px}
 </style>
 </head>
 <body class="artwork">
@@ -353,9 +377,9 @@ textarea{word-break:break-all;resize:vertical}
 <section class="stats" id="stats"></section><div class="roundrail" id="rail"></div>
 <section id="tutorial" class="tutorial" hidden></section>
 <div class="layout"><div class="left">
-<section class="panel field-panel"><nav id="fields" aria-label="Поля боя" hidden></nav><div class="panel-head"><h2 id="fieldTitle">Поле боя</h2><span id="fieldHint"></span><div class="field-actions"><button id="enemyBtn" aria-label="Посмотреть противника">Противник</button><button id="synergyBtn" aria-label="Синергии взвода">Синергии 0</button></div></div><div class="arena-frame"><div class="active-strip" id="activeStrip"></div><div class="stage"><div id="arena" class="arena"></div>
+<section class="panel field-panel"><div class="panel-head"><h2 id="fieldTitle">Поле боя</h2><span id="fieldHint"></span><div class="field-actions"><button id="enemyBtn" aria-label="Посмотреть противника">Противник</button><button id="synergyBtn" aria-label="Синергии взвода">Синергии 0</button></div><button id="journalBtn" hidden>Журнал</button></div><div class="arena-frame"><div class="active-strip" id="activeStrip"></div><div class="theater"><nav id="fields" aria-label="Поля боя" hidden></nav><div class="stage"><div id="arena" class="arena"></div>
 <section class="panel shop-panel" id="shopPanel"><div class="panel-head"><h2>Магазин</h2><div class="shop-heading-actions"><button id="shopStatus" aria-label="Шансы выпадения техники"></button><button id="closeShopBtn" aria-label="Закрыть магазин"></button></div></div><div class="shop" id="shop"></div></section>
-</div><div class="bench-head"><span>Резерв</span><span id="benchCount"></span></div><div class="bench" id="bench"></div><div class="sell-area" id="selectedInfo"></div></div></section>
+</div></div><div class="bench-head"><span>Резерв</span><span id="benchCount"></span></div><div class="bench" id="bench"></div><div class="sell-area" id="selectedInfo"></div></div></section>
 
 <button id="backToField" class="primary">Вернуться на своё поле</button><div id="battleControls" class="battle-controls"></div>
 </div><aside class="right">
@@ -456,7 +480,7 @@ function showMenu(){
   $('game').hidden=true;$('menu').hidden=false;
   const has=readSave(), ongoing=has&&has.s.phase!=='end';
   $('menu').innerHTML=`
-    <div class="menu-top">${insignia}<span>V 0.6.1</span><div class="actions">${audioButtons()}</div></div>
+    <div class="menu-top">${insignia}<span>V 0.7</span><div class="actions">${audioButtons()}</div></div>
     <h1 aria-label="Танкобатлер">${wordmark}</h1>
     <div class="subtitle">Тактический автобатлер</div>
     <div class="embers" aria-hidden="true">${Array.from({length:16},(_,i)=>`<i style="left:${(i*37)%99}%;animation-delay:-${i*.73}s;animation-duration:${4+i%5}s"></i>`).join('')}</div>
@@ -492,16 +516,46 @@ function renderStats(){
   updateClockUI();
 }
 
+function stockPanel(){
+  if(!s.table)return '';
+  const stock=tableStock(s.shop);
+  return `<details class="stock"><summary>Общий пул · остатки техники</summary>
+    <p>Показаны свободные копии. Из запаса вычтены взводы, резервы и ваш магазин. При обновлении непроданные карточки возвращаются в пул. Одна машина 2★ занимает 3 копии, 3★ — 9.</p>
+    <div>${roster.slice().sort((a,b)=>a.cost-b.cost).map(d=>
+      `<span class="t${d.cost}" data-stock="${d.id}">${d.name}<b>${stock[d.id]} / ${POOL_SIZE[d.cost]}</b></span>`).join('')}</div>
+    </details>`;
+}
+const MARKS=[
+  'M4 13L12 6L20 13M4 19L12 12L20 19',
+  'M5 18L9 6M10 19L14 5M15 18L19 6',
+  'M4 9H14C19 9 19 4 15 4M3 13H18C22 13 22 9 20 9M6 17H12C17 17 17 21 13 21',
+  'M14 3L5 14H11L10 21L19 10H13Z'
+];
 function renderFields(){
-  const tabs=$('fields');
-  tabs.hidden=!s.table;
+  const nav=$('fields'),t=s.table;
+  nav.hidden=!t;
+  $('journalBtn').hidden=!t;
   $('backToField').hidden=!prep();
   $('game').classList.toggle('watching',viewIndex!==0);
-  if(!s.table)return;
-  tabs.innerHTML=s.table.pairs.map((pair,i)=>`
-    <button class="field-tab" data-field="${i}" aria-pressed="${viewIndex===i}">
-      <span>${fieldNames(i).join(' · ')}</span><small id="state${i}"></small>
-    </button>`).join('')+'<button id="journalBtn">Журнал</button>';
+  if(!t){nav.innerHTML='';return}
+  // Keep the two participants in each fight together. Eliminated seats go last.
+  const order=[...new Set([...t.pairs.flat(),0,1,2,3])];
+  order.sort((a,b)=>Number(!t.hp[a])-Number(!t.hp[b]));
+  nav.innerHTML=order.map(id=>{
+    const i=t.pairs.findIndex(pair=>pair.includes(id));
+    const foe=t.pairs[i]?.find(seat=>seat!==id);
+    const out=t.hp[id]===0;
+    const opponent=foe===t.ghost?'Тень':CALLSIGNS[foe];
+    const label=out?'Выбыл':`Противник — ${opponent}`;
+    return `<button class="commander seat${id}" data-seat="${id}" ${out?'disabled':`data-field="${i}"`}
+      aria-pressed="${!out&&viewIndex===i}" aria-label="${CALLSIGNS[id]}, ${t.hp[id]} HP. ${label}">
+      <svg class="crest" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="${MARKS[id]}"/></svg>
+      <span class="call">${CALLSIGNS[id]}${out?'':`<b>${t.hp[id]}</b>`}</span>
+      <i><i style="width:${100*t.hp[id]/HQ_MAX}%"></i></i>
+      <small>${out?'Выбыл':icon('cross')+opponent}</small>
+      ${out?'':`<span class="duel-state" id="state${id}"></span>`}
+    </button>`;
+  }).join('');
   document.querySelectorAll('[data-field]').forEach(el=>el.onclick=()=>watchField(+el.dataset.field));
   $('journalBtn').onclick=openJournal;
   updateFieldStatus();
@@ -509,10 +563,15 @@ function renderFields(){
 function updateFieldStatus(){
   if(!s.table)return;
   s.table.pairs.forEach((pair,i)=>{
-    const b=fields[i],status=$('state'+i);
-    const text=b?(b.complete?'Завершён':b.done?b.draw?'Ничья':'Залп':aliveUnits(b,0).length+' : '+aliveUnits(b,1).length):
-      pair.map(id=>id===s.table.ghost?'Тень':s.table.hp[id]).join('  /  ')+' HP';
-    if(status&&status.textContent!==text)status.textContent=text;
+    const b=fields[i];
+    const count=b?[aliveUnits(b,0).length,aliveUnits(b,1).length]:[];
+    pair.forEach((id,side)=>{
+      const status=$('state'+id);
+      if(!status)return;
+      const text=!b?(s.result?'Итог':'Подготовка'):b.done?(b.draw?'Ничья':!b.complete?'Залп':b.win===(side===0)?'Победа':'Поражение'):
+        'Бой · '+count[side]+' : '+count[1-side];
+      if(status.textContent!==text)status.textContent=text;
+    });
   });
   const panel=$('journalLive');
   if(panel&&s.phase==='battle'){
@@ -528,7 +587,6 @@ function watchField(i){
   if(s.phase==='battle'){
     $('battleFeed').textContent=fieldNames(i).join(' · ');
     $('battleFeed').classList.remove('foe-cast');
-    $('speedBtn').disabled=false;
     $('skipBattle').textContent='Пропустить бой';
     createFightLayer();
     $('skipBattle').disabled=false;
@@ -588,14 +646,49 @@ function showTableEnd(){
 // Both human and automated commanders use the same shop, income and XP rules.
 const ROLL_COST=2, XP_COST=3, BANK_STEP=8, START_COINS=7;
 function interest(coins=s.coins){return Math.min(3,Math.floor(coins/BANK_STEP))}
-function income(coins,win){return 5+Number(win)+interest(coins)}
-function offers(level){
+const POOL_SIZE=[0,24,18,15,12,10];
+const COPIES=[0,1,3,9];
+function payRound(commander,win,draw){
+  commander.losses=win||draw?0:(commander.losses||0)+1;
+  const recovery=Math.min(3,Math.floor(commander.losses/2));
+  const payout=5+Number(win)+interest(commander.coins)+recovery;
+  commander.coins+=payout;
+  return {losses:commander.losses,recovery,payout};
+}
+// Derive remaining copies from holdings, never from combat snapshots or ghosts.
+// Old saves may already hold more copies than a new match allows.
+function stockFor(units,held=[]){
+  const stock=Object.fromEntries(roster.map(d=>[d.id,POOL_SIZE[d.cost]]));
+  for(const u of units)stock[u.id]=Math.max(0,stock[u.id]-COPIES[u.star]);
+  for(const id of held)if(id)stock[id]=Math.max(0,stock[id]-1);
+  return stock;
+}
+function tableStock(held=[]){
+  if(!s.table)return null;
+  const bots=s.table.bots.flatMap((b,i)=>b&&s.table.hp[i]>0?b.units:[]);
+  return stockFor([...owned(),...bots],held);
+}
+function offers(level,stock=null){
   const counts=new Map();
   return Array.from({length:5},()=>{
-    // Roll rarity independently. Only the model is restricted after a full triple.
-    const tier=chance(SHOP_ODDS[level]);
-    const pool=roster.filter(d=>d.cost===tier&&(counts.get(d.id)||0)<3);
-    const id=pool[Math.floor(Math.random()*pool.length)].id;
+    // Choose rarity first, then sample individual copies without replacement.
+    const weight=d=>{
+      const n=counts.get(d.id)||0;
+      return n>=3?0:stock?Math.max(0,stock[d.id]-n):1;
+    };
+    let tier=chance(SHOP_ODDS[level]);
+    const poolFor=t=>roster.filter(d=>d.cost===t&&weight(d)>0);
+    let pool=poolFor(tier);
+    if(!pool.length){
+      // Redistribute only an exhausted tier's roll. Never unlock higher tiers.
+      const odds=SHOP_ODDS[level].map((p,i)=>poolFor(i+1).length?p:0);
+      const total=odds.reduce((a,b)=>a+b,0);
+      if(!total)return null;
+      tier=chance(odds.map(p=>p*100/total));
+      pool=poolFor(tier);
+    }
+    let roll=Math.random()*pool.reduce((n,d)=>n+weight(d),0);
+    const id=pool.find(d=>(roll-=weight(d))<0).id;
     counts.set(id,(counts.get(id)||0)+1);
     return id;
   });
@@ -616,17 +709,19 @@ const PLANS=[
   ['m48','type59','m60','m109','bradley','abrams','t72','t90'],
   ['t55','bmp1','isu','t72','brem','type96','t90','type99'],
   ['type59','type63','plz','type96','wz','t72','type99','abrams'],
-  ['m48','type96','isu','m109','t72','m60','t90','abrams']
+  ['m48','type96','isu','m109','t72','wz','t90','abrams']
 ];
 function priority(bot,id){
   const rank=PLANS[bot.style].indexOf(id);
   return rank<0?0:10-rank;
 }
-function botPurchase(bot,id){
+function botPurchase(bot,id,stock){
+  if(stock&&stock[id]<=0)return;
   const size=bot.units.length,cost=DB[id].cost;
   const copies=bot.units.filter(u=>u.id===id);
   if(cost>bot.coins||copies.some(u=>u.star===3))return;
   if(size>=bot.level+8&&copies.filter(u=>u.star===1).length<2)return;
+  if(stock)stock[id]--;
   bot.coins-=cost;
   bot.units.push({id,uid:-(bot.seat*100000+(++bot.serial)),star:1});
   for(let star=1;star<3;star++){
@@ -636,8 +731,8 @@ function botPurchase(bot,id){
     bot.units=bot.units.filter(u=>u!==group[1]&&u!==group[2]);
   }
 }
-function botShop(bot,round,hp){
-  let shop=offers(bot.level);
+function botShop(bot,round,hp,stock){
+  let shop=offers(bot.level,stock).filter(Boolean);
   const reserve=hp<16?0:Math.min(16,Math.floor(round/3)*BANK_STEP);
   // Build a core first, then alternate between levels and rerolls.
   const goal=Math.min(8,2+Math.floor((round+1)/2));
@@ -653,10 +748,10 @@ function botShop(bot,round,hp){
       if(!filling&&!onPlan)continue;
       if(!filling&&bot.coins<DB[id].cost+reserve&&bot.units.length>=bot.level+2)continue;
       if(bot.units.length>=bot.level+6&&!bot.units.some(u=>u.id===id))continue;
-      botPurchase(bot,id);
+      botPurchase(bot,id,stock);
     }
     if(bot.coins<reserve+ROLL_COST+3||round===1)break;
-    bot.coins-=ROLL_COST;shop=offers(bot.level);
+    bot.coins-=ROLL_COST;shop=offers(bot.level,stock).filter(Boolean);
   }
   bot.round=round;
 }
@@ -675,14 +770,14 @@ function deployBot(bot){
     return {...u,pos};
   });
 }
-function rewardBot(bot,win){
-  bot.coins+=income(bot.coins,win);grantXP(bot,1);
-}
-function botSquad(bot,round,hp){
+function botSquad(bot,round,hp,stock=null){
   // Catch up when loading a pre-table save. Reopening the round never rerolls.
   while(bot.round<round){
-    if(bot.round)rewardBot(bot,bot.won??false);
-    botShop(bot,bot.round+1,hp);
+    if(bot.round){
+      payRound(bot,!!bot.won,bot.draw??(bot.won==null));
+      grantXP(bot,1);
+    }
+    botShop(bot,bot.round+1,hp,stock);
   }
   return deployBot(bot);
 }
@@ -696,7 +791,7 @@ function playerUnits(){
 }
 function prepareTable(){
   viewIndex=0;
-  if(isAsyncMode()){s.enemy=opponentForRound(s.round);return}
+  if(isAsyncMode()){s.enemy=opponentForRound(s.round);if(!s.shop.length)rollShop();return}
   const t=s.table??={hp:[s.hp,HQ_MAX,HQ_MAX,HQ_MAX],squads:[[],[],[],[]],log:[],out:[]};
   t.hp[0]=s.hp;
   const live=[1,2,3].filter(id=>t.hp[id]>0);
@@ -704,7 +799,13 @@ function prepareTable(){
     const choices=PLANS.map((_,i)=>i);
     t.bots=[null,...[1,2,3].map(id=>createBot(id,choices.splice(Math.floor(Math.random()*choices.length),1)[0]))];
   }
-  for(const id of live)t.squads[id]=botSquad(t.bots[id],s.round,t.hp[id]);
+  // Reserve the visible (including frozen) shop while bots shop in rotating order.
+  if(!s.shop.length)rollShop();
+  const stock=tableStock(s.shop);
+  const pivot=(s.round-1)%live.length;
+  for(const id of [...live.slice(pivot),...live.slice(0,pivot)]){
+    t.squads[id]=botSquad(t.bots[id],s.round,t.hp[id],stock);
+  }
   // One eliminated seat is a frozen sparring partner, never a second live player.
   t.ghost=live.length===2?t.hp.findIndex(hp=>hp===0):-1;
   t.pairs=live.length===1?[[0,live[0]]]:ROTATION[(s.round-1)%3].map(pair=>[...pair]);
@@ -779,6 +880,7 @@ function startBattle(force=false){
     while(acc>=.1){
       fields.forEach((b,i)=>{
         if(b.done)return;
+        for(const u of b.fighters){u.prevX=u.x;u.prevY=u.y}
         stepBattle(b);roundLog(b);events[i].push(...b.events);
       });
       acc-=.1;
@@ -789,7 +891,7 @@ function startBattle(force=false){
       events[i].push(...strikeEvents(now,b));
       if(now>=b.strikeEnd)b.complete=true;
     });
-    paintBattle(events[viewIndex]);
+    paintBattle(events[viewIndex],acc/.1);
     updateFieldStatus();
     if(fields.some(b=>b.complete))advanceFields();
   },16);
@@ -811,7 +913,6 @@ function advanceFields(){
   if(!b.complete||$('skipBattle').disabled)return;
   $('battleFeed').textContent=outcomeText(outcome(b,viewIndex));
   $('battleFeed').classList.toggle('foe-cast',!b.draw&&!b.win);
-  $('speedBtn').disabled=false;
   $('skipBattle').disabled=true;
   $('skipBattle').textContent='Бой завершён';
   $('fightStatus').textContent='Ждём вторую пару';
@@ -827,7 +928,10 @@ function finishBattle(){
     results.forEach((r,i)=>{
       t.pairs[i].forEach((seat,team)=>{
         if(seat===t.ghost)return;
-        if(seat)t.bots[seat].won=!r.draw&&r.win===(team===0);
+        if(seat){
+          t.bots[seat].won=!r.draw&&r.win===(team===0);
+          t.bots[seat].draw=r.draw;
+        }
         t.hp[seat]-=r.lost[team];
         if(!t.hp[seat])t.out.push({seat,round:s.round});
       });
@@ -843,7 +947,7 @@ function finishBattle(){
   const xpAward=!end&&s.level<8?1:0;
   s.result={win,draw,allies,foes,total,damage,enemyDamage,interest:bonus,xpAward,casts:castCount[0],enemyCasts:castCount[1],results};
   s.history.push({win,draw,round:s.round,damage,enemyDamage,casts:castCount[0]});
-  if(!end){s.coins+=income(s.coins,win);addXP(1)}
+  if(!end){Object.assign(s.result,payRound(s,win,draw));addXP(1)}
   stopBattle();closeModal();
   s.phase=end?'end':'result';
   if(end)onOperationEnd();
@@ -853,8 +957,8 @@ function finishBattle(){
 function nextRound(){
   if(s.phase!=='result')return;
   s.round++;s.prepRemainingMs=prepDuration(s.round)*1000;shopOpen=true;
-  prepareTable();s.phase='prep';s.result=null;
-  if(s.frozen)s.frozen=false;else rollShop();
+  if(!s.frozen)s.shop=[];
+  s.frozen=false;prepareTable();s.phase='prep';s.result=null;
   advanceTutorial('next');selected=inspect=null;saveRender();startPrepClock();
   if(s.tutorial===6)toast('Следующий раунд: деньги и опыт уже начислены.');
 }
@@ -1118,13 +1222,13 @@ function distinctGroup(units,key,val){return new Set(units.filter(u=>DB[u.id][ke
 function levelBonus(n,def){let out=0;def.threshold.forEach((v,i)=>{if(n>=v)out=def.values[i]});return out}
 function synergy(units){let out={};for(const [key,def] of Object.entries(NATIONS))out[key]=levelBonus(distinctGroup(units,'nation',key),def);for(const [key,def] of Object.entries(ROLES))out[key]=levelBonus(distinctGroup(units,'role',key),def);out.spirit=levelBonus(distinctGroup(units,'spirit','spirit'),SPIRITS.spirit);return out}
 function chance(table){let r=Math.random()*100;for(let i=0;i<table.length;i++){r-=table[i];if(r<0)return i+1}return 1}
-function rollShop(){s.shop=offers(s.level);s.frozen=false}
-function startNew(tutorial,friend=null,mode='pve'){stopBattle();stopPrepClock();shopOpen=true;serial=0;selected=null;inspect=null;synTab=tutorial?'active':'all';s={round:1,mode:'pve',prepRemainingMs:prepDuration(1)*1000,coins:START_COINS,hp:HQ_MAX,enemyHP:HQ_MAX,level:2,xp:0,board:Array(15).fill(null),bench:Array(8).fill(null),shop:[],frozen:false,phase:'prep',tutorial:tutorial?0:-1,history:[],spent:0,merges:0,result:null,speed:2,enemy:[]};
+function rollShop(){s.shop=offers(s.level,tableStock());s.frozen=false}
+function startNew(tutorial,friend=null,mode='pve'){stopBattle();stopPrepClock();shopOpen=true;serial=0;selected=null;inspect=null;synTab=tutorial?'active':'all';s={round:1,mode:'pve',prepRemainingMs:prepDuration(1)*1000,coins:START_COINS,hp:HQ_MAX,enemyHP:HQ_MAX,level:2,xp:0,board:Array(15).fill(null),bench:Array(8).fill(null),shop:[],frozen:false,phase:'prep',tutorial:tutorial?0:-1,history:[],spent:0,merges:0,result:null,speed:1,losses:0,enemy:[]};
  if(friend){s.mode=mode;s.opponent=JSON.parse(JSON.stringify(friend))}
- prepareTable();rollShop();if(tutorial)s.shop=['t55','bmp1','t55','m48','type59'];showGame();save();render()}
+ if(tutorial)s.shop=['t55','bmp1','t55','m48','type59'];prepareTable();showGame();save();render()}
 function save(){try{if(s&&s.phase!=='battle')localStorage.setItem(SAVE,JSON.stringify({s,serial}))}catch(e){}}
 function readSave(){try{let x=JSON.parse(localStorage.getItem(SAVE)||'null');if(x?.s&&Array.isArray(x.s.board)&&x.s.board.length===15&&Number.isSafeInteger(x.s.round)&&x.s.round>=1&&Number.isFinite(x.s.enemyHP)&&Number.isFinite(x.s.hp)&&['prep','result','end'].includes(x.s.phase))return x}catch(e){}return null}
-function resume(){let x=readSave();shopOpen=true;if(!x||x.s.phase==='end'){startNew(false);return}stopBattle();s=x.s;if(!s.table&&!isAsyncMode()&&prep()){prepareTable();toast('Новый формат PvE · четыре участника')}serial=x.serial||100;selected=inspect=null;showGame();render()}
+function resume(){let x=readSave();shopOpen=true;if(!x||x.s.phase==='end'){startNew(false);return}stopBattle();s=x.s;if(s.losses==null){s.speed=1;s.losses=0}if(!s.table&&!isAsyncMode()&&prep()){prepareTable();toast('Новый формат PvE · четыре участника')}serial=x.serial||100;selected=inspect=null;showGame();render()}
 function showGame(){$('menu').hidden=true;$('game').hidden=false;closeModal();window.scrollTo(0,0);if(s?.phase==='prep')startPrepClock()}
 
 function requestNew(tutorial){let x=readSave();if(x&&x.s.phase!=='end'){modal('Начать заново?',`<p>Текущая операция будет удалена. Начать новую?</p>`,[{text:'Начать',primary:true,fn:()=>startNew(tutorial)},{text:'Отмена',fn:closeModal}])}else startNew(tutorial)}
@@ -1141,7 +1245,7 @@ function findLoc(uid){for(const where of ['board','bench']){let index=s[where].f
 function mergeAll(){for(let star=1;star<3;star++){for(const d of roster){let copies=owned().filter(x=>x.id===d.id&&x.star===star);while(copies.length>=3){let loc=findLoc(copies[0].uid);s[loc.where][loc.index]=makeUnit(d.id,star+1);for(let i=1;i<3;i++){let p=findLoc(copies[i].uid);s[p.where][p.index]=null}s.merges++;selected=null;toast(`${d.name}: ${'★'.repeat(star+1)} — три копии объединены`);copies=owned().filter(x=>x.id===d.id&&x.star===star)}}}}
 function move(from,to){if(!prep()||!from||!to||same(from,to))return false;let u=get(from),v=get(to);if(!u)return false;if(from.where==='bench'&&to.where==='board'&&!v&&placed().length>=s.level){toast(`Лимит ${s.level}. Повышайте уровень или меняйте машины местами.`);return false}s[to.where][to.index]=u;s[from.where][from.index]=v||null;selected=null;inspect=u.id;if(to.where==='board')advanceTutorial('place');saveRender();return true}
 function clickSlot(where,index){if(!prep())return;let loc={where,index},u=get(loc);if(selected){if(same(selected,loc)){selected=null;render();return}if(move(selected,loc))return}if(u){selected=loc;inspect=u.id;render()}else{selected=null;render()}}
-function valueOf(u){return DB[u.id].cost*(u.star===1?1:u.star===2?3:9)-(u.star===1?0:u.star===2?1:3)}
+function valueOf(u){return DB[u.id].cost*COPIES[u.star]-(u.star===1?0:u.star===2?1:3)}
 function sell(){if(!prep())return;let u=get(selected);if(!u)return;let val=valueOf(u);s[selected.where][selected.index]=null;s.coins+=val;selected=null;toast(`Продано за ${val} мон.`);saveRender()}
 function reroll(){if(!prep()||s.coins<ROLL_COST)return;s.coins-=ROLL_COST;s.spent+=ROLL_COST;rollShop();advanceTutorial('roll');saveRender()}
 function freeze(){if(!prep())return;s.frozen=!s.frozen;advanceTutorial('freeze');saveRender()}
@@ -1175,8 +1279,8 @@ const RARITY=['','Обычный','Необычный','Редкий','Эпич�
 function renderShop(){let active=prep();$('shopStatus').textContent=s.frozen?'Сохранён · шансы ›':'Шансы ›';$('shopStatus').onclick=showOdds;$('shop').innerHTML=`<div class="shop-grid">${s.shop.map((id,i)=>{if(!id)return `<div class="shop-card empty">✓<small>Куплено</small></div>`;let d=DB[id];let copies=owned().filter(u=>u.id===id&&u.star===1).length;let hi=(s.tutorial===0&&id==='t55'&&i===0)||(s.tutorial===2&&id==='bmp1');let locked=s.tutorial>=0&&s.tutorial<5&&!hi;return `<button class="shop-card t${d.cost} ${s.coins<d.cost?'unaffordable':''} ${hi?'highlight':''}" data-buy="${i}" ${!active||s.coins<d.cost||locked?'disabled':''} title="${d.name} · ${RARITY[d.cost]} · ${ABILITIES[d.id].name} · Удерживайте для характеристик" aria-label="Купить ${d.name} · ${RARITY[d.cost]} за ${d.cost} монет"><span class="topline"><span>${d.nation==='ru'?'СССР':NATIONS[d.nation].short}</span><span class="cost">${d.cost}${icon('coin')}</span></span><span class="portrait">${tank({id})}</span><b>${d.name}</b><span class="tags">${ROLES[d.role].name}${d.spirit?' ⚡':''}</span><span class="rarity">${RARITY[d.cost]}</span><span class="buy">${copies>=2?'★★':copies?'1/3':''}</span></button>`}).join('')}</div><div class="shop-controls"><button id="rollBtn" ${!active||s.coins<ROLL_COST?'disabled':''}>${icon('refresh')}Обновить <span class="gold">${ROLL_COST}</span></button><button id="xpBtn" ${!active||s.coins<XP_COST||s.level>=8?'disabled':''}>+2 опыта <span class="gold">3</span></button><button id="freezeBtn" class="${s.frozen?'frozen':''}" ${!active?'disabled':''}>${icon('lock')}${s.frozen?'Сохранён':'Заморозить'}</button></div><p class="shop-note">Шансы выпадения по цене: ${SHOP_ODDS[s.level].map((p,i)=>`${i+1} ◈ ${p}%`).join(' · ')}. <span class="gold">Три копии → улучшение.</span></p>`;document.querySelectorAll('[data-buy]').forEach(e=>bindShopCard(e));$('rollBtn').onclick=reroll;$('xpBtn').onclick=buyXP;$('freezeBtn').onclick=freeze}
 function renderSynergies(){let p=placed(),list=[...Object.entries(NATIONS).map(([k,v])=>({k,v,key:'nation'})),...Object.entries(ROLES).map(([k,v])=>({k,v,key:'role'})),...Object.entries(SPIRITS).map(([k,v])=>({k,v,key:'spirit'}))].map(x=>({...x,n:distinctGroup(p,x.key,x.k)}));let active=list.filter(x=>x.n>=x.v.threshold[0]).length;$('activeCount').textContent=`${active} активн.`;$('synergyBtn').textContent=`Синергии ${active}`;let activeItems=list.filter(x=>x.n>=x.v.threshold[0]);$('activeStrip').innerHTML=activeItems.length?activeItems.slice(0,2).map(x=>`<button data-active-syn>${x.v.short||x.v.name} +${Math.round(levelBonus(x.n,x.v)*100)}%</button>`).join('')+(activeItems.length>2?`<button data-active-syn>+${activeItems.length-2}</button>`:''):'<span>Синергия: 2 разные модели одной группы</span>';$('activeStrip').hidden=!activeItems.length||(s.tutorial>=0&&s.tutorial<3);document.querySelectorAll('[data-active-syn]').forEach(e=>e.onclick=()=>openPanel('synergyPanel'));list.sort((a,b)=>{if(synTab==='all')return Number(b.n>=b.v.threshold[0])-Number(a.n>=a.v.threshold[0])||b.n-a.n;return 0});if(synTab==='active')list=list.filter(x=>x.n>0);$('synergies').innerHTML=`<div class="synergy-tabs"><button id="synActive" class="${synTab==='active'?'active':''}">Мой взвод</button><button id="synAll" class="${synTab==='all'?'active':''}">Все бонусы</button></div><div class="syn-list">${list.length?list.map(({v,n,k,key})=>{let b=levelBonus(n,v),next=v.threshold.find(t=>t>n);return `<div class="syn ${b?'active':''}" title="${v.threshold.map((t,i)=>`${t} разные машины: +${Math.round(v.values[i]*100)}%`).join(' · ')}"><div class="syn-icon">${v.icon}</div><div><b>${v.name}</b><small>${v.text} ${b?`+${Math.round(b*100)}%`: `+${Math.round(v.values[0]*100)}% при ${v.threshold[0]}`}</small><div class="syn-thresholds">${v.threshold.map(t=>`<i class="${n>=t?'on':''}">${t}</i>`).join('')}</div></div><span class="n">${n}/${next||v.threshold.at(-1)}</span></div>`}).join(''):'<p class="small muted">Выставьте технику. Учитываются разные модели, не копии.</p>'}</div><p class="small muted" style="margin-bottom:0">Учитываются только разные модели на поле. Бонус действует на технику соответствующей школы, класса или черты. ⚡ «Боевой дух» ускоряет набор ярости. Машины: ${roster.filter(d=>d.spirit).map(d=>d.name).join(", ")}.</p>`;$('synActive').onclick=()=>{synTab='active';renderSynergies()};$('synAll').onclick=()=>{synTab='all';renderSynergies()}}
 function renderEnemy(){const shadow=s.table&&s.table.ghost===s.table.pairs[0][1];$('enemyTitle').textContent=isAsyncMode()?s.opponent.name:fieldNames(0)[1];$('enemyThreat').textContent=`${s.enemy.length} машин`;$('enemyInfo').innerHTML=`<p class="enemy-info"><strong class="bad">${shadow?'Тень выбывшего взвода':s.enemyHP+'/'+HQ_MAX+' HP'}</strong>. ${isAsyncMode()?`Сохранённый взвод · раунд ${s.opponentSnapshotRound||s.round}. Игрок не обязан быть онлайн.`:'Состав соперника в этом раунде.'}</p><div class="enemy-team">${s.enemy.map((u,i)=>`<button class="enemy-chip" data-foe="${i}">${tank(u,true)}${DB[u.id].name}<span class="stars">${'★'.repeat(u.star)}</span></button>`).join('')}</div><div class="info-box"><strong>Урон штабу проигравшего:</strong> сумма звёзд выживших основных машин победителя. При ничьей урона нет.</div>`;document.querySelectorAll('[data-foe]').forEach(e=>e.onclick=()=>{let u=s.enemy[+e.dataset.foe];inspect=u.id;renderInspect(u);openPanel('unitPanel')})}
-function renderInspect(explicit){let u=explicit||get(selected)||null,d=DB[u?.id||inspect];if(!d){$('unitDetail').innerHTML='<p class="enemy-info">Выберите машину в резерве, на поле или нажмите противника, чтобы посмотреть характеристики.</p>';return}let star=u?.star||1,m=starMult[star];$('unitDetail').innerHTML=`<div style="display:flex;gap:12px;align-items:center">${tank({id:d.id})}<div><strong>${d.name} <span class="gold">${'★'.repeat(star)}</span></strong><div class="small muted">${NATIONS[d.nation].name} · ${ROLES[d.role].name}</div></div></div><div class="detail-list"><div>Прочность<b>${Math.round(d.hp*m)}</b></div><div>Урон<b>${Math.round(d.damage*m)}</b></div><div>Перезарядка<b>${d.reload.toFixed(2)} с</b></div><div>Броня<b>${Math.round(d.armor*100)}%</b></div></div><p class="enemy-info">${d.role==='support'?'Ремонтирует раненых союзников.':d.role==='artillery'?'Атакует издалека, при синергии наносит урон по соседним целям.':d.role==='recon'?'Быстро перемещается и часто атакует.':d.role==='heavy'?'Высокая прочность, защищает менее стойких бойцов.':'Универсальная ударная машина.'} Значения без синергий.</p><div class="ability-info"><span class="ability-tag">⚡ 100 ярости</span><h3>${ABILITIES[d.id].name}</h3><p>${ABILITIES[d.id].desc}</p>${d.spirit?'<span class="spirit-tag">⚡ Часть синергии «Боевой дух»</span>':''}</div>`}
-function renderControls(){if(s.phase==='prep'){$('battleControls').innerHTML=`<div class="prep-actions"><button id="shopToggle" class="shop-toggle" aria-expanded="true">Магазин ◈</button><button id="fightBtn" class="primary battle-btn ${s.tutorial===4?'highlight':''}" ${placed().length&&(s.tutorial<0||s.tutorial>=4)?'':'disabled'}>${icon('cross')} В бой</button></div>`;$('fightBtn').onclick=()=>startBattle(false);$('shopToggle').onclick=toggleShop}else if(s.phase==='battle'){$('battleControls').innerHTML=`<div class="battle-feed" id="battleFeed">⚡ Ярость → способность</div><div class="battle-bar"><span id="fightStatus" class="fight-status">Сражение…</span><button id="speedBtn">×${s.speed}</button><button id="skipBattle">Пропустить бой</button></div>`;$('speedBtn').onclick=()=>{s.speed=s.speed===1?2:s.speed===2?4:1;$('speedBtn').textContent='×'+s.speed};$('skipBattle').onclick=skipBattle}else {let r=s.result;if(!r)return;let ending=s.phase==='end';let title=viewIndex?'Наблюдение':ending&&s.table?s.table.place+'-е место из 4':ending?(s.hp<=0&&s.enemyHP<=0?'Ничья в операции':s.enemyHP<=0?'Операция выиграна!':'Операция проиграна'):r.draw?'Ничья':r.win?'Победа!':'Поражение';$('battleControls').innerHTML=`<section class="result ${r.win?'':'loss'}"><h3>${title}</h3><p>${r.results?damageDetail(r.results[viewIndex]):'Раунд завершён'}</p>${!ending?`<div class="earn-list"><span>Доход +5 ◈</span><span>Победа +${r.win?1:0} ◈</span><span>Накопления +${r.interest} ◈</span><span>Опыт +${r.xpAward??1}</span></div>`:''}<button id="nextBtn" class="primary ${s.tutorial===5?'highlight':''}">${ending?'Итоги операции':`Следующий раунд · ${s.round+1}`}</button></section>`;$('nextBtn').onclick=ending?showEnd:nextRound}}
+function renderInspect(explicit){let u=explicit||get(selected)||null,d=DB[u?.id||inspect];if(!d){$('unitDetail').innerHTML='<p class="enemy-info">Выберите машину в резерве, на поле или нажмите противника, чтобы посмотреть характеристики.</p>';return}let star=u?.star||1,m=starMult[star];$('unitDetail').innerHTML=`<div style="display:flex;gap:12px;align-items:center">${tank({id:d.id})}<div><strong>${d.name} <span class="gold">${'★'.repeat(star)}</span></strong><div class="small muted">${NATIONS[d.nation].name} · ${ROLES[d.role].name}</div></div></div><div class="detail-list"><div>Прочность<b>${Math.round(d.hp*m)}</b></div><div>Урон<b>${Math.round(d.damage*m)}</b></div><div>Перезарядка<b>${d.reload.toFixed(2)} с</b></div><div>Броня<b>${Math.round(d.armor*100)}%</b></div></div><p class="enemy-info">${d.role==='support'?'Ремонтирует раненых союзников.':d.role==='artillery'?'Атакует издалека, при синергии наносит урон по соседним целям.':d.role==='recon'?'Быстро перемещается и часто атакует.':d.role==='heavy'?'Высокая прочность, защищает менее стойких бойцов.':'Универсальная ударная машина.'} Значения без синергий.</p>${s.table?`<p>Свободно в общем пуле · <b>${tableStock(s.shop)[d.id]} из ${POOL_SIZE[d.cost]}</b></p>`:''}<div class="ability-info"><span class="ability-tag">⚡ 100 ярости</span><h3>${ABILITIES[d.id].name}</h3><p>${ABILITIES[d.id].desc}</p>${d.spirit?'<span class="spirit-tag">⚡ Часть синергии «Боевой дух»</span>':''}</div>`}
+function renderControls(){if(s.phase==='prep'){$('battleControls').innerHTML=`<div class="prep-actions"><button id="shopToggle" class="shop-toggle" aria-expanded="true">Магазин ◈</button><button id="fightBtn" class="primary battle-btn ${s.tutorial===4?'highlight':''}" ${placed().length&&(s.tutorial<0||s.tutorial>=4)?'':'disabled'}>${icon('cross')} В бой</button></div>`;$('fightBtn').onclick=()=>startBattle(false);$('shopToggle').onclick=toggleShop}else if(s.phase==='battle'){$('battleControls').innerHTML=`<div class="battle-feed" id="battleFeed">⚡ Ярость → способность</div><div class="battle-bar"><span id="fightStatus" class="fight-status">Сражение…</span><button id="skipBattle">Пропустить бой</button></div>`;$('skipBattle').onclick=skipBattle}else {let r=s.result;if(!r)return;let ending=s.phase==='end';let title=viewIndex?'Наблюдение':ending&&s.table?s.table.place+'-е место из 4':ending?(s.hp<=0&&s.enemyHP<=0?'Ничья в операции':s.enemyHP<=0?'Операция выиграна!':'Операция проиграна'):r.draw?'Ничья':r.win?'Победа!':'Поражение';$('battleControls').innerHTML=`<section class="result ${r.win?'':'loss'}"><h3>${title}</h3><p>${r.results?damageDetail(r.results[viewIndex]):'Раунд завершён'}</p>${!ending?`<div class="earn-list"><span>Доход +5 ◈</span><span>Победа +${r.win?1:0} ◈</span><span>Накопления +${r.interest} ◈</span>${r.recovery?`<span>Серия поражений +${r.recovery} ◈</span>`:''}<span>Опыт +${r.xpAward??1}</span></div>`:''}<button id="nextBtn" class="primary ${s.tutorial===5?'highlight':''}">${ending?'Итоги операции':`Следующий раунд · ${s.round+1}`}</button></section>`;$('nextBtn').onclick=ending?showEnd:nextRound}}
 // Abstract combat simulation: independent of the UI, and shared by fast-forward and live play.
 function unitStats(u,bonuses,enemy){let d=DB[u.id],m=starMult[u.star];let hp=d.hp*m*(1+(d.nation==='ru'?bonuses.ru:0));return{id:u.id,uid:u.uid,star:u.star,team:enemy?1:0,pos:u.pos,hp,maxHp:hp,damage:d.damage*m*(1+(d.nation==='us'?bonuses.us:0))*(1+(d.role==='main'?bonuses.main:0)),reload:d.reload/(1+(d.nation==='cn'?bonuses.cn:0)+(d.role==='recon'?bonuses.recon:0)),range:d.range,armor:Math.min(.6,d.armor+(d.role==='heavy'?bonuses.heavy:0)),role:d.role,splash:d.role==='artillery'?bonuses.artillery:0,heal:d.role==='support'?m*(23+4*d.cost)*(1+bonuses.support):0,speed:d.role==='recon'?1.18:d.role==='heavy'?.63:d.role==='artillery'?.56:.78,x:u.pos%5+.5,y:Math.floor(u.pos/5)+.5,ang:enemy?180:0,cd:.22+Math.random()*.38,healCD:1,damageDone:0,rage:15,rageMult:1+(d.spirit?(bonuses.spirit||0):0),casts:0,shield:0,shieldUntil:0,markUntil:0,armorBuffUntil:0,breakUntil:0,hasteUntil:0,haste:0,boostUntil:0,slowUntil:0,stunUntil:0,castUntil:0,aux:false}}
 function makeBattle(player,enemy){let a=synergy(player),b=synergy(enemy);return{fighters:[...player.map(u=>unitStats(u,a,false)),...enemy.map(u=>unitStats(u,b,true))],time:0,done:false,win:null,draw:false,events:[],total:player.length,nextAux:1,castCount:[0,0],lastCast:null}}
@@ -1252,7 +1356,6 @@ function displayStrike(b){
   const feed=$('battleFeed');
   feed.textContent=b.draw?'Ничья · штабы не пострадали':b.names[b.win?0:1]+' → '+b.names[b.win?1:0]+' · залп по штабу';
   feed.classList.toggle('foe-cast',!b.win&&!b.draw);
-  $('speedBtn').disabled=fields.every(f=>f.done);
   $('skipBattle').textContent=b.draw?'Дальше':'Пропустить залп';
 }
 function strikeEvents(now,b=battle){
@@ -1271,12 +1374,12 @@ function traceEvent(e,now){
   if(e.viaCast)return;
   if(e.kind==='cast'){
     if(ABILITIES[e.model].kind==='attack')playFX('cannon');
-    traces.push({...e,at:now,life:1000/Math.pow(s.speed,.22)});
+    traces.push({...e,at:now,life:1170/Math.pow(s.speed,.25)});
     return;
   }
   const hq=e.kind==='hq-shot',shot=e.kind==='shot';
   const distance=Math.hypot(e.to.x-e.from.x,e.to.y-e.from.y);
-  const flight=hq?SALVO.flight:shot?clamp((115+66*distance)/Math.sqrt(s.speed||1),100,330):0;
+  const flight=hq?SALVO.flight:shot?clamp((145+75*distance)/Math.sqrt(s.speed),100,550):0;
   if(hq||shot)playFX(hq?'salvo':'cannon');
   traces.push({...e,at:now,flight,life:flight+(hq?SALVO.impact:shot?190:e.kind==='cast'?380:210)});
 }
@@ -1316,16 +1419,23 @@ function drawSalvo(cx,e,age,from,to){
   }
   cx.globalAlpha=1;
 }
-function paintBattle(events){const battle=fields[viewIndex];if(!battle)return;let layer=$('fightLayer'),cv=$('fightCanvas'),grid=$('combatArea'),arena=$('arena');if(!layer||!cv||!grid)return;for(let f of battle.fighters){let el=layer.querySelector(`[data-fighter="${f.uid}"]`);if(!el){el=document.createElement('div');el.className=`fighter ${f.team?'foe':''} ${f.aux?'auxiliary':''}`;el.dataset.fighter=f.uid;el.innerHTML=fighterHTML(f);layer.append(el)}el.style.left=f.x/5*100+'%';el.style.top=f.y/6*100+'%';el.style.setProperty('--angle',f.ang+'deg');el.querySelector('.fhp i').style.width=100*f.hp/f.maxHp+'%';el.querySelector('.ragebar i').style.width=(f.aux?0:100*f.rage/RAGE_MAX)+'%';if(f.hp<=0&&f.visualDeathAt==null)f.visualDeathAt=performance.now()+120;el.classList.toggle('dead',f.hp<=0&&performance.now()>=f.visualDeathAt);el.classList.toggle('casting',f.hp>0&&f.castUntil>battle.time&&!battle.done);el.classList.toggle('shielded',f.hp>0&&f.shield>0&&f.shieldUntil>battle.time);el.classList.toggle('stunned',f.hp>0&&f.stunUntil>battle.time);el.classList.toggle('expired',f.aux&&f.hp<=0)}let now=performance.now();for(const e of events)traceEvent(e,now);
+function paintBattle(events,progress=1){const battle=fields[viewIndex];if(!battle)return;let layer=$('fightLayer'),cv=$('fightCanvas'),grid=$('combatArea'),arena=$('arena');if(!layer||!cv||!grid)return;for(let f of battle.fighters){let el=layer.querySelector(`[data-fighter="${f.uid}"]`);if(!el){el=document.createElement('div');el.className=`fighter ${f.team?'foe':''} ${f.aux?'auxiliary':''}`;el.dataset.fighter=f.uid;el.innerHTML=fighterHTML(f);layer.append(el)}const blend=battle.done?1:progress;
+  const x=f.x+((f.prevX??f.x)-f.x)*(1-blend),y=f.y+((f.prevY??f.y)-f.y)*(1-blend);
+  el.style.left=x/5*100+'%';el.style.top=y/6*100+'%';el.style.setProperty('--angle',f.ang+'deg');el.querySelector('.fhp i').style.width=100*f.hp/f.maxHp+'%';el.querySelector('.ragebar i').style.width=(f.aux?0:100*f.rage/RAGE_MAX)+'%';if(f.hp<=0&&f.visualDeathAt==null)f.visualDeathAt=performance.now()+120;el.classList.toggle('dead',f.hp<=0&&performance.now()>=f.visualDeathAt);el.classList.toggle('casting',f.hp>0&&f.castUntil>battle.time&&!battle.done);el.classList.toggle('shielded',f.hp>0&&f.shield>0&&f.shieldUntil>battle.time);el.classList.toggle('stunned',f.hp>0&&f.stunUntil>battle.time);el.classList.toggle('expired',f.aux&&f.hp<=0)}let now=performance.now();for(const e of events)traceEvent(e,now);
   traces=traces.filter(e=>now-e.at<e.life);let w=cv.clientWidth,h=cv.clientHeight,dpr=Math.min(devicePixelRatio||1,2);if(cv.width!==Math.round(w*dpr)||cv.height!==Math.round(h*dpr)){cv.width=Math.round(w*dpr);cv.height=Math.round(h*dpr)}let cx=cv.getContext('2d');cx.setTransform(dpr,0,0,dpr,0,0);cx.clearRect(0,0,w,h);let ar=arena.getBoundingClientRect(),gr=grid.getBoundingClientRect(),point=p=>({x:gr.left-ar.left+p.x/5*gr.width,y:gr.top-ar.top+p.y/6*gr.height});function targetPoint(e){if(e.kind==='hq-shot'){let r=$('hqArt'+e.hqTeam).getBoundingClientRect();return{x:r.left-ar.left+r.width/2,y:r.top-ar.top+r.height/2}}return point(e.to)}for(let e of traces){let age=now-e.at,from=point(e.from),to=targetPoint(e),projectile=e.kind==='shot'||e.kind==='hq-shot';if(e.kind==='cast'){drawAbility(cx,e,age/e.life,point,gr,battle);continue}if(e.kind==='hq-shot'){drawSalvo(cx,e,age,from,to);cx.globalAlpha=1;continue}if(projectile){let progress=clamp(age/e.flight,0,1);if(age<e.flight){let x=from.x+(to.x-from.x)*progress,y=from.y+(to.y-from.y)*progress-3*Math.sin(progress*Math.PI),before=Math.max(0,progress-.065),px=from.x+(to.x-from.x)*before,py=from.y+(to.y-from.y)*before-3*Math.sin(before*Math.PI);cx.globalAlpha=.6;cx.strokeStyle='#e7c992';cx.lineWidth=2;cx.beginPath();cx.moveTo(px,py);cx.lineTo(x,y);cx.stroke();cx.globalAlpha=1;cx.fillStyle='#ffe2a1';cx.beginPath();cx.arc(x,y,2,0,Math.PI*2);cx.fill();if(age<55){cx.globalAlpha=1-age/55;cx.fillStyle='#fff0c1';cx.beginPath();cx.arc(from.x,from.y,4+age/15,0,Math.PI*2);cx.fill()}}else{let t=clamp((age-e.flight)/190,0,1);cx.globalAlpha=1-t;cx.fillStyle='#ffcb74';cx.beginPath();cx.arc(to.x,to.y,3+6*t,0,Math.PI*2);cx.fill();cx.strokeStyle='#f8e2b6';cx.lineWidth=1.2;cx.beginPath();cx.arc(to.x,to.y,5+12*t,0,Math.PI*2);cx.stroke();for(let i=0;i<5;i++){let a=i*1.257+e.at*.001;cx.fillStyle='#e9cf9c';cx.fillRect(to.x+Math.cos(a)*t*16,to.y+Math.sin(a)*t*16,2,2)}}}else{let t=clamp(age/e.life,0,1);cx.globalAlpha=.85*(1-t);cx.strokeStyle=e.kind==='heal'?'#9ee3a1':e.kind==='shield'?'#8ed8eb':'#ffc94e';cx.lineWidth=2;cx.beginPath();cx.arc(to.x,to.y,5+13*t,0,Math.PI*2);cx.stroke()}}cx.globalAlpha=1;let a=battle.fighters.filter(f=>!f.aux&&!f.team&&f.hp>0).length,b=battle.fighters.filter(f=>!f.aux&&f.team&&f.hp>0).length;$('fightStatus').textContent=battle.complete?'Ждём вторую пару':battle.done?(battle.strikers?.length?'Залп по штабу':'Ничья'):`${a} : ${b} · ${Math.floor(battle.time)} с`;let feed=$('battleFeed');if(feed&&battle.lastCast&&!battle.done){let c=battle.lastCast;feed.textContent=`⚡ ${battle.names[c.team]+' · '}${c.unit} — ${c.name}`;feed.classList.toggle('foe-cast',!!c.team)}}
 function rewardStyle(kind){$('modal').classList.add('reward-back');let e=$('modal').querySelector('.modal');if(e){e.classList.add('reward-card');e.classList.add(kind)}}
-function showRoundReward(){if(s.phase!=='result'||!s.result)return;let r=s.result,title=r.draw?'Ничья':r.win?'ПОБЕДА':'ПОРАЖЕНИЕ',income=5+(r.win?1:0)+r.interest;modal(title,`<div class="reward-round">РАУНД ${s.round} ЗАВЕРШЁН</div>${resultSummary()}<div class="reward-grid"><div class="reward-item"><span class="reward-symbol coin-symbol">◈</span><strong>+${income}</strong><span>Монеты</span></div><div class="reward-item"><span class="reward-symbol xp-symbol">✦</span><strong>+${r.xpAward??1}</strong><span>Опыт${(r.xpAward??1)===0?' (макс.)':''}</span></div></div><div class="reward-breakdown"><span>Базовый доход <b>+5 ◈</b></span><span>За победу <b>+${r.win?1:0} ◈</b></span><span>Накопления <b>+${r.interest} ◈</b></span></div><div class="reward-foot">⚡ Способностей: ${r.casts||0} · Штаб: ${s.hp}/${HQ_MAX} · ${s.table?'В игре '+s.table.hp.filter(hp=>hp>0).length+'/4':'Враг '+s.enemyHP+'/'+HQ_MAX}</div>`,[{text:`Следующий раунд · ${s.round+1}`,primary:true,fn:()=>{closeModal();nextRound()}},{text:'Посмотреть поле',fn:closeModal}]);rewardStyle(r.draw?'reward-draw':r.win?'reward-win':'reward-loss')}
+function showRoundReward(){if(s.phase!=='result'||!s.result)return;let r=s.result,title=r.draw?'Ничья':r.win?'ПОБЕДА':'ПОРАЖЕНИЕ',income=r.payout??(5+(r.win?1:0)+r.interest);modal(title,`<div class="reward-round">РАУНД ${s.round} ЗАВЕРШЁН</div>${resultSummary()}<div class="reward-grid"><div class="reward-item"><span class="reward-symbol coin-symbol">◈</span><strong>+${income}</strong><span>Монеты</span></div><div class="reward-item"><span class="reward-symbol xp-symbol">✦</span><strong>+${r.xpAward??1}</strong><span>Опыт${(r.xpAward??1)===0?' (макс.)':''}</span></div></div><div class="reward-breakdown"><span>Базовый доход <b>+5 ◈</b></span><span>За победу <b>+${r.win?1:0} ◈</b></span><span>Накопления <b>+${r.interest} ◈</b></span>${r.losses?`<span>Поражений подряд · ${r.losses}<b>${r.recovery?'+'+r.recovery+' ◈':'Бонус со второго'}</b></span>`:''}</div><div class="reward-foot">⚡ Способностей: ${r.casts||0} · Штаб: ${s.hp}/${HQ_MAX} · ${s.table?'В игре '+s.table.hp.filter(hp=>hp>0).length+'/4':'Враг '+s.enemyHP+'/'+HQ_MAX}</div>`,[{text:`Следующий раунд · ${s.round+1}`,primary:true,fn:()=>{closeModal();nextRound()}},{text:'Посмотреть поле',fn:closeModal}]);rewardStyle(r.draw?'reward-draw':r.win?'reward-win':'reward-loss')}
 function showEnd(){if(s.table)return showTableEnd();let win=s.enemyHP<=0&&s.hp>0,draw=s.enemyHP<=0&&s.hp<=0,wins=s.history.filter(r=>r.win).length,casts=s.history.reduce((n,r)=>n+(r.casts||0),0);modal(draw?'Операция завершилась вничью':win?'Штаб противника разгромлен!':'Ваш штаб разгромлен',`<p>${win?'Вы снизили прочность штаба противника до нуля.':draw?'Оба штаба потеряли всю прочность.':'Попробуйте новый состав, накопите монеты и собирайте синергии.'}</p><div class="score"><div class="stat"><label>Победы</label><strong>${wins}/${s.history.length}</strong></div><div class="stat"><label>Раунд</label><strong>${s.round}</strong></div><div class="stat"><label>Улучшения</label><strong>${s.merges}</strong></div></div><p>Ваш штаб: <b>${s.hp}/${HQ_MAX}</b> · Штаб врага: <b>${s.enemyHP}/${HQ_MAX}</b> · Способностей ⚡ <b>${casts}</b></p><p>Монет потрачено: <b>${s.spent}</b></p>${s.mode==='ranked'&&Number.isFinite(s.rankDelta)?`<div class="rank-result">Локальный рейтинг: <b>${profile.rating}</b> <span class="${s.rankDelta>=0?'good':'bad'}">${s.rankDelta>=0?'+':''}${s.rankDelta}</span></div>`:''}`,[{text:'Ещё одна операция',primary:true,fn:()=>startNew(false)},{text:'Главное меню',fn:()=>{closeModal();showMenu()}},{text:'Посмотреть итоговый состав',fn:closeModal}]);rewardStyle(draw?'reward-draw':win?'reward-win':'reward-loss')}
 function modal(title,body,buttons){closeModal();$('modal').hidden=false;$('modal').innerHTML=`<section class="modal" role="dialog" aria-modal="true"><h2>${title}</h2>${body}<div class="modal-actions">${buttons.map((b,i)=>`<button data-modal="${i}" class="${b.primary?'primary':''}">${b.text}</button>`).join('')}</div></section>`;document.querySelectorAll('[data-modal]').forEach(x=>x.onclick=buttons[+x.dataset.modal].fn)}
 function closeModal(){$('modal').classList.remove('reward-back');let fc=document.querySelector('#friendsBtn .menu-count');if(fc&&typeof profile!=='undefined')fc.textContent=profile.friends.length;if(openedPanel){document.querySelector('.layout > .right').append(openedPanel);openedPanel=null}$('modal').hidden=true;$('modal').innerHTML=''}
-function rules(){modal('Как играть',`<p>В PvE участвуют четыре командира. У каждого штаб с 50 HP. Соперники меняются каждый раунд. При трёх оставшихся один сражается с тенью выбывшего взвода. Побеждает последний уцелевший штаб. В дуэлях и локальном рейтинге участвуют двое.</p><p>Откройте вкладку другой пары для наблюдения. Оба боя идут одновременно. Кнопка пропуска завершает только выбранный бой. Итоги подводятся после всех боёв.</p><p>Урон равен сумме звёзд выживших машин победителя. Временный ремонтник не считается. При ничьей оба штаба сохраняют HP.</p><h3>Подготовка</h3><ul><li>Покупайте технику из пяти предложений. Она появится в резерве.</li><li>Выберите машину в резерве и клетку на нижней половине поля. Переставляйте машины или меняйте их местами. Уровень командира ограничивает число машин на поле.</li><li>Три одинаковые машины одного качества объединяются автоматически, максимум три звезды. Продать можно выбранную машину.</li></ul><h3>Монеты</h3><p>Магазин открывается автоматически перед каждым боем и закрывается кнопкой ✕ или «Магазин». На подготовку даётся 30 секунд в первом раунде. Каждый следующий добавляет 3 секунды, с 11-го раунда даётся минута. При истечении времени бой запускается автоматически; если поле пусто, резерв автоматически выставляется. Обучение и скрытая вкладка не расходуют время. После каждого боя, если операция продолжается: 5 монет, +1 за победу, +1 за каждые 8 сохранённых перед боем монет (до +3), +1 опыт.</p><p>Обновить магазин — 2 монеты. Купить 2 опыта — 3 монеты. Заморозка сохраняет текущие предложения на следующий раунд.</p><h3>Синергии и бой</h3><p>Разные модели одной школы, класса или черты дают бонусы соответствующим машинам. Резерв и дубликаты моделей не учитываются. Подготовьте расстановку, затем нажмите «В бой». Можно менять скорость и мгновенно просчитать остаток сражения. Жёлтая шкала — ярость: старт 15, +7/с, +18 за обычную атаку, +4 и дополнительно до 30 пропорционально полученному урону. При 100 машина автоматически активирует свою уникальную способность. Синергия ⚡ «Боевой дух» увеличивает набор ярости. Если истекли 35 игровых секунд, выигрывает сторона с большей долей оставшейся прочности основных машин; почти равные доли — ничья.</p><p class="muted">Все характеристики условные, адаптированы для игры.</p>`,[{text:'Понятно',primary:true,fn:closeModal},{text:'Способности техники',fn:()=>showCatalog('rules')}])}
+function rules(){
+  const playback=s&&!$('game').hidden?
+    `<label class="playback">Скорость боя<select id="playbackRate" aria-label="Скорость боя">${[.5,1,2,4].map(rate=>`<option value="${rate}" ${rate===s.speed?'selected':''}>×${String(rate).replace('.',',')}</option>`).join('')}</select></label>`:'';
+  modal('Как играть',`${playback}<p>В PvE участвуют четыре командира. У каждого штаб с 50 HP. Соперники меняются каждый раунд. При трёх оставшихся один сражается с тенью выбывшего взвода. Побеждает последний уцелевший штаб. В дуэлях и локальном рейтинге участвуют двое.</p><p>Нажмите имя командира слева, чтобы посмотреть его поле. Оба боя идут одновременно. Кнопка пропуска завершает только выбранный бой. Итоги подводятся после всех боёв.</p><p>Урон равен сумме звёзд выживших машин победителя. Временный ремонтник не считается. При ничьей оба штаба сохраняют HP.</p><h3>Подготовка</h3><ul><li>В PvE запас моделей общий на четверых. Чем больше копий куплено, тем реже модель появляется у всех. Продажа и выбывание возвращают копии. Остатки видны в «Шансах».</li><li>Покупайте технику из пяти предложений. Она появится в резерве.</li><li>Выберите машину в резерве и клетку на нижней половине поля. Переставляйте машины или меняйте их местами. Уровень командира ограничивает число машин на поле.</li><li>Три одинаковые машины одного качества объединяются автоматически, максимум три звезды. Продать можно выбранную машину.</li></ul><h3>Монеты</h3><p>Магазин открывается автоматически перед каждым боем и закрывается кнопкой ✕ или «Магазин». На подготовку даётся 30 секунд в первом раунде. Каждый следующий добавляет 3 секунды, с 11-го раунда даётся минута. При истечении времени бой запускается автоматически; если поле пусто, резерв автоматически выставляется. Обучение и скрытая вкладка не расходуют время. После каждого боя, если операция продолжается: 5 монет, +1 за победу, +1 за каждые 8 сохранённых перед боем монет (до +3), +1 опыт.</p><p>За 2–3 поражения подряд положена ещё 1 монета, за 4–5 — 2, за 6 и больше — 3 за каждый проигранный бой. Победа или ничья обнуляет серию.</p><p>Обновить магазин — 2 монеты. Купить 2 опыта — 3 монеты. Заморозка сохраняет текущие предложения на следующий раунд.</p><h3>Синергии и бой</h3><p>Разные модели одной школы, класса или черты дают бонусы соответствующим машинам. Резерв и дубликаты моделей не учитываются. Подготовьте расстановку, затем нажмите «В бой». Кнопка «Пропустить бой» мгновенно просчитывает остаток сражения. Жёлтая шкала — ярость: старт 15, +7/с, +18 за обычную атаку, +4 и дополнительно до 30 пропорционально полученному урону. При 100 машина автоматически активирует свою уникальную способность. Синергия ⚡ «Боевой дух» увеличивает набор ярости. Если истекли 35 игровых секунд, выигрывает сторона с большей долей оставшейся прочности основных машин; почти равные доли — ничья.</p><p class="muted">Все характеристики условные, адаптированы для игры.</p>`,[{text:'Понятно',primary:true,fn:closeModal},{text:'Способности техники',fn:()=>showCatalog('rules')}]);
+  if(playback)$('playbackRate').onchange=e=>{s.speed=Number(e.target.value);save()};
+}
 function openPanel(id){let panel=$(id);if(!panel)return;closeModal();$('modal').hidden=false;$('modal').innerHTML='<section class="modal sheet" role="dialog" aria-modal="true"><div class="sheet-handle"></div><button class="sheet-close" id="closeSheet" aria-label="Закрыть панель">Закрыть ✕</button><div id="sheetBody"></div></section>';$('sheetBody').append(panel);openedPanel=panel;$('closeSheet').onclick=closeModal;}
-function showOdds(){if(!s)return;modal('Шансы магазина',`<p>Уровень ${s.level}: цвет рамки обозначает редкость. В одном магазине может быть до трёх копий одной модели. Купите все три для улучшения до 2★.</p><div class="odds" style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px">${SHOP_ODDS[s.level].map((p,i)=>`<span class="odd t${i+1}">${i+1} ◈<br><b>${p}%</b></span>`).join('')}</div><div class="rarity-key">${RARITY.slice(1).map((name,i)=>`<span class="t${i+1}">${i+1} · ${name}</span>`).join('')}</div><p>Нажмите на карточку, чтобы купить машину. Удерживайте карточку пальцем или нажмите правой кнопкой мыши, чтобы посмотреть характеристики. Три одинаковые машины одного качества объединяются автоматически.</p>`,[{text:'Справочник способностей',fn:showCatalog},{text:'Закрыть',primary:true,fn:closeModal}])}
+function showOdds(){if(!s)return;modal('Шансы магазина',`<p>Уровень ${s.level}: цвет рамки обозначает редкость. В одном магазине может быть до трёх копий одной модели. Купите все три для улучшения до 2★.</p><div class="odds" style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px">${SHOP_ODDS[s.level].map((p,i)=>`<span class="odd t${i+1}">${i+1} ◈<br><b>${p}%</b></span>`).join('')}</div><div class="rarity-key">${RARITY.slice(1).map((name,i)=>`<span class="t${i+1}">${i+1} · ${name}</span>`).join('')}</div>${stockPanel()}<p>Нажмите на карточку, чтобы купить машину. Удерживайте карточку пальцем или нажмите правой кнопкой мыши, чтобы посмотреть характеристики. Три одинаковые машины одного качества объединяются автоматически.</p>`,[{text:'Справочник способностей',fn:showCatalog},{text:'Закрыть',primary:true,fn:closeModal}])}
 function showCatalog(source){modal('Способности техники',`<p>Все машины автоматически применяют свою способность при 100 ярости. ⚡ рядом с моделью означает черту «Боевой дух».</p>${roster.map(d=>`<div class="catalog-row"><div><b>${d.name}${d.spirit?' ⚡':''}</b><span class="gold">${ABILITIES[d.id].name}</span></div><p>${ABILITIES[d.id].desc}</p><button data-preview="${d.id}">▶ Анимация</button></div>`).join('')}`,[source==='rules'?{text:'К правилам',fn:rules}:{text:'Назад к шансам',fn:showOdds},{text:'Закрыть',primary:true,fn:closeModal}]);
   document.querySelectorAll('[data-preview]').forEach(el=>el.onclick=()=>previewAbility(el.dataset.preview,source));
 }
