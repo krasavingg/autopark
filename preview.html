@@ -1,0 +1,928 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Свой автопарк</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#101820;--panel:#17222c;--line:#30404d;--muted:#9aafbe;--gold:#ffb13b;--green:#76d9a5;--red:#ff816e}
+body{margin:0;background:var(--bg);color:#f3f6f7;font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer;border:none;background:none;transition:background .15s,transform .15s;touch-action:manipulation}
+button:active{transform:scale(.97)}
+button:disabled{opacity:.42;cursor:default}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+svg{vertical-align:middle;flex-shrink:0}
+h1,h2,h3,p{margin:0}
+h2{font-size:21px;letter-spacing:-.7px}
+h3{font-size:16px;letter-spacing:-.25px}
+small,.small{font-size:12px;color:var(--muted)}
+.muted{color:var(--muted)}.good{color:var(--green)}.gold{color:var(--gold)}.bad{color:var(--red)}
+.bold{font-weight:750}.money{font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:800;letter-spacing:-.3px}
+.row{display:flex;align-items:center;gap:9px}.between{display:flex;align-items:center;justify-content:space-between;gap:8px}.grow{flex:1;min-width:0}.wrap{flex-wrap:wrap}
+#app{height:100vh;height:100dvh;display:flex;flex-direction:column;max-width:1800px;margin:auto}
+header{height:73px;display:flex;align-items:center;padding:0 23px;gap:24px;border-bottom:1px solid #ffffff0f;flex-shrink:0;background:#111b24;position:relative;z-index:5}
+.brand{font-size:20px;letter-spacing:-1px;font-weight:1000;font-style:italic;line-height:1;text-transform:uppercase;display:flex;align-items:center;gap:9px}
+.brand b{color:var(--gold)}
+.brandicon{width:42px;height:40px;background:var(--gold);color:#141c22;border-radius:11px;display:grid;place-items:center;transform:skew(-6deg)}
+.hud{display:flex;align-items:center;gap:25px;margin-left:auto}
+.hudstat{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:0;text-align:left}
+.hudstat strong{font-size:19px;line-height:1.15;letter-spacing:-.5px}
+.hudstat small{font-weight:500;white-space:nowrap}
+.iconbtn{height:39px;width:39px;display:grid;place-items:center;border:1px solid var(--line);border-radius:11px;background:#1a2934;flex-shrink:0}
+.iconbtn:hover{background:#2a3d4c}
+.track{height:6px;border-radius:6px;overflow:hidden;background:#354550;min-width:30px}
+.track>i{display:block;height:100%;border-radius:6px;background:var(--gold);transition:width .25s}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(350px,34vw,440px);min-height:0}
+#world{position:relative;overflow:hidden;isolation:isolate;background:#91b278}
+#city{width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+#city:active{cursor:grabbing}
+.mapshade{position:absolute;inset:0;pointer-events:none;background:linear-gradient(180deg,#0b203629 0%,transparent 23%,transparent 72%,#142b3c55)}
+#mapTop{position:absolute;left:18px;top:17px;display:flex;flex-direction:column;gap:7px;align-items:flex-start;max-width:calc(100% - 85px)}
+.glass{background:#101d29ed;border:1px solid #ffffff23;box-shadow:0 4px 14px #0e23352b;border-radius:13px;backdrop-filter:blur(8px)}
+.mapName{padding:10px 13px;font-weight:750;display:flex;gap:9px;align-items:center;font-size:14px}
+#mapTask{padding:11px 14px;min-width:220px;text-align:left;max-width:290px}
+#mapTask .track{margin-top:7px}
+#mapControls{position:absolute;right:17px;top:17px;display:grid;gap:6px}
+#mapControls button{width:37px;height:37px;display:grid;place-items:center;font-size:20px;font-weight:600}
+#mapBottom{position:absolute;bottom:16px;left:17px;right:17px;display:flex;gap:8px;align-items:flex-end;pointer-events:none}
+#mapBottom button{pointer-events:auto}
+.truckStatus{padding:12px 14px;min-width:220px;max-width:340px;text-align:left}
+#side{min-height:0;display:flex;flex-direction:column;background:#131e28;border-left:1px solid #ffffff13;position:relative}
+#content{flex:1;min-height:0;overflow-y:auto;padding:20px 17px 14px;scrollbar-width:thin;scrollbar-color:#395365 transparent}
+#content::-webkit-scrollbar{width:4px}#content::-webkit-scrollbar-thumb{background:#395365}
+.head{margin-bottom:16px}.head p{font-size:13px;color:var(--muted);margin-top:5px}
+.tag{display:inline-flex;align-items:center;gap:5px;border-radius:6px;background:#30404e;color:#bcd0df;font-size:11px;letter-spacing:.1px;padding:4px 7px;font-weight:700;white-space:nowrap}
+.tag.orange{background:#4b3822;color:#ffc16a}.tag.green{background:#1d3e35;color:var(--green)}.tag.red{background:#482b2c;color:#ff9b88}
+.card{background:#1c2a36;border:1px solid #2e404e;border-radius:15px;margin-bottom:11px;padding:14px;position:relative}
+.card p{font-size:13px;color:#a8bdcc;margin:7px 0}
+.card.selected{border-color:var(--gold);background:linear-gradient(110deg,#30332f,#202d35);box-shadow:inset 3px 0 var(--gold)}
+.card.shady{border-color:#69433d;background:linear-gradient(115deg,#34282d,#212b35)}
+.card.shady.selected{border-color:#fa9876;box-shadow:inset 3px 0 #fa9876}
+.order{width:100%;text-align:left;display:block;padding:13px}
+.order:hover{background-color:#243745}
+.order .amount{font-size:17px;white-space:nowrap}
+.art{width:49px;height:49px;border-radius:12px;display:grid;place-items:center;flex-shrink:0;background:#ffffff09}
+.ordmeta{display:flex;align-items:center;gap:12px;color:#b2c5d3;font-size:12px;margin-top:12px}
+.ordmeta span{display:inline-flex;align-items:center;gap:4px}
+.check{margin-left:auto;width:20px;height:20px;border:1px solid #526978;display:grid!important;place-items:center;border-radius:6px}
+.selected .check{background:var(--gold);border-color:var(--gold);color:#17222c}
+.tabs{display:flex;padding:4px;gap:3px;background:#0e1720;border-radius:11px;margin:12px 0}
+.tabs button{flex:1;padding:8px 5px;border-radius:8px;font-size:13px;color:var(--muted);font-weight:650;white-space:nowrap}
+.tabs button.active{background:#2b3c4a;color:#fff}
+.primary{border-radius:11px;background:var(--gold);color:#241b0b;padding:13px 15px;font-weight:800;display:flex;justify-content:center;align-items:center;gap:8px;min-height:46px;width:100%;font-size:15px;box-shadow:0 3px 0 #be7720}
+.primary:hover{background:#ffc05f}
+.secondary{padding:10px 12px;border:1px solid #405463;border-radius:10px;font-weight:650;background:#263743;min-height:40px;display:inline-flex;justify-content:center;align-items:center;gap:6px}
+.secondary:hover{background:#344958}
+.compact{font-size:12px;padding:7px 10px;min-height:33px}
+.full{width:100%}
+#actions{border-top:1px solid #30404e;background:#17242f;padding:13px 17px 17px;flex-shrink:0;box-shadow:0 -10px 20px #11192233}
+#actions:empty{display:none}
+#actions .primary{margin-top:10px}
+nav{display:flex;justify-content:space-evenly;flex-shrink:0;border-top:1px solid #ffffff14;background:#101a23;padding:5px 0 max(6px,env(safe-area-inset-bottom))}
+nav button{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:5px;flex:1;color:#8da5b5;font-size:11px;font-weight:700;min-height:58px;position:relative;white-space:nowrap}
+nav button.active{color:var(--gold)}
+nav button.active:before{content:"";position:absolute;top:-5px;height:3px;width:32px;background:var(--gold);border-radius:0 0 5px 5px}
+nav .dot{position:absolute;top:4px;left:calc(50% + 9px);background:#ffad36;width:9px;height:9px;border-radius:50%;border:2px solid #101a23}
+.sep{height:1px;background:#ffffff12;margin:12px 0}
+.section{font-size:12px;color:#9eb4c3;letter-spacing:1px;text-transform:uppercase;font-weight:700;margin:19px 0 10px}
+.statgrid{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:10px 0}
+.stat{background:#14212c;padding:11px;border-radius:10px}.stat b{display:block;font-size:17px;margin-top:3px}
+.routeLine{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin-top:8px}
+.routechip{padding:6px 9px;background:#314456;border-radius:7px;font-size:12px;display:inline-flex;align-items:center;gap:6px;font-weight:650}
+.routechip i{font-style:normal;color:var(--gold)}
+#toast{position:fixed;top:82px;left:50%;transform:translateX(-50%) translateY(-12px);max-width:calc(100% - 30px);width:max-content;padding:12px 16px;border:1px solid #ffffff24;background:#101b25f7;box-shadow:0 8px 30px #0004;border-radius:13px;z-index:30;pointer-events:none;opacity:0;transition:.2s;font-weight:650;text-align:center}
+#toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+#overlay{position:fixed;inset:0;z-index:20;background:#08121bd6;display:none;align-items:center;justify-content:center;backdrop-filter:blur(5px);padding:14px}
+#overlay.show{display:flex}
+#modal{width:440px;max-width:100%;max-height:92dvh;overflow:auto;border:1px solid #425665;border-radius:20px;background:#182631;padding:21px;box-shadow:0 25px 100px #0008}
+#modal p{margin:12px 0;color:#b8cbd7}
+#modal .primary{margin-top:13px}
+#modal .secondary{margin-top:8px}
+#modal .iconbtn{width:32px;height:32px}
+#board{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;padding:6px;border:2px solid #59707f;background:#0c1720;border-radius:12px;margin:12px 0}
+.cell{aspect-ratio:1;border-radius:4px;background:#243744;border:1px solid #354c5b;padding:0;position:relative}
+.cell.filled{box-shadow:inset 0 3px #ffffff38,inset 0 -4px #0002;border-color:#0002}
+#parts{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+.part{display:grid;place-items:center;min-height:62px;padding:4px;background:#243542;border-radius:9px;border:2px solid transparent}
+.part.on{border-color:var(--gold);background:#39433e}
+.part.done{opacity:.25}
+.shape{display:grid;gap:2px;pointer-events:none}
+.shape i{width:11px;height:11px;border-radius:2px}
+#storageNotice{display:none;color:#ffd18a;font-size:12px;margin:5px 0}
+@media(min-width:1200px){#content{padding:23px 22px 15px}#actions{padding:15px 22px 18px}.order{padding:15px}}
+@media(max-width:850px){header{gap:12px;padding:0 14px}.hud{gap:16px}.brand{font-size:17px}.brandicon{width:36px;height:36px}main{grid-template-columns:minmax(0,1fr) 345px}.hudstat strong{font-size:17px}}
+@media(max-width:700px){
+header{height:58px;padding:0 11px;gap:8px}.brand{font-size:15px;letter-spacing:-.7px;gap:5px}.brandicon{width:32px;height:31px;border-radius:8px}.brandicon svg{width:24px}.brand span{display:none}
+.hud{gap:12px;margin-left:0;flex:1;justify-content:space-around}.hudstat strong{font-size:15px}.hudstat small{font-size:10px}.hudstat .track{max-width:62px}
+header .iconbtn{width:32px;height:32px;border-radius:9px}
+main{display:flex;flex-direction:column}
+#world{height:36%;min-height:145px;flex-shrink:0;transition:height .25s}
+#world.expanded{height:calc(100% - 62px)}
+#world.short{height:23%;min-height:105px}
+#side{flex:1;border-left:0;border-top:1px solid #ffffff20}
+#content{padding:14px 13px 9px}
+#actions{padding:9px 13px 12px}
+#actions .primary{margin-top:8px;min-height:42px;padding:10px}
+#mapTop{left:10px;top:10px;gap:5px}
+.mapName{font-size:12px;padding:7px 10px}
+#mapTask{min-width:145px;padding:7px 10px;max-width:190px}
+#mapTask .track{margin-top:4px}
+#mapTask .small{font-size:10px}
+#mapTask .bold{font-size:12px}
+#mapControls{top:9px;right:9px;gap:5px}
+#mapControls button{width:30px;height:30px;font-size:18px;border-radius:9px}
+#mapBottom{bottom:8px;left:9px}
+.truckStatus{padding:7px 10px;min-width:148px}
+.truckStatus .small{font-size:10px}
+.truckStatus strong{font-size:12px}
+#world.short #mapTask,#world.short #mapBottom,#world.short .zoomctrl{display:none}
+#world:not(.expanded) #mapBottom{display:none}
+#toast{top:63px;font-size:13px}
+h2{font-size:19px}.head{margin-bottom:11px}.head p{font-size:12px}
+.card{padding:12px;margin-bottom:9px}.order .amount{font-size:16px}
+nav button{min-height:50px;font-size:11px;gap:3px}nav button svg{width:21px;height:21px}
+.tabs{margin:9px 0}
+.art{width:43px;height:43px}
+}
+@media(max-height:650px) and (max-width:700px){#world{height:27%;min-height:110px}#mapTask{display:none}header{height:51px}#actions{padding:7px 12px 10px}.head p{display:none}#content{padding-top:10px}.ordmeta{margin-top:6px}nav button{min-height:42px}}
+</style>
+</head>
+<body>
+<div id="app">
+<header>
+<div class="brand"><div class="brandicon" id="logo"></div><span>Свой<br><b>автопарк</b></span></div>
+<div class="hud" id="hud"></div>
+<button class="iconbtn" id="settings" onclick="settings()" aria-label="Настройки"></button>
+</header>
+<main>
+<section id="world">
+<canvas id="city"></canvas>
+<div class="mapshade"></div>
+<div id="mapTop">
+<div class="glass mapName"><span id="pin"></span> Сосновск <span id="clock" class="small"></span></div>
+<button class="glass" id="mapTask" onclick="go('shift')"></button>
+</div>
+<div id="mapControls">
+<button class="glass zoomctrl" onclick="zoomBy(1.2)" aria-label="Приблизить">+</button>
+<button class="glass zoomctrl" onclick="zoomBy(.8333)" aria-label="Отдалить">−</button>
+<button class="glass" onclick="resetCamera()" id="center" aria-label="Центр карты"></button>
+<button class="glass" onclick="expandMap()" id="expand" aria-label="Развернуть карту"></button>
+</div>
+<div id="mapBottom"></div>
+</section>
+<section id="side">
+<div id="content"></div>
+<div id="actions"></div>
+<nav id="nav"></nav>
+</section>
+</main>
+</div>
+<div id="toast"></div>
+<div id="overlay"><div id="modal"></div></div>
+<script>
+const BASEHTML='<!DOCTYPE html>\n'+document.documentElement.outerHTML;
+const EMBED=null;
+const $=id=>document.getElementById(id);
+const fmt=n=>Math.round(n).toLocaleString('ru-RU')+' ₽';
+const clamp=(a,b,c)=>Math.min(c,Math.max(b,a));
+const now=()=>Date.now();
+const rand=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+const pick=a=>a[rand(0,a.length-1)];
+const paths={
+truck:'<path d="M2 5h12v13H2zM14 9h4l4 5v4h-8M3 9h7M3 13h5"/><circle cx="6" cy="18" r="2.5" fill="currentColor"/><circle cx="18" cy="18" r="2.5" fill="currentColor"/>',
+box:'<path d="M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5v4"/>',
+tasks:'<rect x="4" y="4" width="16" height="18" rx="3"/><rect x="9" y="2" width="6" height="4" rx="1"/><path d="M8 11l2 2 5-5M8 17h8"/>',
+garage:'<path d="M2 21V8l10-6 10 6v13H2zM6 21V10h12v11M6 14h12M6 17h12"/>',
+chart:'<path d="M3 21V4M3 21h19M7 17v-6m5 6V7m5 10V3"/>',
+time:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/>',
+route:'<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M8 6h8c5 0 5 6 0 6H8c-5 0-5 6 0 6h8"/>',
+pin:'<path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+settings:'<circle cx="12" cy="12" r="3"/><path d="M9 3l1-1h4l1 3 3 1 3-1 2 4-2 2v3l2 2-2 4-3-1-3 1-1 3h-4l-1-3-3-1-3 1-2-4 2-2v-3L1 9l2-4 3 1 3-1z" transform="translate(1 1) scale(.91)"/>',
+center:'<circle cx="12" cy="12" r="7"/><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="1"/>',
+expand:'<path d="M8 3H3v5M16 3h5v5M3 16v5h5m8 0h5v-5"/>',
+check:'<path d="M4 12l5 5L20 6"/>',
+close:'<path d="M5 5l14 14M19 5L5 19"/>',
+refresh:'<path d="M21 5v6h-6M3 19v-6h6M5 8a8 8 0 0 1 15-1l1 4M3 13l1 4a8 8 0 0 0 15-1"/>',
+lock:'<rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>',
+shield:'<path d="M12 2l9 4v6q0 6-9 10Q3 18 3 12V6zM12 7v6m0 3v1"/>',
+star:'<path d="M12 2l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z"/>',
+wrench:'<path d="M14 4a6 6 0 0 0-5 8L2 19l3 3 7-7a6 6 0 0 0 8-7l-4 4-4-4 4-4z"/>',
+sun:'<circle cx="12" cy="12" r="4"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/>',
+wallet:'<rect x="3" y="5" width="18" height="15" rx="3"/><path d="M3 7l14-5v3M21 11h-7v5h7"/>',
+play:'<path d="M7 4l13 8-13 8z" fill="currentColor"/>'
+};
+function icon(k,s=20){return `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[k]||paths.box}</svg>`}
+const bar=(v,c='var(--gold)')=>`<div class="track"><i style="width:${clamp(v,0,100)}%;background:${c}"></i></div>`;
+const types=[
+['Мебель','#d59556'],['Электроника','#699cc1'],['Продукты','#79ad6a'],['Инструменты','#df7446'],['Текстиль','#a38cc9'],['Стройматериалы','#b99772'],['Бытовая техника','#8bb7bc'],['Запчасти','#8195aa'],['Закрытый груз','#b3676a']
+];
+const towns=[
+['Гараж',2,3],['Рынок',1,2],['Северный',1,1],['Завод',3,2],['Вокзал',2,1],['Порт',3,3],['Лесная',1,3],['Склад №7',3,1],['Южный',2,4]
+];
+const models=[
+{name:'Вектор 750',cap:750,cost:0,fuel:145,speed:1,color:'#f4a32b',unlock:1},
+{name:'Вектор 1200',cap:1200,cost:42000,fuel:165,speed:1.12,color:'#79b6cc',unlock:2},
+{name:'Беркут 2500',cap:2500,cost:105000,fuel:210,speed:1.08,color:'#e57251',unlock:4},
+{name:'Уралит 5000',cap:5000,cost:235000,fuel:285,speed:1.2,color:'#82b275',unlock:7},
+{name:'Атлас 12Т',cap:12000,cost:520000,fuel:360,speed:1.36,color:'#b7a1db',unlock:10}
+];
+const buildings=[
+['Стоянка','garage','Ещё одно место для машины.',15000,4],
+['Мастерская','wrench','На 12% дешевле каждый ремонт.',9000,5],
+['Топливная база','wallet','Расходы на топливо ниже на 6%.',14000,5],
+['Диспетчерская','route','На 8% быстрее все рейсы.',19000,5],
+['Офис','chart','Оплата новых заказов выше на 8%.',22000,5],
+['Склад','box','Дополнительный заказ в одном рейсе.',18000,3]
+];
+const KEY='autopark_sosnovsk_v3';
+function dateKey(){let d=new Date();return [d.getFullYear(),d.getMonth()+1,d.getDate()].join('-')}
+function daily(){return {date:dateKey(),done:0,boxes:0,combined:0,claimed:[false,false,false],earned:0}}
+function newTruck(m,id){return {m,id,hp:100,trip:null,runs:0,total:0}}
+function init(){
+return {cash:12000,xp:0,risk:0,rep:0,trucks:[newTruck(0,1)],build:[0,0,0,0,0,0],orders:[],serial:0,log:[],day:daily(),income:0,spent:0,delivered:0,checks:0,packs:0,puzzle:null,ach:[],first:true,refresh:0,sound:true}
+}
+let storageOK=true,G=init();
+try{let raw=localStorage.getItem(KEY);if(raw)G=JSON.parse(raw);else if(EMBED)G=EMBED}catch(e){storageOK=false;if(EMBED)G=EMBED}
+if(EMBED&&(!G.savedAt||EMBED.savedAt>G.savedAt))G=EMBED;
+function save(){
+ G.savedAt=now();
+ try{localStorage.setItem(KEY,JSON.stringify(G));storageOK=true}catch(e){storageOK=false}
+}
+let tab='orders',selected=[],truckId=1,filter='all',longMode=0,expanded=false,modalType='',toastTimer,part=0,cam={zoom:1,x:0,y:0},audioCtx;
+function beep(freq=520,delay=0){
+ if(!G.sound)return;
+ try{audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();let o=audioCtx.createOscillator(),v=audioCtx.createGain(),t=audioCtx.currentTime+delay;o.connect(v);v.connect(audioCtx.destination);o.type='sine';o.frequency.value=freq;v.gain.setValueAtTime(.035,t);v.gain.exponentialRampToValueAtTime(.0001,t+.14);o.start(t);o.stop(t+.15)}catch(e){}
+}
+function toast(msg){$('toast').textContent=msg;$('toast').className='show';clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').className='',3100)}
+const level=()=>1+Math.floor(G.xp/100);
+const activeTruck=()=>G.trucks.find(t=>t.id===truckId)||G.trucks[0];
+const truckName=t=>models[t.m].name+' №'+t.id;
+function sec(s){s=Math.max(0,Math.ceil(s));return (s>=3600?Math.floor(s/3600)+' ч ':'')+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0')}
+function addLog(name,sum){
+ G.log.unshift({name,sum,at:now()});G.log=G.log.slice(0,50);
+ if(sum>=0){G.income+=sum;G.day.earned+=sum}else G.spent-=sum;
+ G.cash+=sum;
+}
+function makeOrder(type,dest,weight,pay,grey=false){
+ return {id:++G.serial,type,dest,weight,pay,grey};
+}
+function randomOrder(forceGrey=false,light=false){
+ let grey=forceGrey, type=grey?8:rand(0,7),dest=rand(1,8);
+ let cap=Math.max(...G.trucks.map(t=>models[t.m].cap));
+ let weight=light?rand(2,7)*50:pick([150,200,300,350,450,500,600,700,Math.round(cap*.8/50)*50,Math.round(cap*.6/50)*50]);
+ let pay=Math.round((1200+dist(0,dest)*420+weight*1.6+rand(0,650))*(1+G.build[4]*.08)*(grey?2.05:1)/50)*50;
+ return makeOrder(type,dest,weight,pay,grey);
+}
+function replenish(){
+ while(G.orders.filter(o=>!o.grey).length<6)G.orders.push(randomOrder(false,G.orders.filter(o=>!o.grey&&o.weight<=350).length<2));
+ while(G.orders.filter(o=>o.grey).length<2)G.orders.push(randomOrder(true,true))
+}
+if(!G.orders.length){
+ G.orders=[makeOrder(0,1,400,3500),makeOrder(2,2,300,2900),makeOrder(1,3,550,4300),makeOrder(3,5,350,3200),makeOrder(4,4,250,2650),makeOrder(7,6,600,3350),makeOrder(8,7,500,7900,true),makeOrder(8,8,300,6300,true)];
+}
+if(G.first)selected=[G.orders[0].id];
+function dist(a,b){return Math.abs(towns[a][1]-towns[b][1])+Math.abs(towns[a][2]-towns[b][2])}
+function picks(){return selected.map(id=>G.orders.find(o=>o.id===id)).filter(Boolean)}
+function routePrice(orders,t=activeTruck(),mode=longMode){
+ let m=models[t.m],stops=[0,...orders.map(o=>o.dest),0],units=0;
+ for(let i=1;i<stops.length;i++)units+=dist(stops[i-1],stops[i]);
+ let weight=orders.reduce((a,o)=>a+o.weight,0);
+ let revenue=orders.reduce((a,o)=>a+o.pay,0);
+ let grey=orders.filter(o=>o.grey).length;
+ let seconds=Math.ceil((units*5+orders.length*4)/m.speed*(1-.08*G.build[3]));
+ let cost=Math.round((units*m.fuel*(1-G.build[2]*.06)+orders.length*85)*(t.id>1?1.18:1));
+ let wear=Math.ceil(units*.75+orders.length);
+ if(mode){seconds=mode===1?1800:14400;let mult=mode===1?2.4:5;revenue=Math.round(revenue*mult);cost=Math.round(cost*mult);wear=Math.ceil(wear*(mode===1?1.7:2.5))}
+ let risk=grey?Math.min(100,G.risk+grey*22):Math.max(0,G.risk-7);
+ return {stops,weight,revenue,cost,profit:revenue-cost,seconds,units,grey,wear,risk};
+}
+function chance(r){return r<20?0:Math.min(85,Math.round((r-15)*.85))}
+function valid(){
+ let t=activeTruck(),q=routePrice(picks(),t);
+ if(t.trip)return 'Машина в рейсе';
+ if(!selected.length)return 'Выберите груз';
+ if(t.hp<15)return 'Нужен ремонт';
+ if(q.weight>models[t.m].cap)return 'Перегруз';
+ if(q.cost>G.cash)return 'Не хватает на топливо';
+ if(q.profit<=0)return 'Убыточный маршрут';
+ return '';
+}
+function switchTruck(id){truckId=id;selected=[];longMode=0;render()}
+function toggleOrder(id){
+ if(activeTruck().trip){let t=G.trucks.find(t=>!t.trip);if(t){truckId=t.id;selected=[]}else return toast('Все машины в пути. Попробуй сборку груза на складе.')}
+ if(selected.includes(id))selected=selected.filter(n=>n!==id);
+ else{
+ let o=G.orders.find(o=>o.id===id);
+ if(selected.length>=3+G.build[5])return toast('Лимит точек. Расширь склад или сними один заказ.');
+ if(routePrice([...picks(),o]).weight>models[activeTruck().m].cap)return toast('Груз не помещается. Сними другой заказ или выбери машину побольше.');
+ selected.push(id);
+ }
+ beep(340+selected.length*65);render(true);
+}
+function optimize(){
+ let best=selected.slice(),cost=Infinity;
+ function perm(a,b){if(!b.length){let d=routePrice(a.map(id=>G.orders.find(o=>o.id===id))).units;if(d<cost){best=a;cost=d}return}b.forEach((v,i)=>perm(a.concat(v),b.filter((_,j)=>i!==j)))}
+ let old=routePrice(picks()).units;perm([],selected);selected=best;
+ toast(old===cost?'Маршрут уже оптимальный':'Сэкономлено '+(old-cost)*3+' км');render(true)
+}
+function moveStop(i){if(i>0){[selected[i-1],selected[i]]=[selected[i],selected[i-1]];render(true)}}
+function dispatch(){
+ if(valid())return toast(valid());
+ let t=activeTruck(),orders=picks(),q=routePrice(orders,t);
+ let totalRisk=q.grey?q.risk:G.risk;
+ let audit=q.grey&&Math.random()*100<chance(totalRisk);
+ let fine=audit?Math.round(q.revenue*(.78+Math.random()*.52)):0;
+ let start=now();
+ let trip={...q,orders,start,end:start+q.seconds*1000,fine,mode:longMode,bonus:0};
+ t.trip=trip;
+ addLog('Расходы на рейс №'+t.id,-q.cost);
+ G.risk=q.risk;
+ G.orders=G.orders.filter(o=>!selected.includes(o.id));
+ G.first=false;selected=[];longMode=0;replenish();
+ save();beep(420);beep(620,.12);
+ toast('Рейс начался · '+sec(q.seconds));
+ let free=G.trucks.find(t=>!t.trip&&t.hp>=15);
+ if(free)truckId=free.id;
+ render();
+}
+function finishTrips(){
+ let completed=[];
+ for(let t of G.trucks){
+ let q=t.trip;if(!q||q.end>now())continue;
+ let count=q.orders.length;
+ addLog('Доставка · '+truckName(t),q.revenue+q.bonus);
+ let actualFine=0;
+ if(q.fine){actualFine=Math.min(q.fine,Math.max(0,G.cash-1000));addLog('Проверка · штраф',-actualFine);G.risk=Math.max(0,G.risk-40);G.checks++;G.rep=Math.max(0,G.rep-5)}
+ else G.rep+=q.grey?1:count*2;
+ G.xp+=count*14+(count>1?8:0)+(q.mode?12:0);
+ G.delivered+=count;G.day.done+=count;if(count>1)G.day.combined++;
+ t.hp=Math.max(0,t.hp-q.wear);t.total+=q.profit+q.bonus-actualFine;t.runs++;t.trip=null;
+ completed.push({t,q,actualFine});
+ }
+ return completed;
+}
+function tick(silent=false){
+ let changed=false,oldLevel=level();
+ if(G.day.date!==dateKey()){G.day=daily();changed=true}
+ let completed=finishTrips();
+ if(completed.length){
+ changed=true;
+ let net=completed.reduce((a,x)=>a+x.q.profit+x.q.bonus-x.actualFine,0);
+ let fine=completed.reduce((a,x)=>a+x.actualFine,0);
+ beep(600);beep(830,.13);
+ if(!silent)toast((fine?'Проверка! Штраф '+fmt(fine)+' · ':'Рейс завершён · ')+(net>=0?'+':'')+fmt(net)+(level()>oldLevel?' · Новый уровень!':''));
+ if(silent||fine){
+ let details=completed.map(({t,q,actualFine})=>`<div class="card"><strong>${truckName(t)}</strong><p>${q.orders.length} заказа в рейсе · ${q.units*3} км</p><div class="between"><span>Выручка</span><b class="good">${fmt(q.revenue+q.bonus)}</b></div><div class="between"><span>Расходы</span><span>${fmt(q.cost)}</span></div>${actualFine?`<div class="between bad"><span>Штраф за серый груз</span><b>${fmt(actualFine)}</b></div>`:''}</div>`).join('');
+ if(!modalType)openModal(fine?'Проверка компании':'С возвращением!',`<p>${fine?'Инспекция обнаружила неофициальный контракт. Штраф уже удержан.':'Пока тебя не было, водители завершили назначенные рейсы.'}</p>${details}<div class="between"><b>Итог</b><h2 class="${net>=0?'good':'bad'}">${fmt(net)}</h2></div><button class="primary" onclick="closeModal()">Продолжить</button>`,'report');
+ }
+ }
+ if(changed){save();staticDirty=true;render(true)}
+}
+function refreshOrders(){
+ if(now()<G.refresh)return toast('Новые предложения через '+sec((G.refresh-now())/1000));
+ G.orders=[];selected=[];replenish();G.refresh=now()+30000;save();render();toast('Биржа обновлена')
+}
+function go(k){tab=k;expanded=false;selected=selected.filter(id=>G.orders.some(o=>o.id===id));render();beep(380)}
+function buyTruck(i){
+ let m=models[i];
+ if(level()<m.unlock)return toast('Требуется уровень '+m.unlock);
+ if(G.trucks.length>=1+G.build[0])return toast('Сначала расширь стоянку на базе');
+ if(G.cash<m.cost+1000)return toast('Оставь 1 000 ₽ на первый рейс');
+ addLog('Покупка '+m.name,-m.cost);let t=newTruck(i,G.trucks.length+1);G.trucks.push(t);truckId=t.id;selected=[];save();staticDirty=true;go('fleet');toast('Машина и водитель готовы к работе')
+}
+function repairCost(t){return Math.ceil((100-t.hp)*(65+t.m*35)*(1-G.build[1]*.12))}
+function repair(id){
+ let t=G.trucks.find(x=>x.id===id);if(!t||t.trip)return;
+ let cost=repairCost(t);
+ if(G.cash<cost)return toast('Зарабатывай на складе, чтобы оплатить ремонт');
+ addLog('Ремонт №'+id,-cost);t.hp=100;save();render(true);toast('Машина полностью исправна')
+}
+function buildingPrice(i){return Math.round(buildings[i][3]*Math.pow(1.85,G.build[i])/100)*100}
+function upgrade(i){
+ let price=buildingPrice(i);if(G.build[i]>=buildings[i][4])return;
+ if(G.cash<price+1000)return toast('Нужно '+fmt(price+1000)+' с резервом на топливо');
+ G.build[i]++;addLog(buildings[i][0]+' · улучшение',-price);
+ save();staticDirty=true;render(true);toast('Улучшено · '+buildings[i][0]);beep(570);beep(780,.1)
+}
+const missions=[
+['Утренняя смена','Первая волна',6,1,1,6000],
+['Обеденная смена','Город в движении',15,3,4,12000],
+['Вечерняя смена','Большой оборот',27,5,7,22000]
+];
+function ready(i){let m=missions[i];return G.day.done>=m[2]&&G.day.boxes>=m[3]&&G.day.combined>=m[4]}
+function claim(i){
+ if(!ready(i)||G.day.claimed[i])return;
+ G.day.claimed[i]=true;addLog(missions[i][0],missions[i][5]);G.xp+=35;
+ save();render(true);beep(620);beep(850,.1);toast('Премия '+fmt(missions[i][5])+' и 35 опыта')
+}
+const achievements=[
+['Первый рейс',()=>G.delivered>=1,1500],
+['Своя команда',()=>G.trucks.length>=2,5500],
+['Мастер погрузки',()=>G.packs>=10,8500],
+['Сотня заказов',()=>G.delivered>=100,25000],
+['Деловая репутация',()=>G.rep>=150,18000],
+['Крупный перевозчик',()=>G.trucks.length>=5,40000],
+['Миллионный оборот',()=>G.income>=1000000,50000]
+];
+function claimAch(i){
+ let a=achievements[i];if(!a[1]()||G.ach.includes(i))return;G.ach.push(i);addLog(a[0],a[2]);save();render(true);toast('Получено '+fmt(a[2]))
+}
+function cargoArt(type){
+ let c=types[type][1];
+ return `<svg viewBox="0 0 60 60" width="47" height="47"><ellipse cx="30" cy="48" rx="24" ry="7" fill="#000" opacity=".17"/><path fill="${c}" d="M7 18L29 7 53 18 30 30Z"/><path fill="${c}" d="M7 18L30 30V53L7 41Z"/><path fill="#fff" opacity=".18" d="M7 18L29 7 53 18 30 30Z"/><path fill="${c}" d="M53 18L30 30V53L53 41Z"/><path fill="#111" opacity=".23" d="M53 18L30 30V53L53 41Z"/><path fill="#ffe5b1" opacity=".78" d="M16 13L22 10 45 22 45 32 39 35 39 25Z"/><path fill="#f3e7d0" d="M12 28l11 6v7l-11-6z"/><path stroke="#5d4739" stroke-width="1.4" d="M14 31l6 3M14 33l4 2"/>${type===8?'<text x="44" y="42" font-size="16" fill="white" text-anchor="middle" font-weight="bold">?</text>':''}</svg>`
+}
+function truckArt(m){
+ return `<svg viewBox="0 0 145 80" width="120" height="68"><ellipse cx="73" cy="62" rx="63" ry="11" fill="#080f1644"/><path d="M8 17L77 13 99 23 99 52 28 59 8 49Z" fill="#8597a1"/><path d="M8 17L77 13 99 23 28 29Z" fill="#eef2ed"/><path d="M28 29L99 23 99 52 28 59Z" fill="#b9c9cc"/><path d="M31 33l65-5v5l-65 5z" fill="${m.color}"/><path d="M9 18l18 11v29L9 48z" fill="#718b98"/><path d="M34 55L126 47 135 57 42 67Z" fill="#26353d"/><path d="M100 27L120 25 134 43 135 57 100 61Z" fill="${m.color}"/><path d="M104 30l14-1 10 13-24 2z" fill="#273f52"/><path d="M123 30l10 12 4 7-6-6z" fill="#91bfc9"/><path d="M102 47l27-2m-26 5 5-.5" stroke="#fff" stroke-opacity=".6" stroke-width="2"/><path d="M128 50h7v5h-7z" fill="#fff1bc"/><path d="M32 58l67-6" stroke="#3b4952" stroke-width="3"/>${[43,78,115].map(x=>`<circle cx="${x}" cy="${66-x*.06}" r="8.5" fill="#101a22"/><circle cx="${x}" cy="${66-x*.06}" r="4.3" fill="#8195a3"/><circle cx="${x}" cy="${66-x*.06}" r="2" fill="#33444f"/>`).join('')}</svg>`
+}
+function head(title,sub,extra=''){return `<div class="head"><div class="between"><h2>${title}</h2>${extra}</div>${sub?`<p>${sub}</p>`:''}</div>`}
+function renderHud(){
+ $('hud').innerHTML=`<button class="hudstat" onclick="go('company')"><small>Баланс</small><strong class="money">${fmt(G.cash)}</strong></button><button class="hudstat" onclick="go('company')"><small>Уровень ${level()}</small><div style="width:76px;margin-top:4px">${bar(G.xp%100)}</div></button><button class="hudstat" onclick="riskHelp()"><small>Риск проверки</small><strong class="${G.risk>60?'bad':G.risk?'gold':'good'}">${G.risk}<span style="font-size:11px;opacity:.7"> / 100</span></strong></button>`;
+ let i=G.day.claimed.indexOf(false),m=missions[i];
+ $('mapTask').innerHTML=i<0?`<div class="good bold">${icon('check',16)} Все смены пройдены</div>`:`<div class="between"><span class="bold">${m[0]}</span><span class="gold small">${Math.min(G.day.done,m[2])}/${m[2]}</span></div><div class="small">${ready(i)?'Забрать '+fmt(m[5]):'Премия '+fmt(m[5])}</div>${bar((Math.min(G.day.done/m[2],1)+Math.min(G.day.boxes/m[3],1)+Math.min(G.day.combined/m[4],1))*100/3)}`;
+ $('nav').innerHTML=[['orders','route','Биржа'],['fleet','truck','Автопарк'],['base','garage','База'],['warehouse','box','Склад'],['shift','tasks','Смены'],['company','chart','Бизнес']].map(([k,ic,name])=>`<button class="${tab===k?'active':''}" onclick="go('${k}')">${icon(ic,23)}${name}${(k==='shift'&&missions.some((m,i)=>ready(i)&&!G.day.claimed[i]))||(k==='company'&&achievements.some((a,i)=>a[1]()&&!G.ach.includes(i)))?'<i class="dot"></i>':''}</button>`).join('');
+}
+function tripBlock(t){
+ let q=t.trip;
+ return `<div class="card"><div class="between"><div><h3>${truckName(t)}</h3><span class="small">${q.orders.map(o=>towns[o.dest][0]).join(' · ')}</span></div><span class="tag green" data-time="${t.id}"></span></div><div style="margin:12px 0"><div class="track"><i data-progress="${t.id}" style="background:var(--green)"></i></div></div><div class="between"><span class="small">${q.mode?'Дальний рейс':'Городская доставка'} · ${q.weight} кг</span><b class="good">+${fmt(q.profit+q.bonus)}</b></div>${q.grey?'<div class="small bad" style="margin-top:7px">Возможна проверка при доставке</div>':''}</div>`
+}
+function ordersView(){
+ let t=activeTruck(),m=models[t.m],q=routePrice(picks(),t);
+ let running=G.trucks.filter(t=>t.trip);
+ let h=head('Биржа заказов',G.first?'Первый груз уже выбран. Добавь продукты по пути и отправляй машину.':'Собери подходящие грузы в один маршрут.',`<button class="iconbtn" onclick="refreshOrders()" title="Обновить биржу">${icon('refresh',18)}</button>`);
+ if(G.trucks.length>1)h+=`<div class="row wrap" style="margin-bottom:12px">${G.trucks.map(x=>`<button class="secondary compact" style="${x.id===t.id?'border-color:var(--gold);color:var(--gold)':''}" onclick="switchTruck(${x.id})">${icon('truck',16)} №${x.id} ${x.trip?'· в пути':''}</button>`).join('')}</div>`;
+ if(t.trip){
+ h+=running.map(tripBlock).join('');
+ h+=`<div class="card"><div class="row">${icon('box',25)}<h3>Есть время на подработку</h3></div><p>Размести груз в кузове. Получишь деньги и опыт, пока идёт доставка.</p><button class="secondary full" onclick="go('warehouse')">Собрать груз</button></div>`;
+ if(G.trucks.some(x=>!x.trip))h+=`<button class="secondary full" onclick="switchTruck(${G.trucks.find(x=>!x.trip).id})">Выбрать свободную машину</button>`;
+ h+='<div class="section">Следующие заказы</div>';
+ }else{
+ h+=`<div class="between"><div class="row">${icon('truck',19)}<strong>${m.name}</strong></div><span class="small ${t.hp<25?'bad':''}">${t.hp}% ресурс</span></div><div style="margin:8px 0 4px">${bar(q.weight/m.cap*100)}</div><div class="between small"><span>Загрузка кузова</span><b style="color:#e5edf1">${q.weight} / ${m.cap} кг</b></div>`;
+ if(t.hp<15)h+=`<button class="secondary full" style="margin-top:10px" onclick="repair(${t.id})">Ремонт · ${fmt(repairCost(t))}</button>`;
+ }
+ h+=`<div class="tabs">${[['all','Все'],['white','Обычные'],['grey','Серые']].map(([k,v])=>`<button class="${filter===k?'active':''}" onclick="filter='${k}';render(true)">${v}</button>`).join('')}</div>`;
+ if(filter==='grey')h+=`<div class="card shady"><div class="between"><b>Неофициальные перевозки</b><button onclick="riskHelp()">${icon('shield',18)}</button></div><p>Больше оплата, выше риск потерять прибыль при проверке.</p></div>`;
+ h+=G.orders.filter(o=>filter==='all'||(filter==='grey')===o.grey).map(o=>{
+ let on=selected.includes(o.id),num=selected.indexOf(o.id)+1;
+ return `<button class="card order ${on?'selected':''} ${o.grey?'shady':''}" onclick="toggleOrder(${o.id})"><div class="row"><div class="art">${cargoArt(o.type)}</div><div class="grow"><h3>${types[o.type][0]}</h3><span class="small">${towns[o.dest][0]}</span></div><b class="amount money ${o.grey?'bad':'good'}">${fmt(o.pay)}</b></div><div class="ordmeta"><span>${icon('box',14)}${o.weight} кг</span><span>${icon('route',14)}${dist(0,o.dest)*3} км</span>${o.grey?'<span class="bad">+22 риска</span>':`<span>${icon('time',14)}${sec(routePrice([o],t,0).seconds)}</span>`}<span class="check">${on?num:''}</span></div></button>`
+ }).join('');
+ h+=`<p class="small" style="text-align:center;padding:6px">Все грузы отправляются с базы. Расстояние на карточке указано в одну сторону.</p>`;
+ return h
+}
+function actionView(){
+ let t=activeTruck();
+ if(tab!=='orders')return '';
+ if(t.trip)return `<button class="primary" onclick="go('warehouse')">${icon('box',19)} На склад · подработка</button>`;
+ let q=routePrice(picks(),t),error=valid();
+ if(!selected.length)return `<div class="between"><span class="muted">Выбери один или несколько грузов</span>${icon('route',20)}</div>`;
+ return `<div class="between"><div><span class="small">Чистая прибыль</span><div class="money good" style="font-size:21px">+${fmt(q.profit)}</div></div><button class="secondary compact" onclick="routeModal()">${icon('route',16)} ${q.units*3} км · ${sec(q.seconds)}</button></div>${q.grey?`<div class="small bad">Проверка ${chance(q.risk)}% · риск после отправки ${q.risk}/100</div>`:''}<button class="primary" ${error?'disabled':''} onclick="dispatch()">${icon('truck',21)} ${error||'Отправить в рейс'}</button>`
+}
+function fleetView(){
+ let h=head('Автопарк',`${G.trucks.length} из ${1+G.build[0]} мест занято · ${G.trucks.filter(t=>t.trip).length} в рейсе`);
+ h+=G.trucks.map(t=>{
+ let m=models[t.m];
+ return `<div class="card"><div class="between"><div><h3>${truckName(t)}</h3><div class="small">${m.cap.toLocaleString('ru-RU')} кг · ${t.runs} рейсов</div></div>${truckArt(m)}</div><div class="between small"><span>Техническое состояние</span><b class="${t.hp<25?'bad':'good'}">${t.hp}%</b></div><div style="margin:6px 0 12px">${bar(t.hp,t.hp<25?'var(--red)':'var(--green)')}</div><div class="between"><span class="small">Прибыль за всё время</span><b>${fmt(t.total)}</b></div><div class="sep"></div>${t.trip?`<div class="between"><span class="good">В рейсе</span><b data-time="${t.id}"></b></div>`:`<div class="row"><button class="secondary grow" onclick="truckId=${t.id};selected=[];go('orders')">Заказы</button><button class="secondary grow" ${t.hp===100?'disabled':''} onclick="repair(${t.id})">${icon('wrench',16)} ${fmt(repairCost(t))}</button></div>`}</div>`
+ }).join('');
+ h+='<div class="section">Авторынок</div>';
+ h+=models.slice(1).map((m,j)=>`<div class="card"><div class="between"><div><h3>${m.name}</h3><p>${m.cap.toLocaleString('ru-RU')} кг<br>Скорость ×${m.speed}</p></div>${truckArt(m)}</div><div class="between"><b class="money gold">${fmt(m.cost)}</b><button class="secondary compact" onclick="buyTruck(${j+1})">${level()<m.unlock?icon('lock',14)+' Ур. '+m.unlock:'Купить с водителем'}</button></div></div>`).join('');
+ return h+'<p class="small">В расходы на рейсы наёмных водителей уже включена оплата их работы.</p>'
+}
+function baseView(){
+ return head('База компании','Развивай инфраструктуру своего предприятия.')+buildings.map((b,i)=>`<div class="card"><div class="row"><div class="art gold">${icon(b[1],26)}</div><div class="grow"><h3>${b[0]}</h3><small>Уровень ${G.build[i]} из ${b[4]}</small></div></div><p>${b[2]}</p><div style="margin-bottom:12px">${bar(G.build[i]/b[4]*100)}</div>${G.build[i]<b[4]?`<button class="secondary full between" onclick="upgrade(${i})"><span>${G.build[i]?'Улучшить':'Расширить'}</span><b class="gold">${fmt(buildingPrice(i))}</b></button>`:'<span class="good">Максимальный уровень</span>'}</div>`).join('')+'<p class="small">Улучшения действуют на новые рейсы. Для офиса обнови предложения на бирже.</p>'
+}
+function shiftView(){
+ return head('Ежедневные смены','Задания накапливаются в течение дня. Можно пройти все смены подряд.')+missions.map((m,i)=>{
+ let items=[['Доставить заказов',G.day.done,m[2]],['Собрать кузовов',G.day.boxes,m[3]],['Совместных рейсов',G.day.combined,m[4]]];
+ return `<div class="card ${ready(i)&&!G.day.claimed[i]?'selected':''}"><div class="between"><h3>${m[0]}</h3><span class="tag ${G.day.claimed[i]?'green':'orange'}">${G.day.claimed[i]?'Выполнено':fmt(m[5])}</span></div><p>${m[1]}</p>${items.map(([name,v,max])=>`<div class="between small" style="margin:11px 0 5px"><span>${name}</span><b class="${v>=max?'good':''}">${Math.min(v,max)} / ${max}</b></div>${bar(v/max*100,v>=max?'var(--green)':'var(--gold)')}`).join('')}${!G.day.claimed[i]?`<button class="secondary full" style="margin-top:14px" onclick="claim(${i})" ${ready(i)?'':'disabled'}>Забрать ${fmt(m[5])} и 35 XP</button>`:''}</div>`
+ }).join('')+'<p class="small">Прогресс смен обновляется в полночь по местному времени. Деньги, опыт, машины и здания сохраняются. Забирай заработанные премии до конца дня.</p>'
+}
+function companyView(){
+ return head('Моя компания','Сосновск · транспортные услуги')+`<div class="card"><div class="between"><h3>Уровень ${level()}</h3><b class="gold">${G.xp%100} / 100 XP</b></div><div style="margin:12px 0">${bar(G.xp%100)}</div><div class="statgrid"><div class="stat"><small>Выручка</small><b class="good">${fmt(G.income)}</b></div><div class="stat"><small>Все расходы</small><b>${fmt(G.spent)}</b></div><div class="stat"><small>Доставлено</small><b>${G.delivered}</b></div><div class="stat"><small>Репутация</small><b>${G.rep}</b></div></div><button class="secondary full" onclick="riskHelp()">${icon('shield',17)} Риск ${G.risk}/100 · штрафов ${G.checks}</button></div><div class="section">Достижения</div>`+achievements.map(([name,check,reward],i)=>`<div class="card between"><div class="grow"><b>${name}</b><div class="small">Премия ${fmt(reward)}</div></div>${G.ach.includes(i)?'<span class="good">'+icon('check')+'</span>':`<button class="secondary compact" ${check()?'':'disabled'} onclick="claimAch(${i})">${check()?'Забрать':icon('lock',16)}</button>`}</div>`).join('')+`<div class="section">Журнал операций</div>`+(G.log.length?G.log.map(e=>`<div class="between" style="padding:11px 0;border-bottom:1px solid #ffffff12"><div class="grow">${e.name}<div class="small">${new Date(e.at).toLocaleString('ru-RU',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</div></div><b class="money ${e.sum>=0?'good':'bad'}">${e.sum>0?'+':''}${fmt(e.sum)}</b></div>`).join(''):'<p class="small">Здесь появятся первые операции компании.</p>')
+}
+const colors=['#e3a343','#63acbe','#91b864','#d47e65','#a28ac7','#65b594','#d194a2','#7393cf','#d6ba68','#7bbaae','#b98b60','#689bbb'];
+function normalize(coords){let x=Math.min(...coords.map(p=>p[0])),y=Math.min(...coords.map(p=>p[1]));return coords.map(p=>[p[0]-x,p[1]-y])}
+function rotate(a){return normalize(a.map(([x,y])=>[-y,x]))}
+function generatePuzzle(){
+ let a=Array(24).fill(-1),q=[];
+ while(a.includes(-1)){
+ let t=a.indexOf(-1),p=[t];a[t]=q.length;
+ for(let i=0,k=rand(2,4);i<k;i++){
+ let b=p.flatMap(u=>[u+6,u-6,u%6?u-1:-1,u%6<5?u+1:-1]).filter(j=>a[j]===-1);
+ if(!b.length)break;
+ let h=pick(b);a[h]=q.length;p.push(h)
+ }
+ q.push(p)
+ }
+ let ps=q.map(original=>{let shape=normalize(original.map(i=>[i%6,Math.floor(i/6)]));for(let i=rand(0,3);i>0;i--)shape=rotate(shape);return {original,shape,placed:null}});
+ for(let i=ps.length-1;i>0;i--){let j=rand(0,i);[ps[i],ps[j]]=[ps[j],ps[i]]}
+ return {ps,hints:0};
+}
+function shapeHTML(shape,c){
+ let w=Math.max(...shape.map(p=>p[0]))+1,h=Math.max(...shape.map(p=>p[1]))+1;
+ let html=`<span class="shape" style="grid-template-columns:repeat(${w},11px)">`;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++)html+=`<i style="background:${shape.some(p=>p[0]===x&&p[1]===y)?c:'transparent'}"></i>`;
+ return html+'</span>'
+}
+function boardCells(){
+ let a=Array(24).fill(-1);G.puzzle.ps.forEach((p,i)=>{if(p.placed)p.placed.forEach(j=>a[j]=i)});return a
+}
+function puzzleReward(){return Math.max(450,1700+level()*150-G.puzzle.hints*250)}
+function warehouseView(){
+ if(!G.puzzle){G.puzzle=generatePuzzle();part=0;save()}
+ let q=G.puzzle,a=boardCells();
+ if(!q.ps[part]||q.ps[part].placed)part=q.ps.findIndex(p=>!p.placed);
+ return head('Погрузка','Заполни весь кузов без зазоров.',`<span class="tag green">+${fmt(puzzleReward())}</span>`)+`<div class="between small"><span>Кузов 6 × 4</span><span>${24-a.filter(x=>x<0).length} / 24</span></div><div id="board">${a.map((v,i)=>`<button aria-label="Ячейка ${i+1}" class="cell ${v>=0?'filled':''}" ${v>=0?`style="background:${colors[v]}"`:''} onclick="place(${i})"></button>`).join('')}</div><div id="parts">${q.ps.map((p,i)=>`<button class="part ${part===i?'on':''} ${p.placed?'done':''}" onclick="selectPart(${i})">${shapeHTML(p.shape,colors[i])}</button>`).join('')}</div><div class="row" style="margin:12px 0"><button class="secondary grow" onclick="turnPart()">${icon('refresh',16)} Повернуть</button><button class="secondary grow" onclick="hint()">Подсказка</button></div><p class="small">Выбери фигуру и нажми на клетку для её верхнего левого угла. Нажми на установленную фигуру, чтобы убрать. Подсказка восстановит правильную раскладку для одной дополнительной фигуры.</p><div class="sep"></div><div class="between"><button class="secondary compact" onclick="resetPuzzle()">С начала</button><button class="secondary compact" onclick="go('orders')">К заказам</button></div>`
+}
+function selectPart(i){let p=G.puzzle.ps[i];if(p.placed)p.placed=null;part=i;save();render(true)}
+function turnPart(){let p=G.puzzle.ps[part];if(p&&!p.placed){p.shape=rotate(p.shape);beep(420);save();render(true)}}
+function place(i){
+ let q=G.puzzle,a=boardCells();
+ if(a[i]>=0)return selectPart(a[i]);
+ let p=q.ps[part];if(!p)return;
+ let x=i%6,y=Math.floor(i/6),cells=p.shape.map(([dx,dy])=>[x+dx,y+dy]);
+ if(cells.some(([u,v])=>u>=6||v>=4||a[v*6+u]>=0))return toast('Здесь груз не помещается');
+ p.placed=cells.map(([u,v])=>v*6+u);beep(450);checkPuzzle();
+}
+function checkPuzzle(){
+ if(G.puzzle.ps.every(p=>p.placed)){
+ let reward=puzzleReward();G.day.boxes++;G.packs++;G.xp+=10;addLog('Погрузка на складе',reward);
+ G.puzzle=generatePuzzle();part=0;beep(660);beep(880,.12);
+ toast('Кузов собран! +'+fmt(reward)+' · 10 XP');
+ }
+ save();render(true)
+}
+function hint(){
+ let q=G.puzzle;q.hints++;let correct=p=>p.placed&&p.placed.length===p.original.length&&p.original.every(v=>p.placed.includes(v));
+ let p=q.ps.find(p=>!correct(p));if(!p)return;
+ q.ps.forEach(x=>{if(x.placed&&x.placed.some(v=>p.original.includes(v)))x.placed=null});
+ p.placed=p.original.slice();p.shape=normalize(p.original.map(i=>[i%6,Math.floor(i/6)]));checkPuzzle()
+}
+function resetPuzzle(){G.puzzle.ps.forEach(p=>p.placed=null);part=0;save();render(true)}
+function render(keep=false){
+ let scroll=$('content').scrollTop;
+ $('world').className=expanded?'expanded':tab==='orders'?'':'short';
+ renderHud();
+ let views={orders:ordersView,fleet:fleetView,base:baseView,warehouse:warehouseView,shift:shiftView,company:companyView};
+ $('content').innerHTML=views[tab]();
+ $('actions').innerHTML=actionView();
+ $('content').scrollTop=keep?scroll:0;
+ let t=activeTruck();
+ $('mapBottom').innerHTML=G.trucks.filter(t=>t.trip).slice(0,2).map(t=>`<button class="glass truckStatus" onclick="truckId=${t.id};go('orders')"><div class="between"><strong>${truckName(t)}</strong><b class="gold" data-time="${t.id}"></b></div><div class="small">${t.trip.orders.map(o=>towns[o.dest][0]).join(' · ')}</div><div class="track" style="margin-top:6px"><i data-progress="${t.id}"></i></div></button>`).join('')||`<button class="glass truckStatus" onclick="go('fleet')"><div class="row">${icon('truck',22)}<div><strong>${truckName(t)}</strong><div class="small">${models[t.m].cap} кг · готов к загрузке</div></div></div></button>`;
+ updateTimers();
+}
+function updateTimers(){
+ document.querySelectorAll('[data-time]').forEach(n=>{let t=G.trucks.find(t=>t.id===+n.dataset.time);if(t?.trip)n.textContent=sec((t.trip.end-now())/1000)});
+ document.querySelectorAll('[data-progress]').forEach(n=>{let t=G.trucks.find(t=>t.id===+n.dataset.progress);if(t?.trip)n.style.width=clamp(100*(now()-t.trip.start)/(t.trip.end-t.trip.start),0,100)+'%'});
+ $('clock').textContent=new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'})
+}
+function openModal(title,content,type='info'){
+ modalType=type;
+ $('modal').innerHTML=`<div class="between"><h2>${title}</h2><button class="iconbtn" onclick="closeModal()">${icon('close',18)}</button></div>${content}`;
+ $('overlay').className='show';$('modal').scrollTop=0
+}
+function closeModal(){modalType='';$('overlay').className=''}
+$('overlay').onclick=e=>{if(e.target===$('overlay'))closeModal()};
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closeModal()});
+function routeModal(){
+ let q=routePrice(picks());
+ openModal('План рейса',`<p>Порядок доставки влияет на расстояние и расходы. Нажми на точку, чтобы передвинуть её раньше.</p><div class="routeLine"><span class="routechip">База</span>${picks().map((o,i)=>`<button class="routechip" onclick="moveStop(${i});routeModal()"><i>${i+1}</i>${towns[o.dest][0]}</button>`).join('')}<span class="routechip">База</span></div><button class="secondary full" onclick="optimize();routeModal()">Оптимизировать маршрут</button><div class="section">Длительность</div><div class="tabs">${['Город','30 минут','4 часа'].map((n,i)=>`<button class="${longMode===i?'active':''}" onclick="longMode=${i};render(true);routeModal()">${n}</button>`).join('')}</div><p>${longMode?'Водитель выполняет серию перевозок по этому маршруту, даже если ты закроешь игру.':'Короткий рейс по городу для активной игры.'}</p><div class="card"><div class="between"><span>Выручка</span><b>${fmt(q.revenue)}</b></div><div class="between"><span>Транспортные расходы</span><b>−${fmt(q.cost)}</b></div><div class="between"><span>Износ</span><b>${q.wear}%</b></div><div class="between"><span>Время</span><b>${sec(q.seconds)}</b></div>${q.grey?`<div class="between bad"><span>Шанс проверки</span><b>${chance(q.risk)}%</b></div>`:''}<div class="sep"></div><div class="between good"><b>Прибыль до штрафов</b><h3>${fmt(q.profit)}</h3></div></div><button class="primary" ${valid()?'disabled':''} onclick="closeModal();dispatch()">${valid()||'Отправить машину'}</button>`,'route')
+}
+function riskHelp(){
+ openModal('Серые контракты',`<div style="margin:20px 0" class="between"><strong>Внимание инспекции</strong><h2 class="bad">${G.risk} / 100</h2></div>${bar(G.risk,'var(--red)')}<p>Серые заказы приносят примерно вдвое больше денег. Каждый добавляет 22 пункта риска. Обычный рейс снижает показатель на 7.</p><p>Для рейса с серым грузом шанс проверки рассчитывается после добавления риска. При проверке штраф составит от 78 до 130% выручки рейса, а репутация снизится на 5.</p><div class="card"><div class="between"><span>Проверок со штрафом</span><b>${G.checks}</b></div><div class="between"><span>Следующий серый заказ</span><b class="bad">${chance(Math.min(100,G.risk+22))}% проверки</b></div></div><p class="small">Это вымышленная игровая экономика. При штрафе компания сохраняет небольшой резерв на продолжение работы.</p><button class="primary" onclick="closeModal()">Понятно</button>`)
+}
+function settings(){
+ openModal('Настройки',`<p>Свой автопарк · Прототип 0.1</p><div class="card"><b class="${storageOK?'good':'gold'}">${storageOK?'Локальное сохранение активно':'Хранилище браузера недоступно'}</b><p>Прогресс хранится на этом устройстве. Для переноса скачай копию игры со своим сохранением.</p></div><button class="secondary full" onclick="G.sound=!G.sound;save();settings();beep()">Звуки · ${G.sound?'включены':'выключены'}</button><button class="secondary full" onclick="downloadGame()">Скачать игру с прогрессом</button><button class="secondary full" onclick="guide()">Как играть</button><button class="secondary full" onclick="resetCamera();closeModal()">Вернуть камеру в центр</button><button class="secondary full bad" onclick="confirmReset()">Начать заново</button>`,'settings')
+}
+function guide(){
+ openModal('Первые шаги',`<p><b class="gold">1. Собери маршрут.</b> На бирже выбери несколько грузов в пределах вместимости фургона. Нажми на время рейса, чтобы настроить маршрут.</p><p><b class="gold">2. Заработай.</b> Отправь машину. Расходы спишутся сразу, оплата придёт после возвращения. Пока водитель в пути, можно поработать на складе.</p><p><b class="gold">3. Развивай парк.</b> Чини машины, расширяй стоянку на базе и покупай транспорт с водителями.</p><p><b class="gold">4. Оставляй длинные рейсы.</b> Перед выходом в плане рейса выбери 30 минут или 4 часа.</p><p><b class="gold">5. Получай премии.</b> На вкладках «Смены» и «Бизнес» находятся дополнительные награды.</p><p>Карту можно двигать мышью или пальцем. Нажимай на названия объектов для выбора заказов.</p><button class="primary" onclick="closeModal()">Всё ясно</button>`)
+}
+function confirmReset(){
+ openModal('Начать заново?',`<p>Все машины, деньги и достижения этой компании будут удалены из локального сохранения.</p><button class="secondary full bad" onclick="resetGame()">Удалить прогресс</button><button class="primary" onclick="closeModal()">Продолжить игру</button>`)
+}
+function resetGame(){
+ G=init();G.orders=[makeOrder(0,1,400,3500),makeOrder(2,2,300,2900)];replenish();truckId=1;selected=[G.orders[0].id];filter='all';longMode=0;part=0;staticDirty=true;save();closeModal();resetCamera();go('orders');toast('Новая компания создана')
+}
+function downloadGame(){
+ save();
+ let html=BASEHTML.replace(/const EMBED=(?:null|\{[^\n]*\});/,()=>`const EMBED=${JSON.stringify(G).replace(/</g,'\\u003c')};`);
+ let blob=new Blob([html],{type:'text/html;charset=utf-8'}),url=URL.createObjectURL(blob),a=document.createElement('a');
+ a.href=url;a.download='autopark.html';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),5000);
+ toast('Если загрузка разрешена, открой autopark.html в браузере')
+}
+$('logo').innerHTML=icon('truck',31);$('settings').innerHTML=icon('settings',20);$('pin').innerHTML=icon('pin',17);$('center').innerHTML=icon('center',18);$('expand').innerHTML=icon('expand',17);
+
+/* Изометрический город */
+const canvas=$('city'),ctx=canvas.getContext('2d'),terrain=document.createElement('canvas');
+let C=ctx,W=0,H=0,dpr=1,S=100,OX=0,OY=0,staticDirty=true,hitLabels=[],seed=101;
+function rng(){seed=(seed*1664525+1013904223)>>>0;return seed/4294967296}
+function pr(x,y,z=0){return [OX+(x-y)*S,OY+(x+y-4)*S*.51-z*S]}
+function poly(pts,color,stroke='',line=1){
+ C.beginPath();for(let i=0;i<pts.length;i++){let p=pts[i];if(i)C.lineTo(p[0],p[1]);else C.moveTo(p[0],p[1])}C.closePath();C.fillStyle=color;C.fill();if(stroke){C.strokeStyle=stroke;C.lineWidth=line;C.stroke()}
+}
+function ground(x,y,w,d,color,z=0){poly([pr(x,y,z),pr(x+w,y,z),pr(x+w,y+d,z),pr(x,y+d,z)],color)}
+function stroke3(points,color,width=1,dash=[]){
+ C.beginPath();points.forEach((p,i)=>{let a=pr(...p);if(i)C.lineTo(...a);else C.moveTo(...a)});
+ C.strokeStyle=color;C.lineWidth=width;C.lineCap='round';C.lineJoin='round';C.setLineDash(dash);C.stroke();C.setLineDash([])
+}
+function shade(hex,k){
+ let v=parseInt(hex.slice(1),16);return `rgb(${clamp((v>>16)+k,0,255)},${clamp(((v>>8)&255)+k,0,255)},${clamp((v&255)+k,0,255)})`
+}
+function cube(x,y,z,w,d,h,c,roof=null){
+ let a=pr(x,y,z+h),b=pr(x+w,y,z+h),e=pr(x+w,y+d,z+h),f=pr(x,y+d,z+h);
+ poly([f,e,pr(x+w,y+d,z),pr(x,y+d,z)],shade(c,-12));
+ poly([b,e,pr(x+w,y+d,z),pr(x+w,y,z)],shade(c,-38));
+ poly([a,b,e,f],roof||shade(c,15));
+}
+function ellipse(x,y,rx,ry,c){C.beginPath();C.ellipse(x,y,rx,ry,0,0,Math.PI*2);C.fillStyle=c;C.fill()}
+function tree(x,y,h,variant=0){
+ let [u,v]=pr(x,y);let r=h*S;
+ ellipse(u+r*.19,v+r*.035,r*.41,r*.15,'#2d4d3950');
+ cube(x-.012,y-.012,0,.024,.024,h*.35,'#987454');
+ if(variant%3===0){
+ for(let j=0;j<3;j++){
+ let n=r*(.36-j*.055),bottom=v-r*(.2+j*.21),top=v-r*(.66+j*.18);
+ poly([[u,top],[u-n,bottom-1],[u,bottom+n*.34],[u+n,bottom-1]],['#30785a','#3d8b63','#58a06b'][j]);
+ poly([[u,top],[u,bottom+n*.34],[u+n,bottom-1]],'#183c3340')
+ }
+ }else{
+ let c=['#598d45','#6f9c4c','#5d995a','#bc9d40','#7bab50'][variant%5];
+ ellipse(u,v-r*.58,r*.38,r*.39,c);
+ ellipse(u-r*.11,v-r*.7,r*.3,r*.28,shade(c,22));
+ ellipse(u+r*.12,v-r*.53,r*.25,r*.29,shade(c,-9));
+ }
+}
+function shadow(x,y,w,d,h){ground(x+h*.25,y-h*.09,w,d+.03,'#1b38442b')}
+function windowPane(x,y,z,w,h,side){
+ let ax=side?0:w,ay=side?w:0;
+ poly([pr(x,y,z),pr(x+ax,y+ay,z),pr(x+ax,y+ay,z+h),pr(x,y,z+h)],side?'#3e5a67':'#658491');
+ stroke3([[x,y,z+h*.8],[x+ax,y+ay,z+h*.8]],'#c4dce0',Math.max(.5,S*.006))
+}
+function building(x,y,w,d,h,c,roof,kind=0){
+ shadow(x,y,w,d,h);cube(x,y,0,w,d,h,c);
+ cube(x-.012,y-.012,h,w+.024,d+.024,.022,roof);
+ cube(x+.018,y+.018,h+.022,w-.036,d-.036,.009,shade(roof,12));
+ if(kind===1||kind===0){
+ let floors=kind===1?Math.max(2,Math.round(h/.116)):1;
+ for(let f=0;f<floors;f++){
+ let z=.045+f*(h/floors);
+ let num=Math.max(2,Math.floor(w/.095));
+ for(let k=0;k<num;k++)windowPane(x+.025+k*(w-.036)/num,y+d+.001,z,.046,.048,false);
+ let n=Math.max(2,Math.floor(d/.10));for(let k=0;k<n;k++)windowPane(x+w+.001,y+.024+k*(d-.04)/n,z,.045,.048,true)
+ }
+ cube(x+w*.6,y+d*.17,h+.03,.07,.07,.036,'#96a5a7');
+ cube(x+w*.2,y+d*.5,h+.03,.09,.055,.03,'#a8b1ae');
+ }else{
+ let count=Math.max(1,Math.floor(w/.15));
+ for(let j=0;j<count;j++){
+ let a=x+.025+j*w/count,r=w/count-.05;
+ poly([pr(a,y+d,.015),pr(a+r,y+d,.015),pr(a+r,y+d,h*.72),pr(a,y+d,h*.72)],'#4c6571');
+ for(let i=1;i<4;i++)stroke3([[a,y+d,h*.16*i],[a+r,y+d,h*.16*i]],'#78909a',.7);
+ }
+ for(let j=0;j<5;j++)stroke3([[x+.03,y+.03+j*(d-.06)/4,h+.035],[x+w-.03,y+.03+j*(d-.06)/4,h+.035]],'#ffffff40',.8);
+ cube(x+.01,y+d-.005,h*.79,w-.02,.02,.025,roof)
+ }
+}
+function house(x,y,w,d,h,c,roof){
+ shadow(x,y,w,d,h);cube(x,y,0,w,d,h,c);
+ let top=h+.075;
+ poly([pr(x-.015,y-.015,h),pr(x+w+.015,y-.015,h),pr(x+w+.015,y+d*.5,top),pr(x-.015,y+d*.5,top)],shade(roof,12));
+ poly([pr(x-.015,y+d*.5,top),pr(x+w+.015,y+d*.5,top),pr(x+w+.015,y+d+.015,h),pr(x-.015,y+d+.015,h)],roof);
+ poly([pr(x+w,y,h),pr(x+w,y+d*.5,top),pr(x+w,y+d,h)],shade(c,-35));
+ windowPane(x+.03,y+d,.038,.05,.05,false);windowPane(x+w-.08,y+d,.038,.05,.05,false);
+ cube(x+w*.67,y+d*.25,h+.035,.027,.027,.07,'#b89576')
+}
+function truck(x,y,dx,dy,color,size=1,player=false){
+ let sx=dx>=0?1:-1,sy=dy>=0?1:-1;
+ function p(a,b,z){return Math.abs(dx)>0?pr(x+a*sx*size,y+b*sx*size,z*size):pr(x-b*sy*size,y+a*sy*size,z*size)}
+ let base=p(0,0,0);ellipse(base[0],base[1]+1,S*.13*size,S*.043*size,'#1e2c3744');
+ function localBox(a,b,z,w,d,h,c){
+ let xs=[],ys=[];
+ for(let u of [a,a+w])for(let v of [b,b+d]){
+ xs.push(Math.abs(dx)>0?x+u*sx*size:x-v*sy*size);
+ ys.push(Math.abs(dx)>0?y+v*sx*size:y+u*sy*size)
+ }
+ cube(Math.min(...xs),Math.min(...ys),z*size,Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys),h*size,c)
+ }
+ localBox(-.108,-.044,.019,.212,.088,.024,'#35424a');
+ localBox(-.105,-.048,.04,.143,.096,.092,player?'#f4f2dc':'#c0c8bf');
+ localBox(-.105,-.049,.066,.144,.098,.019,color);
+ localBox(.042,-.045,.04,.065,.09,.065,color);
+ localBox(.057,-.046,.075,.046,.092,.028,'#405b6b');
+ localBox(.044,-.047,.103,.057,.094,.008,color);
+ for(let a of [-.066,.077]){
+ let b=dx!==0?sx*.049:-sy*.049;
+ let [u,v]=p(a,b,.024);
+ ellipse(u,v,S*.019*size,S*.023*size,'#25323c');ellipse(u,v,S*.009*size,S*.011*size,'#9babb0')
+ }
+}
+function block(x,y){
+ let id=(x*5+y+15)%6;
+ ground(x+.097,y+.097,.806,.806,'#b8c4ac');
+ ground(x+.12,y+.12,.76,.76,'#92b879');
+ if(x===1&&y===2){
+ ground(x+.13,y+.13,.74,.74,'#9aa7a1');
+ for(let i=0;i<5;i++){
+ let a=x+.16+i*.136;
+ stroke3([[a,y+.58],[a,y+.83]],'#e4e6d3',1.2);
+ if(i<G.trucks.length&&!G.trucks[i].trip)truck(a+.062,y+.70,0,1,models[G.trucks[i].m].color,.94,true)
+ }
+ building(x+.18,y+.18,.48,.32,.20+G.build[1]*.018,'#d7c8a9','#297c7e',2);
+ building(x+.68,y+.2,.14,.27,.15+G.build[4]*.035,'#e1ddc2','#da8047',0);
+ cube(x+.16,y+.525,.01,.5,.025,.02,'#e8ae42');
+ if(G.build[2]){cube(x+.74,y+.65,0,.025,.025,.14,'#73868d');cube(x+.66,y+.59,.14,.17,.13,.025,'#eaa544')}
+ tree(x+.134,y+.28,.19,2);tree(x+.84,y+.52,.16,0);
+ }else if(x===2&&y===1){
+ ground(x+.13,y+.13,.74,.74,'#abb4a7');
+ building(x+.16,y+.18,.55,.37,.22,'#bb8064','#a94736',2);
+ for(let n=0;n<2;n++){let xx=x+.2+n*.14;cube(xx,y+.2,.22,.059,.059,.38,'#b75742');for(let z of [.32,.45,.56])cube(xx-.001,y+.199,z,.061,.061,.035,'#e8dbc1')}
+ for(let a=0;a<3;a++)for(let b=0;b<2;b++)cube(x+.25+a*.18,y+.64+b*.082,0,.16,.07,.07,['#ae5c43','#548697','#c69b42'][(a+b)%3]);
+ }else if(x===0&&y===1){
+ ground(x+.15,y+.15,.7,.7,'#c8c0a5');
+ building(x+.18,y+.17,.58,.32,.18,'#e5d7b6','#c46850',0);
+ for(let a=0;a<4;a++){cube(x+.2+a*.145,y+.56,0,.12,.17,.067,'#ae805e');cube(x+.19+a*.145,y+.55,.067,.14,.19,.026,a%2?'#f4d49b':'#df7550')}
+ tree(x+.83,y+.22,.22,1);
+ }else if(x===2&&y===2){
+ ground(x+.12,y+.12,.76,.76,'#a3b1a0');
+ building(x+.15,y+.17,.6,.35,.175,'#c1d0cc','#5b8290',2);
+ for(let i=0;i<4;i++){cube(x+.20+i*.15,y+.61,0,.13,.2,.08,['#b75f48','#5e8893','#c79e4a','#688d6c'][i])}
+ }else if(id===1||id===4){
+ for(let i=0;i<16;i++)tree(x+.17+rng()*.66,y+.17+rng()*.66,.12+rng()*.18,i%5);
+ ground(x+.46,y+.12,.056,.76,'#c9c4a2');ground(x+.12,y+.45,.76,.05,'#c9c4a2');
+ tree(x+.72,y+.33,.27,0);
+ }else if(id===2||id===5){
+ let c=pickSeed(['#ecdbb7','#d6b49b','#d8d6c6','#c1cccb']);
+ building(x+.17,y+.17,.48,.25,.25+rng()*.28,c,'#8a9ca0',1);
+ building(x+.51,y+.52,.3,.28,.22+rng()*.17,'#e2cbab','#8c9da1',1);
+ for(let j=0;j<4;j++)tree(x+.22+j*.075,y+.69,.16+rng()*.10,j+1);
+ }else{
+ for(let k=0;k<2;k++)for(let j=0;j<2;j++){
+ let a=x+.17+k*.355,b=y+.17+j*.355;
+ house(a,b,.24,.21,.115,pickSeed(['#e6d1ab','#d6b997','#dce0c7']),pickSeed(['#9b5846','#527e89','#728d78','#b7784c']));
+ tree(a+.255,b+.20,.13+rng()*.09,j+k+1)
+ }
+ }
+}
+function pickSeed(a){return a[Math.floor(rng()*a.length)]}
+function paintTerrain(){
+ C=terrain.getContext('2d');C.setTransform(dpr,0,0,dpr,0,0);seed=745;
+ C.fillStyle='#92b477';C.fillRect(0,0,W,H);
+ for(let i=0;i<850;i++){
+ let x=rng()*14-5,y=rng()*14-5;
+ ground(x,y,.04+rng()*.11,.03+rng()*.09,rng()>.5?'#b6cb813b':'#739c6233')
+ }
+ ground(3.47,-8,.73,20,'#b8c096');ground(3.52,-8,.62,20,'#79adb1');ground(3.57,-8,.51,20,'#5d9fae');
+ for(let j=0;j<150;j++){
+ let x=3.58+rng()*.44,y=rng()*13-5;
+ stroke3([[x,y],[x,y+.025+rng()*.14]],'#c7e4dc5e',1)
+ }
+ for(let j=0;j<950;j++){
+ let x=rng()*12-4,y=rng()*12-4;
+ if((x<-.17||x>4.18||y<-.17||y>4.18)&&!(x>3.32&&x<4.2)&&Math.abs(x-Math.round(x))>.11&&Math.abs(y-Math.round(y))>.11)tree(x,y,.13+rng()*.22,Math.floor(rng()*6));
+ }
+ for(let i=-1;i<=5;i++){
+ let v=i===4?4.5:i;
+ ground(-3,v-.096,10,.192,'#bfc4b4');ground(-3,v-.079,10,.158,'#5e6d70');
+ ground(v-.096,-3,.192,10,'#bfc4b4');ground(v-.079,-3,.158,10,'#5e6d70');
+ stroke3([[-3,v],[7,v]],'#e6e2cb',Math.max(.75,S*.008),[S*.054,S*.065]);
+ stroke3([[v,-3],[v,7]],'#e6e2cb',Math.max(.75,S*.008),[S*.054,S*.065]);
+ }
+ ground(-3,4-.096,10,.192,'#bfc4b4');ground(-3,4-.079,10,.158,'#5e6d70');stroke3([[-3,4],[7,4]],'#e0dfc8',1,[S*.05,S*.065]);
+ for(let x=0;x<=3;x++)for(let y=0;y<=4;y++){
+ ground(x-.086,y-.086,.172,.172,'#5e6d70');
+ if((x+y)%2===0)for(let k=0;k<5;k++)ground(x+.105,y-.061+k*.027,.044,.014,'#d9dece');
+ }
+ for(let j=0;j<=4;j++){
+ cube(3.46,j-.095,.001,.74,.017,.024,'#aab0a6');cube(3.46,j+.079,.001,.74,.017,.024,'#c4c4ae')
+ }
+ for(let sum=-2;sum<=8;sum++)for(let x=-1;x<=4;x++){
+ let y=sum-x;if(y< -1||y>4)continue;
+ if(x===3){
+ for(let j=0;j<4;j++){tree(3.19+rng()*.19,y+.18+j*.17,.14+rng()*.12,j%3)}
+ continue
+ }
+ if(x===4)continue;
+ block(x,y)
+ }
+ for(let i=0;i<16;i++){
+ let [x,y]=[Math.floor(i/4),i%4];
+ let a=x+.09,b=y+.33;
+ stroke3([[a,b,0],[a,b,.13],[a-.042,b,.13]],'#425760',1.4);
+ let [u,v]=pr(a-.042,b,.13);ellipse(u,v,2,1.3,'#f5e1ab')
+ }
+ C=ctx;staticDirty=false;
+}
+function resize(){
+ let r=canvas.getBoundingClientRect();
+ if(!r.width||!r.height)return;
+ W=r.width;H=r.height;dpr=Math.min(window.devicePixelRatio||1,2);
+ canvas.width=terrain.width=Math.round(W*dpr);canvas.height=terrain.height=Math.round(H*dpr);
+ staticDirty=true
+}
+new ResizeObserver(resize).observe($('world'));
+function zoomBy(v){cam.zoom=clamp(cam.zoom*v,.68,2.4);staticDirty=true}
+function resetCamera(){cam={zoom:1,x:0,y:0};staticDirty=true}
+function expandMap(){expanded=!expanded;$('world').className=expanded?'expanded':tab==='orders'?'':'short';resetCamera()}
+function routePoints(stops){
+ let a=[];
+ for(let j=1;j<stops.length;j++){
+ let t=towns[stops[j-1]],u=towns[stops[j]];
+ let x=t[1],y=t[2];
+ if(!a.length)a.push([x,y]);
+ if(j%2){if(x!==u[1])a.push([u[1],y]);if(y!==u[2])a.push([u[1],u[2]])}
+ else{if(y!==u[2])a.push([x,u[2]]);if(x!==u[1])a.push([u[1],u[2]])}
+ }
+ return a;
+}
+function posAt(pts,pct){
+ let lengths=pts.slice(1).map((p,i)=>Math.abs(p[0]-pts[i][0])+Math.abs(p[1]-pts[i][1]));
+ let d=lengths.reduce((a,b)=>a+b,0)*pct;
+ for(let i=0;i<lengths.length;i++){
+ let n=lengths[i];if(!n)continue;
+ if(d<=n||i===lengths.length-1){
+ let a=pts[i],b=pts[i+1],dx=b[0]-a[0],dy=b[1]-a[1];
+ return [a[0]+dx*d/n,a[1]+dy*d/n,dx,dy]
+ }d-=n
+ }
+ return [2,3,1,0]
+}
+function rounded(x,y,w,h,r){
+ C.beginPath();C.moveTo(x+r,y);C.arcTo(x+w,y,x+w,y+h,r);C.arcTo(x+w,y+h,x,y+h,r);C.arcTo(x,y+h,x,y,r);C.arcTo(x,y,x+w,y,r);C.closePath()
+}
+function label(i,on=false){
+ let t=towns[i],p=pr(t[1],t[2],.03),x=p[0],y=p[1],mini=W<500;
+ if(x<8||x>W-8||y<15||y>H-5)return;
+ let font=mini?10:12;
+ C.font=`700 ${font}px Arial,sans-serif`;
+ let title=i===0?'БАЗА':t[0],w=C.measureText(title).width+18,h=mini?20:24;
+ let tx=clamp(x-w/2,4,W-w-4),ty=y-h-9;
+ if(!on&&i!==0&&hitLabels.some(r=>tx<r.x+r.w+3&&tx+w+3>r.x&&ty<r.y+r.h+3&&ty+h+3>r.y))return;
+ let col=i===0?'#ffb13b':on?'#ffd18a':'#17303ced';
+ C.save();C.shadowColor='#172b3d55';C.shadowBlur=6;C.shadowOffsetY=3;
+ rounded(tx,ty,w,h,7);C.fillStyle=col;C.fill();C.restore();
+ poly([[x-4,ty+h-1],[x+4,ty+h-1],[x,y-3]],col);
+ C.fillStyle=i===0||on?'#26323a':'#f1f5ee';C.textAlign='center';C.textBaseline='middle';C.fillText(title,tx+w/2,ty+h/2+.5);
+ hitLabels.push({x:tx,y:ty,w,h,i})
+}
+let lastFrame=0;
+function draw(time){
+ requestAnimationFrame(draw);if(!W||!H||time-lastFrame<33)return;lastFrame=time;
+ S=Math.max(35,Math.min(W/6.4,H/3.7))*cam.zoom;
+ OX=W*.51+cam.x;OY=H*.49+cam.y;
+ if(staticDirty)paintTerrain();
+ C=ctx;C.setTransform(dpr,0,0,dpr,0,0);C.drawImage(terrain,0,0,W,H);
+ for(let i=0;i<10;i++){
+ let r=((time*.00005*(1+i%3*.15)+i*.283)%1)*7-1.6,v=i%4;
+ if(i%2)truck(r,v+.04,1,0,['#f2ce75','#c8d8dc','#cb714c'][i%3],.53);
+ else truck(v-.04,4.2-r,0,-1,'#93bec8',.5)
+ }
+ if(selected.length&&tab==='orders'&&!activeTruck().trip){
+ let pts=routePoints(routePrice(picks()).stops);
+ stroke3(pts,'#543a1d99',6);stroke3(pts,'#ffd06a',3.3,[8,5]);
+ }
+ let on=new Set(picks().map(o=>o.dest));
+ for(let t of G.trucks){
+ if(!t.trip)continue;
+ let q=t.trip,r=clamp((now()-q.start)/(q.end-q.start),0,1),pts=routePoints(q.stops);
+ stroke3(pts,'#15364380',6);stroke3(pts,q.grey?'#ff927a':'#a2efcb',3);
+ q.orders.forEach(o=>on.add(o.dest));
+ let p=posAt(pts,r),[u,v]=pr(p[0],p[1]);
+ ellipse(u,v,S*.16,S*.082,'#f5bb4445');
+ truck(...p,models[t.m].color,1.1,true);
+ C.fillStyle='#172633';C.beginPath();C.arc(u,v-S*.20,9,0,Math.PI*2);C.fill();C.fillStyle='#fff';C.font='bold 11px Arial';C.textAlign='center';C.textBaseline='middle';C.fillText(t.id,u,v-S*.20)
+ }
+ hitLabels=[];label(0,true);
+ for(let i of on)label(i,true);
+ if(H>180)for(let i=1;i<towns.length;i++)if(!on.has(i))label(i)
+}
+let drag=null;
+canvas.addEventListener('pointerdown',e=>{canvas.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY,cx:cam.x,cy:cam.y,moved:false}});
+canvas.addEventListener('pointermove',e=>{
+ if(!drag)return;
+ let dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+ if(Math.abs(dx)+Math.abs(dy)>4)drag.moved=true;
+ if(drag.moved){cam.x=clamp(drag.cx+dx,-W*.9,W*.9);cam.y=clamp(drag.cy+dy,-H,H);staticDirty=true}
+});
+canvas.addEventListener('pointerup',e=>{
+ if(drag&&!drag.moved){
+ let r=canvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+ let item=hitLabels.find(a=>x>=a.x&&x<=a.x+a.w&&y>=a.y&&y<=a.y+a.h+5);
+ if(item){
+ if(item.i===0)go('base');
+ else{
+ let offers=G.orders.filter(o=>o.dest===item.i);
+ openModal(towns[item.i][0],`<p>Расстояние от базы — ${dist(0,item.i)*3} км.</p>`+(offers.length?offers.map(o=>`<button class="secondary full between" onclick="closeModal();go('orders');filter='all';toggleOrder(${o.id})"><span>${types[o.type][0]} · ${o.weight} кг</span><b class="good">${fmt(o.pay)}</b></button>`).join(''):'<p>Сейчас заказов в этот район нет.</p>')+'<button class="primary" onclick="closeModal();go(\'orders\')">Открыть биржу</button>')
+ }
+ }
+ }
+ drag=null
+});
+canvas.addEventListener('pointercancel',()=>drag=null);
+canvas.addEventListener('wheel',e=>{e.preventDefault();zoomBy(e.deltaY>0?.9:1.11)},{passive:false});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save();else{tick(true);render(true)}});
+window.addEventListener('pagehide',save);
+resize();tick(true);render();save();requestAnimationFrame(draw);
+setInterval(()=>{tick();updateTimers()},500);
+if(!storageOK)setTimeout(()=>toast('Для сохранения прогресса скачай копию игры в настройках'),1400);
+</script>
+</body>
+</html>
