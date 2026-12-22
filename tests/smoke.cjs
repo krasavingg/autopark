@@ -90,6 +90,30 @@ assert.equal(s.prepRemainingMs,60000);assert(s.enemy.length>=4&&s.enemy.length<=
 console.log('PASS elimination, frozen ghost, final duel, last HQ, place and late game');
 
 for(const odds of Object.values(SHOP_ODDS))assert.equal(odds.reduce((a,b)=>a+b),100);
+// Force five identical rolls, including the two-model tier, without changing rarity.
+const originalRandom=Math.random;
+try{
+  let offset=0;
+  SHOP_ODDS[8].forEach((weight,i)=>{
+    const roll=(offset+weight/2)/100;
+    offset+=weight;
+    for(const pick of [0,.999999]){
+      let draws=0;
+      Math.random=()=>draws++%2===0?roll:pick;
+      const shop=offers(8);
+      assert.equal(shop.length,5);
+      assert(shop.every(id=>DB[id].cost===i+1));
+      assert.equal(shop.filter(id=>id===shop[0]).length,3);
+      assert.deepEqual(offers(8),shop);
+    }
+  });
+  const sequence=[0,0,0,.2,0,.2,0,.2,0,.2];
+  Math.random=()=>sequence.shift();
+  const bmpShop=offers(2);
+  assert.deepEqual(bmpShop.slice(0,4),['t55','bmp1','bmp1','bmp1']);
+  assert.notEqual(bmpShop[4],'bmp1');
+}finally{Math.random=originalRandom}
+console.log('PASS three-copy shop limit, all five rarities, fresh rolls, BMP-1 regression');
 assert.deepEqual([7,8,15,16,24,80].map(n=>interest(n)),[0,1,1,2,3,3]);
 startNew(false);reroll();assert.equal(s.coins,5);s.coins=1;reroll();assert.equal(s.coins,1);
 let before=JSON.stringify(s.table.bots);prepareTable();assert.equal(JSON.stringify(s.table.bots),before);
@@ -112,4 +136,4 @@ for(const d of roster){
 console.log('PASS all 18 abilities emit their own model and actual targets');
 // Export a real archive under one local identity; import as a separate user.
 profile.name='Tester A';profile.rating=1030;profile.snapshots=[{round:1,units:[{id:'t55',star:1,pos:17},{id:'bmp1',star:1,pos:18}]},{round:4,units:[{id:'t72',star:2,pos:25}]}];let code=shareCode();let orig=profile.id;assert(code.startsWith(CODE_PREFIX));assert.throws(()=>decodeCode(code));profile={id:'testerB123',name:'Tester B',rating:1000,rankGames:0,rankWins:0,snapshots:[],friends:[]};let imported=decodeCode(code);assert.equal(imported.id,orig);assert.equal(imported.snapshots.length,2);profile.friends.push(imported);assert.equal(findRankedOpponent().id,orig);s.phase='end';save();launchAsync(imported,'ranked');assert.equal(s.mode,'ranked');assert.equal(s.enemy[0].pos,12);assert.equal(s.enemy[0].id,'t55');assert.equal(s.enemy.length,2);let vs=makeBattle([{id:'t55',uid:1,star:1,pos:17}],[{id:'t55',uid:-1,star:1,pos:12}],1,true);assert.equal(vs.fighters[0].maxHp,vs.fighters[1].maxHp);s.round=4;s.enemy=opponentForRound(4);assert.equal(s.enemy[0].id,'t72');assert.equal(s.enemy[0].star,2);s.hp=40;s.enemyHP=2;s.board[0]=makeUnit('t55',2);startBattle();assert.equal(fields.length,1);setWinner(battle,0);skipBattle();assert.equal(s.phase,'end');assert(profile.rating>1000);assert.equal(profile.rankGames,1);let after=profile.rating;onOperationEnd();assert.equal(profile.rating,after);console.log('PASS exchange codes, mirrored async archived squads, fair units, local Elo once');`,ctx);
-console.log('PASS entire v0.6 smoke test');
+console.log('PASS entire v0.6.1 smoke test');

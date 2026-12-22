@@ -3,10 +3,14 @@ const ROLL_COST=2, XP_COST=3, BANK_STEP=8, START_COINS=7;
 function interest(coins=s.coins){return Math.min(3,Math.floor(coins/BANK_STEP))}
 function income(coins,win){return 5+Number(win)+interest(coins)}
 function offers(level){
+  const counts=new Map();
   return Array.from({length:5},()=>{
+    // Roll rarity independently. Only the model is restricted after a full triple.
     const tier=chance(SHOP_ODDS[level]);
-    const pool=roster.filter(d=>d.cost===tier);
-    return pool[Math.floor(Math.random()*pool.length)].id;
+    const pool=roster.filter(d=>d.cost===tier&&(counts.get(d.id)||0)<3);
+    const id=pool[Math.floor(Math.random()*pool.length)].id;
+    counts.set(id,(counts.get(id)||0)+1);
+    return id;
   });
 }
 function grantXP(commander,n){
