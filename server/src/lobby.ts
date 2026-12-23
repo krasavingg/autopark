@@ -7,7 +7,7 @@ import {rate,Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {Profile,STORE,Store,nickname} from './store';
 interface Peer{ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
-interface Entry{match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
+interface Entry{chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
   private log=new Logger('Lobby');
@@ -54,7 +54,7 @@ export class Lobby {
       if(!data||typeof data!=='object'||Array.isArray(data)){this.send(peer,'error',{code:'BAD_MESSAGE'});return;}
       void this.message(peer,data as Record<string,unknown>).catch(e=>{this.log.warn('Request failed: '+(e instanceof Error?e.message:'unknown'));this.send(peer,'error',{code:'SERVER_ERROR'});});
     });
-    this.send(peer,'hello',{protocol:1,rulesVersion:RULES_VERSION});
+    this.send(peer,'hello',{protocol:1,chat:true,rulesVersion:RULES_VERSION});
   }
   private send(peer:Peer,type:string,data:unknown){
     if(peer.ws.readyState!==WebSocket.OPEN)return;
@@ -92,6 +92,24 @@ export class Lobby {
     const id=peer.profile.id,entry=this.entry(id);
     if(this.peers.get(id)!==peer)return;
     switch(msg.type){
+      case 'chat':{
+        if(!entry||entry.match.id!==msg.matchId||entry.match.phase==='end'||typeof msg.text!=='string'||msg.text.length>320)return;
+        const sender=entry.match.players.find(p=>p.id===id);
+        if(!sender||sender.bot)return;
+        const text=msg.text.normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim();
+        if(!text||Array.from(text).length>160)return;
+        const now=Date.now(),times=entry.chatAt??=new Map<string,number>();
+        if(now-(times.get(id)??0)<1500){
+          this.send(peer,'chat_wait',{matchId:entry.match.id});return;
+        }
+        times.set(id,now);
+        for(const p of entry.match.players){
+          const recipient=this.peers.get(p.id);
+          if(recipient&&this.memberships.get(p.id)===entry.match.id)
+            this.send(recipient,'chat',{matchId:entry.match.id,name:sender.name,text});
+        }
+        return;
+      }
       case 'sync':this.sync(peer);return;
       case 'set_name':{
         const name=nickname(msg.name);

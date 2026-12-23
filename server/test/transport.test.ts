@@ -51,6 +51,14 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     const states=await Promise.all(clients.map(c=>c.wait('match')));
     assert(states.every(s=>s.id===states[0].id&&s.players.every((p:any)=>!p.bot)));
     const state=states[0],p=state.players[state.me],c=clients[0];
+    c.send({type:'chat',matchId:'other',text:'wrong room'});
+    c.send({type:'chat',matchId:state.id,text:'x'.repeat(161)});
+    c.send({type:'chat',matchId:state.id,name:'spoof',text:'  Всем\nпривет!  '});
+    c.send({type:'chat',matchId:state.id,text:'too fast'});
+    for(const client of clients){
+      assert.deepEqual(await client.wait('chat'),{matchId:state.id,name:p.name,text:'Всем привет!'});
+    }
+    assert.deepEqual(await c.wait('chat_wait'),{matchId:state.id});
     c.send({type:'set_name',name:'Поздно'});
     assert.equal((await c.wait('error')).code,'NAME_LOCKED');
     c.send({type:'action',action:{type:'buy',slot:0,turn:state.round,revision:p.revision}});

@@ -1,4 +1,4 @@
-# Tankobattler Server · 0.2.5 alpha (23.12.2026)
+# Tankobattler Server · 0.2.6 alpha (24.12.2026)
 
 Сервер для **Native 0.5.0**, не для старого HTML-прототипа. Один процесс NestJS, TypeScript, PostgreSQL и обычный WebSocket (не Socket.IO). Рассчитан на первоначальную закрытую альфу на VPS с 2 vCPU / 4 ГБ / 60 ГБ. Redis, Kubernetes и отдельные воркеры пока не нужны. Производственная вместимость не измерена.
 
@@ -83,11 +83,14 @@ cd /opt/tankobattler/server && docker compose exec -T db psql -U tankobattler -d
 
 JSON, обычный WebSocket, не Socket.IO. Сервер посылает `hello` с версией. Клиент обязан авторизоваться в течение 5 секунд. Токен не помещается в URL.
 
+При `hello.data.chat=true` участники текущего матча могут отправлять до 160 символов раз в 1,5 секунды. Сервер рассылает `chat` с полями `matchId`, `name`, `text` участникам, включая автора. При превышении частоты автор получает `chat_wait`. Сообщения не пишутся в БД и не восстанавливаются при подключении. Клиент хранит последние 50 сообщений до выхода из матча.
+
 Клиент → сервер:
 
 ```json
 {"type":"auth","token":"<token>","rulesVersion":"native-0.2.5-online-0.2"}
 {"type":"join"}
+{"type":"chat","matchId":"<id текущего матча>","text":"Всем привет!"}
 {"type":"cancel"}
 {"type":"leave","matchId":"<id текущего матча>"}
 {"type":"sync"}

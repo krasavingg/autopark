@@ -1,6 +1,6 @@
 {
   "name": "tankobattler-server",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "private": true,
   "description": "Authoritative Tankobattler multiplayer alpha",
   "scripts": {

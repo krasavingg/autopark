@@ -1,5 +1,6 @@
 extends Node
 ## Native transport for the authoritative multiplayer alpha.
+signal chat_received(data:Dictionary)
 signal guest_created
 signal authenticated(profile: Dictionary)
 signal queue_changed(queue: Variant)
@@ -15,6 +16,7 @@ const RULES_VERSION := "native-0.2.5-online-0.2"
 var api_url := ""
 var token := ""
 var profile: Dictionary = {}
+var supports_chat=false
 var match_state: Dictionary = {}
 var queue_state: Variant = null
 var _peer := WebSocketPeer.new()
@@ -172,7 +174,11 @@ func _process(_delta: float) -> void:
 func _handle(message: Dictionary) -> void:
 	var data: Variant = message.get("data")
 	match message.get("type"):
+		"chat","chat_wait":
+			if data is Dictionary and data.get("matchId")==match_state.get("id",""):
+				chat_received.emit(data)
 		"hello":
+			supports_chat=data is Dictionary and data.get("chat",false)
 			if not data is Dictionary or data.get("rulesVersion") != RULES_VERSION:
 				failed.emit("UPDATE_REQUIRED")
 				disconnect_session()
@@ -207,6 +213,9 @@ func _handle(message: Dictionary) -> void:
 		"error":
 			_action_pending = false
 			failed.emit(str(data.get("code", "UNKNOWN_ERROR")))
+
+func send_chat(room:String,body:String)->bool:
+	return supports_chat and _authorized and room==match_state.get("id") and _send({"type":"chat","matchId":room,"text":body})
 
 func _send(message: Dictionary) -> bool:
 	if not _running or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN: return false

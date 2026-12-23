@@ -41,6 +41,7 @@ var button_mesh={}
 var press=[]
 var origin=Vector2.ZERO
 var held=0.0
+var chat=preload("res://match_chat.gd").new()
 var name_edit=LineEdit.new()
 var library_mode=false
 const KNOWLEDGE_SECTIONS=["library","catalog","schools","economy","help"]
@@ -120,7 +121,8 @@ func _ready():
 	glow.fill_from=Vector2(.5,.5)
 	glow.fill_to=Vector2(1,.5)
 	frame_node.draw.connect(draw_preview)
-	for node in [music,fx,impact,radio,overlay,holiday_layer,modal,frame_node,name_edit]: add_child(node)
+	for node in [music,fx,impact,radio,overlay,holiday_layer,modal,frame_node,name_edit,chat]: add_child(node)
+	chat.setup(net,F)
 	name_edit.visible=false
 	name_edit.max_length=24
 	name_edit.text_submitted.connect(func(_value):
@@ -282,7 +284,8 @@ func _notification(what):
 			redraw()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: save()
 	if what==NOTIFICATION_WM_GO_BACK_REQUEST:
-		if panel!="": close()
+		if chat.box.visible: chat.collapse()
+		elif panel!="": close()
 		elif mode in ["prep","battle","result"]: act("options",0)
 		elif mode=="menu": get_tree().quit()
 
@@ -303,6 +306,7 @@ func _process(dt):
 		holiday.advance(dt)
 		holiday_layer.queue_redraw()
 	tick(minf(dt,.15))
+	chat.sync(online_id if online_active else "",mode in ["prep","battle","result"] and panel=="",left)
 	crew_update()
 	update_course(dt)
 	if active and mode in ["prep","battle"] and panel=="" and (tutorial or upgrade_time.any(func(v):return v>0) or ui_time>0):
@@ -352,7 +356,8 @@ func _process(dt):
 
 func _unhandled_input(e):
 	if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
-		if panel!="": close()
+		if chat.box.visible: chat.collapse()
+		elif panel!="": close()
 		elif mode in ["prep","battle"]: act("options",0)
 		elif view: act("watch",0)
 		elif mode=="prep": act("toggle",0)
@@ -1107,21 +1112,41 @@ func draw_hq_on_field(id:int,foe:bool):
 		txt("%d / 50"%players[id].hp,b,y-7,112,17,W,2,true)
 		bar(b+3,y+10,109,players[id].hp/50.0,col)
 
+# A display row is never a player index. Keep local seat zero and match pairs intact.
+func standings():
+	var order=range(players.size())
+	order.sort_custom(func(a,b):
+		var hp_a=players[a].hp
+		var hp_b=players[b].hp
+		if hp_a!=hp_b: return hp_a>hp_b
+		if online_active and online_global.size()==players.size(): return online_global[a]<online_global[b]
+		return a<b)
+	return order
+
+func standing_number(seat):
+	if players[seat].hp<=0: return "–"
+	var place=1
+	for p in players:
+		if p.hp>players[seat].hp: place+=1
+	return str(place)
+
 func draw_command_strip():
 	var gap=5
 	var w=(-left-18-gap*(names.size()-1))/names.size()
-	for i in names.size():
+	var order=standings()
+	for row_idx in order.size():
+		var i=order[row_idx]
 		var idx=-1
 		for j in pairs.size():
 			if i in pairs[j]: idx=j; break
-		var x=left+9+i*(w+gap)
+		var x=left+9+row_idx*(w+gap)
 		var hp=players[i].hp
 		var watched=idx==view
 		rect(x,5,w,48,P,G if watched else L,6)
-		txt(names[i],x+7,17,w-14,15,T if i==0 else W,0,true)
+		txt(standing_number(i)+"   "+names[i],x+7,17,w-14,15,T if i==0 else W,0,true)
 		txt(str(hp)+"/50" if hp else "Выбыл",x+7,34,w-14,13,R if hp==0 else D,0)
 		bar(x+7,44,w-14,hp/50.0,T if i==0 else R)
-		if idx>=0: hot(x,5,w,48,"watch",idx)
+		if hp>0 and idx>=0: hot(x,5,w,48,"watch",idx)
 		if upgrade_time.size()>i and upgrade_time[i]>0:
 			canvas.draw_rect(Rect2(x,5,w,48),Color(G,.6),false,2)
 
@@ -1132,11 +1157,14 @@ func draw_combat_header(pair):
 	var prep=wide_prep()
 	rect(left,0,full,57,Color("141618"),Z,0)
 	canvas.draw_line(Vector2(left,56),Vector2(576,56),Color("665434"),1)
-	icon("insignia",left+14,11,30,G)
+	var offset=100 if online_active and net.supports_chat else 52
+	if offset==52: icon("insignia",left+14,11,30,G)
 	if prep:
 		var player=players[0]
-		txt("РАУНД %d"%turn,left+52,18,205,19,W,0,true)
-		txt("%d мон. · ур. %d · %d опыта"%[player.coins,player.lv,player.xp],left+52,40,232,14,G,0,true)
+		txt("РАУНД %d"%turn,left+offset,18,205,19,W,0,true)
+		txt("%d мон. · ур. %d · %d опыта"%[player.coins,player.lv,player.xp],left+offset,40,232,14,G,0,true)
+	elif offset==100:
+		txt("РАУНД %d"%turn,left+offset,29,175,19,W,0,true)
 	else:
 		canvas.draw_texture_rect(art.wordmark,Rect2(left+51,19,139,19),false)
 		canvas.draw_line(Vector2(left+205,13),Vector2(left+205,44),L,1)
@@ -1193,20 +1221,24 @@ func combat_synergy(side:int,x:float,y:float,w:float):
 func draw_wide_sidebar():
 	var x=413.0
 	var w=155.0
-	for i in names.size():
+	var order=standings()
+	for row_idx in order.size():
+		var i=order[row_idx]
 		var idx=-1
 		for j in pairs.size():
 			if i in pairs[j]: idx=j; break
-		var y=67+i*54
+		var y=67+row_idx*54
 		var hp=players[i].hp
 		var highlight=i==pairs[view][0]
 		rect(x,y,w,49,Color("292a27") if highlight else Color("1d2022"),G if highlight else L,6)
-		txt(str(i+1),x+6,y+24,22,21,G if highlight else D,1,true)
+		txt(standing_number(i),x+6,y+24,22,21,G if highlight else D,1,true)
 		txt(names[i],x+34,y+15,w-43,16,T if i==0 else W,0,true)
-		var status="Выбыл" if hp<=0 else ("Готов" if wide_prep() and online_active and players[i].get("ready",false) else str(hp)+"/50")
+		var status="Выбыл" if hp<=0 else str(hp)+"/50"
+		if hp>0 and wide_prep() and online_active and players[i].get("ready",false):
+			icon("check",x+9,y+33,15,T)
 		bar(x+34,y+33,64,hp/50.0,T if i==0 else R)
 		txt(status,x+100,y+34,48,12,D,1)
-		if idx>=0: hot(x,y,w,49,"watch",idx)
+		if hp>0 and idx>=0: hot(x,y,w,49,"watch",idx)
 	var sy=72+names.size()*54
 	sy+=combat_synergy(0,x,sy,w)+6
 	sy+=combat_synergy(1,x,sy,w)+6
@@ -1662,7 +1694,7 @@ func draw_motion():
 			age+=maxf(0.0,SALVO_DELAY-strike_delays[view])
 			if strikes[view]>=0: age+=maxf(0.0,SALVO_DURATION-strikes[view])
 		var burn=clampf(1.0-age/4.0,0,1)
-		Arena.tank(canvas,u.i,pos,Arena.size_at(u.p.y)*.9,screen_heading(u.p,u.angle),Color(.38,.34,.29,.80))
+		Arena.tank(canvas,u.i,pos,Arena.size_at(u.p.y)*.9,screen_heading(u.p,u.angle),Color(.38,.34,.29,.80),true,u.star)
 		if age<.92 and not holiday.enabled:
 			var style=(u.uid+turn)%3
 			if style==0:
@@ -2459,21 +2491,22 @@ func demo(index,shift):
 func draw_upgrades():
 	if mode!="prep": return
 	canvas=overlay
+	var order=standings()
 	if wide_prep():
 		for i in range(1,upgrade_time.size()):
-			if upgrade_time[i]<=0: continue
-			var yy=67+i*54
+			if upgrade_time[i]<=0 or i>=players.size() or players[i].hp<=0: continue
+			var yy=67+order.find(i)*54
 			var event=advances[i]
 			var caption="Ур. %d"%players[i].lv if event.level else ("★3" if event.three else "★2")
 			canvas.draw_rect(Rect2(413,yy,155,49),Color(G,.55+.4*sin((5-upgrade_time[i])*9)),false,2)
-			rect(509,yy+24,54,20,BG)
-			txt(caption,509,yy+34,54,13,G,1,true)
+			rect(447,yy+24,64,20,BG)
+			txt(caption,447,yy+34,64,13,G,1,true)
 		return
 	var gap=5
 	var w=(-left-18-gap*(names.size()-1))/names.size()
 	for i in range(1,upgrade_time.size()):
-		if upgrade_time[i]<=0: continue
-		var x=left+9+i*(w+gap)
+		if upgrade_time[i]<=0 or i>=players.size() or players[i].hp<=0: continue
+		var x=left+9+order.find(i)*(w+gap)
 		var gold=Color(G,.55+.4*sin((5-upgrade_time[i])*9))
 		canvas.draw_rect(Rect2(x,5,w,48),gold,false,2)
 		var event=advances[i]

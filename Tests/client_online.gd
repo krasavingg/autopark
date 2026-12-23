@@ -39,6 +39,14 @@ func run():
 	if not check(await wait_until(func():return games.all(func(g):return g.mode=="prep" and g.online_active)),"match start"):return
 	var id=games[0].online_id
 	var buyer=games[0]
+	await process_frame
+	if not check(buyer.chat.visible,"chat enabled by server"):return
+	games[3].chat.mute.pressed.emit()
+	buyer.chat.toggle()
+	buyer.chat.submit("Всем привет!")
+	if not check(await wait_until(func():return games[2].chat.lines.size()==1),"match chat delivered"):return
+	if not check(games[2].chat.lines[0].ends_with("Всем привет!") and games[2].chat.unread==1 and games[3].chat.lines.is_empty(),"unread and muted"):return
+	buyer.chat.toggle()
 	if not check(not buyer.synergy_side(1).known,"enemy scouting unavailable in first preparation"):return
 	# Buy and sell through the actual owned-unit card, waiting for the
 	# authoritative slot and coin update rather than applying a client reward.
