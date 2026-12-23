@@ -1,18 +1,19 @@
 extends "res://online_match.gd"
 const B=preload("res://assets/OpenSans-Bold.ttf")
 const Syn=preload("res://synergy_ui.gd")
+const Visuals=preload("res://visual_theme.gd")
 const Winter=preload("res://new_year.gd")
 const CLIENT_VERSION=preload("res://version.gd").VERSION
 const F=preload("res://assets/OpenSans-Semibold.ttf")
-const W=Color("f2f7fa")
-const D=Color("a7bbca")
-const G=Color("ffbf48")
-const T=Color("63e5ca")
-const R=Color("ff9682")
-const A=Color("82ceff")
-const BG=Color("0b151f")
-const P=Color("1b2b39")
-const L=Color("334758")
+const W=Color("f2f1e8")
+const D=Color("aab0ad")
+const G=Color("efb34d")
+const T=Color("68d7b3")
+const R=Color("ed8b72")
+const A=Color("95c2de")
+const BG=Color("101416")
+const P=Color("23282a")
+const L=Color("424b4c")
 const Z=Color.TRANSPARENT
 const RARITY=[W,Color("c2d0db"),Color("53dfad"),A,Color("c69cff"),G]
 const LEADERBOARD_PER_PAGE=5
@@ -96,7 +97,6 @@ const SHOP_KEYS=["roll","xp","freeze"]
 const TRAVEL=.19
 const PULSE=.27
 var frames=[]
-var star_shape=PackedVector2Array()
 var preview_age=0.0
 var frame_node=Node2D.new()
 var app_suspended=false
@@ -119,10 +119,7 @@ func _ready():
 	glow.fill=GradientTexture2D.FILL_RADIAL
 	glow.fill_from=Vector2(.5,.5)
 	glow.fill_to=Vector2(1,.5)
-	for d in C.roster:
-		var frame={"recon":3,"artillery":4,"support":5}.get(d.role,{"ru":0,"us":1,"cn":2}[d.nation])
-		frames.append(Rect2(frame%3*256,frame/3*256,256,256))
-	for a in 10: star_shape.append(Vector2.UP.rotated(a*PI/5)*(5.7 if a%2==0 else 2.45))
+	for i in C.roster.size(): frames.append(Visuals.vehicle_region(i))
 	frame_node.draw.connect(draw_preview)
 	for node in [music,fx,impact,overlay,holiday_layer,modal,frame_node,name_edit]: add_child(node)
 	feed.mouse_filter=Control.MOUSE_FILTER_IGNORE
@@ -172,10 +169,7 @@ func fit(safe):
 	left=576-width
 	scale=Vector2.ONE*factor
 	position=safe.get_center()-Vector2(width,h)*factor*.5-Vector2(left*factor,0)
-	grid_y=60
-	row=(h-120)/6
-	field_x=left+clampf(-left*.19,108,168)
-	cell_w=(-field_x-8)/5.0
+	update_field_layout()
 	feed.position=Vector2(left+24,94)
 	feed.size=Vector2(576-left-48,574)
 	modal.position=Vector2(left*.5,popup_y)
@@ -183,7 +177,31 @@ func fit(safe):
 	name_edit.position=modal.position+Vector2(66,225)
 	redraw()
 
+func wide_prep()->bool:
+	return mode=="prep" and not tutorial and (not opened or view>0 or (online_active and not online_can_edit()))
+
+func combat_layout()->bool:
+	return mode in ["battle","result","end"] and not fields.is_empty()
+
+# Both layouts map the same 5x6 logical board. Only screen geometry changes.
+func update_field_layout():
+	if combat_layout() or wide_prep():
+		field_x=left+22
+		grid_y=112
+		cell_w=(398-field_x)/5.0
+		row=(h-(276 if wide_prep() else 232))/6.0
+	else:
+		field_x=left+12
+		grid_y=104
+		cell_w=(-field_x-8)/5.0
+		row=(h-178)/6.0
+
+func hq_point(foe:bool)->Vector2:
+	if combat_layout() or wide_prep(): return Vector2(field_x+cell_w*2.5,91 if foe else h-(128 if wide_prep() else 96))
+	return Vector2(field_x+cell_w*2.5,77 if foe else h-38)
+
 func redraw():
+	update_field_layout()
 	OS.low_processor_usage_mode=false
 	frame_node.queue_redraw()
 	feed.visible=panel=="catalog"
@@ -226,7 +244,7 @@ func draw_holiday():
 	elif mode in ["prep","battle","result","end"]:
 		var area=Rect2(field_x,grid_y,cell_w*5,row*6)
 		# Santa is on the headquarters apron, never part of a tank cell.
-		holiday.draw_santa(holiday_layer,Vector2(left*.5+72,h-5),69)
+		holiday.draw_santa(holiday_layer,hq_point(false)+Vector2(70,27),69)
 		holiday.draw_snow(holiday_layer,area)
 
 func _notification(what):
@@ -447,7 +465,11 @@ func lift_tank(index,pos):
 	overlay.queue_redraw()
 
 func slot_rect(index):
-	if index>=15: return Rect2(12+(index-15)*69.5,h-155,65,60)
+	if index>=15:
+		if wide_prep():
+			var w=minf(80,(385-left-16-30-300)/8.0)
+			return Rect2(left+14+(index-15)*(w+5),h-77,w,64)
+		return Rect2(12+(index-15)*69.5,h-155,65,60)
 	return Rect2(field_x+index%5*cell_w,grid_y+(3+index/5)*row,cell_w,row)
 
 func slot_at(pos):
@@ -863,6 +885,7 @@ func prep_action(key,k):
 		"freeze": frozen=not frozen
 
 func rect(x,y,w,ht,col,border=Z,r=8):
+	r=mini(r,7)
 	var key=[col,border,r]
 	if not styles.has(key):
 		var style=StyleBoxFlat.new()
@@ -881,7 +904,9 @@ func txt(s,x,y,w,size=16,color=W,align=1,bold=false):
 	canvas.draw_string(font,Vector2(round(x),round(y+(font.get_ascent(size)-font.get_descent(size))/2)),t,align,w,size,color)
 
 func icon(k,x,y,s,c=W):
-	canvas.draw_texture_rect(art[k],Rect2(x,y,s,s),false,c)
+	if k in Visuals.ICONS:
+		Visuals.icon(canvas,k,x,y,s,c)
+	else: canvas.draw_texture_rect(art[k],Rect2(x,y,s,s),false,c)
 
 func hot(x,y,w,ht,key,k=0):
 	buttons.append([Rect2(Vector2(x,y)+(modal.position if canvas==modal else Vector2.ZERO),Vector2(w,ht)),key,k])
@@ -899,19 +924,19 @@ func btn(x,y,w,ht,label,key,k=0,on=false,symbol="",size=16):
 				for n in 7:
 					var v=center+Vector2.LEFT.rotated((corner+n/6.0)*PI*.5)*9.6
 					pts.append(v)
-					colors.append(Color("ffcf67").lerp(Color("ffaa21"),v.x/w))
+					colors.append(Color("f5c46b").lerp(Color("dca13d"),v.x/w))
 			button_mesh[key_size]=[pts,colors]
 		canvas.draw_set_transform(Vector2(x,y))
 		canvas.draw_polygon(button_mesh[key_size][0],button_mesh[key_size][1])
 		canvas.draw_set_transform(Vector2.ZERO)
 	if symbol!="":
 		var width=B.get_string_size(label,0,-1,size).x
-		icon(symbol,x+maxf(5,(w-width-26)/2),y+ht/2.0-9,18,col)
+		icon(symbol,x+maxf(5,(w-width-29)/2),y+ht/2.0-11,22,col)
 	txt(label,x+(22 if symbol!="" else 0),y+ht*.5,w-(24 if symbol!="" else 0),size,col,1,true)
 	hot(x,y,w,ht,key,k)
 
 func small(key,x,y,symbol,col=W,arg=0):
-	rect(x,y,39,37,Color("132331"),L,10)
+	rect(x,y,39,37,Color("1b2022"),L,10)
 	icon(symbol,x+10,y+9,19,col)
 	if col==D: canvas.draw_line(Vector2(x+9,y+8),Vector2(x+30,y+29),D,2)
 	hot(x,y,39,37,key,arg)
@@ -920,22 +945,22 @@ func top_controls(in_game):
 	for i in (4 if in_game else 2):
 		var x=(253 if in_game else 389)+i*69
 		var muted=(i==0 and not profile.music) or (i==1 and not profile.sound)
-		rect(x,2,63,50,Color("162b39"),L,12)
+		rect(x,2,63,50,Color("212729"),L,12)
 		icon(["music","sound","help","menu"][i],x+18,13,27,D if muted else W)
 		if muted: canvas.draw_line(Vector2(x+17,12),Vector2(x+46,40),D,3,true)
 		hot(x-2,1,67,52,["music","sound","panel","options"][i],"help" if i==2 else 0)
 
 
-func sprite(i,x,y,s,angle=0.0):
+func sprite(i,x,y,s,angle=0.0,modulate=Color.WHITE,shadow=false):
+	if shadow:
+		canvas.draw_set_transform(Vector2(x+4,y+6),angle)
+		canvas.draw_texture_rect_region(Visuals.VEHICLES,Rect2(-s*.5,-s*.5,s,s),frames[i],Color(0,0,0,.40))
 	canvas.draw_set_transform(Vector2(x,y),angle)
-	canvas.draw_texture_rect_region(art.sprites,Rect2(-s*.5,-s*.5,s,s),frames[i])
+	canvas.draw_texture_rect_region(Visuals.VEHICLES,Rect2(-s*.5,-s*.5,s,s),frames[i],modulate)
 	canvas.draw_set_transform(Vector2.ZERO)
 
 func stars(n,x,y):
-	for j in n:
-		canvas.draw_set_transform(Vector2(x-j*10,y))
-		canvas.draw_colored_polygon(star_shape,G)
-	canvas.draw_set_transform(Vector2.ZERO)
+	for j in n: Visuals.icon(canvas,"star",x-j*13-7,y-7,15,G)
 
 func bar(x,y,w,value,col):
 	canvas.draw_rect(Rect2(x,y,w,4),Color("0b1621"))
@@ -948,8 +973,16 @@ func _draw():
 	if mode=="menu":
 		draw_menu()
 		return
+	if pairs.is_empty(): return
+	update_field_layout()
 	var pair=pairs[view]
 	var p=players[0]
+	if combat_layout():
+		draw_combat_screen(pair,p)
+		return
+	if wide_prep():
+		draw_wide_prep_screen(pair,p)
+		return
 	icon("insignia",14,15,32,G)
 	txt("Раунд "+str(turn),53,22,222,19,W,0,true)
 	txt(("Рейтинг · сервер" if net.is_authorized() else "Нет связи · переподключение") if online_active else (("Подбор · офлайн" if ranked else "PvE · 4 участника") if not rival else ("Рейтинг" if ranked else "Дуэль")),53,40,200,12,T if online_active and net.is_authorized() else D,0)
@@ -969,43 +1002,220 @@ func _draw():
 		bar(x+3,108,174,[p.coins/24.0,p.xp/float(limit) if p.lv<8 else 1,clock/duration if prep else seconds/35.0][i],col)
 	draw_synergy_row(0,116)
 	draw_synergy_row(1,146)
-	hq(pair[1],6,true)
-	hq(pair[0],h-60,false)
-	var area=Rect2(field_x,grid_y,cell_w*5,row*6)
-	var crop=area.size*(700.0/maxf(area.size.x,area.size.y))
-	var ground=holiday.terrain if holiday.enabled else art.terrain
-	draw_texture_rect_region(ground,area,Rect2((Vector2(700,700)-crop)*.5,crop))
-	for j in 30:
-		var foe=j<15
-		var k=14-j if foe else j-15
-		var x=field_x+j%5*cell_w
-		var y=grid_y+j/5*row
-		var sel=not foe and selected==k and not view
-		var tint=Color("46161a6a") if foe else Color("083e4b85")
-		if holiday.enabled: tint=Color("682d3b38") if foe else Color("09536a49")
-		draw_rect(Rect2(x,y,cell_w,row),tint)
-		draw_rect(Rect2(x,y,cell_w,row),G if sel else (Color("425d7349") if holiday.enabled else Color("c2ddff32")),false,2 if sel else 1)
-		# Draw props under the tank sprites, with no collision or input target.
-		if holiday.enabled and j in [4,25]:
-			holiday.draw_tree(self,Vector2(x+(cell_w-22 if j==4 else 22),y+row-3),minf(row-5,82))
-		if prep:
-			var u=null if online_active and foe and pair[0]==pair[1] else seen(pair[1 if foe else 0])[k]
-			if u and (foe or not hidden_slot(k)): machine(u,x+cell_w*.5,y+row*.5,PI if foe else 0.0)
-			else: txt("+",x,y+row*.5,cell_w,19,Color("16304470") if holiday.enabled else Color("ffffff55"))
-			if not foe and not view and (not online_active or online_can_edit()): hot(x,y,cell_w,row,"slot",k)
-			elif u: hot(x,y,cell_w,row,"inspect",u.i)
-	draw_line(Vector2(field_x,h*.5),Vector2(-8,h*.5),Color("ffcc7580"),2)
+	var area=Rect2(left,57,-left,h-57)
+	draw_ground(area)
+	draw_deployment(true)
+	draw_command_strip()
+	draw_hq_on_field(pair[1],true)
+	draw_hq_on_field(pair[0],false)
 	if prep:
-		var label="Разведка  •  Раунд "+str(turn-1) if turn>1 and scouting.size() else "Разведка  •  Нет данных"
-		rect(field_x+6,grid_y+4,200,23,Color("081522cd"))
+		var label="Разведка · раунд "+str(turn-1) if turn>1 and scouting.size() else "Разведка · нет данных"
+		rect(field_x+6,grid_y+4,200,23,Color("111719dd"))
 		txt(label,field_x+8,grid_y+15,196,13,D)
-	commanders(grid_y,row*6)
 	if opened and prep and view==0 and (not online_active or players[0].hp>0):
 		store_panel(178)
 	else:
 		side_info(pair,p)
 	draw_bottom(p)
 	if prep and tutorial and panel=="": draw_lesson()
+
+func draw_ground(area:Rect2):
+	var texture=holiday.terrain if holiday.enabled else Visuals.TERRAIN
+	canvas.draw_texture_rect_region(texture,area,Visuals.cover(texture,area))
+	# A restrained color wash gives team boundaries without hiding the art.
+	canvas.draw_rect(area,Color(.04,.04,.03,.13) if not holiday.enabled else Color(.04,.08,.13,.06))
+
+func draw_deployment(show_grid:bool):
+	var area=Rect2(field_x,grid_y,cell_w*5,row*6)
+	if show_grid:
+		for j in 30:
+			var foe=j<15
+			var k=14-j if foe else j-15
+			var x=field_x+j%5*cell_w
+			var y=grid_y+j/5*row
+			var sel=not foe and selected==k and not view
+			var tint=Color(R,.10) if foe else Color(T,.09)
+			canvas.draw_rect(Rect2(x+2,y+2,cell_w-4,row-4),Color(G,.24) if sel else tint)
+			canvas.draw_rect(Rect2(x+2,y+2,cell_w-4,row-4),G if sel else Color(W,.22),false,2 if sel else 1)
+			if holiday.enabled and j in [4,25]: holiday.draw_tree(canvas,Vector2(x+(cell_w-22 if j==4 else 22),y+row-3),minf(row-5,76))
+			var pair=pairs[view]
+			var u=null if online_active and foe and pair[0]==pair[1] else seen(pair[1 if foe else 0])[k]
+			if u and (foe or not hidden_slot(k)): machine(u,x+cell_w*.5,y+row*.5,PI if foe else 0.0)
+			elif not foe: txt("+",x,y+row*.5,cell_w,19,Color(W,.42))
+			if not foe and not view and (not online_active or online_can_edit()): hot(x,y,cell_w,row,"slot",k)
+			elif u: hot(x,y,cell_w,row,"inspect",u.i)
+	else:
+		# Combat has no chessboard grid: only the two faint deployment outlines.
+		canvas.draw_rect(Rect2(area.position,Vector2(area.size.x,area.size.y*.5)),Color(R,.28),false,1.3)
+		canvas.draw_rect(Rect2(area.position+Vector2(0,area.size.y*.5),Vector2(area.size.x,area.size.y*.5)),Color(T,.28),false,1.3)
+		if holiday.enabled:
+			holiday.draw_tree(canvas,area.position+Vector2(area.size.x-24,67),70)
+			holiday.draw_tree(canvas,area.end-Vector2(area.size.x-24,4),70)
+
+func draw_hq_on_field(id:int,foe:bool):
+	if online_active and foe and pairs[view][0]==pairs[view][1]: return
+	var pos=hq_point(foe)
+	var col=R if foe else T
+	var size=68.0 if combat_layout() or wide_prep() else 65.0
+	canvas.draw_texture_rect(glow,Rect2(pos-Vector2(size*.66,size*.52),Vector2(size*1.32,size*1.04)),false,Color(col,.3))
+	Visuals.effect(canvas,0,pos,size,1.0,PI if foe else 0.0)
+	if not combat_layout() and not wide_prep():
+		var a=field_x+8
+		var b=field_x+cell_w*5-120
+		var y=pos.y
+		icon("shield",a,y-11,23,col)
+		txt(names[id] if id!=0 else "Ваш штаб",a+28,y,cell_w*2-38,17,W,0,true)
+		txt("%d / 50"%players[id].hp,b,y-7,112,17,W,2,true)
+		bar(b+3,y+10,109,players[id].hp/50.0,col)
+
+func draw_command_strip():
+	var gap=5
+	var w=(-left-18-gap*(names.size()-1))/names.size()
+	for i in names.size():
+		var idx=-1
+		for j in pairs.size():
+			if i in pairs[j]: idx=j; break
+		var x=left+9+i*(w+gap)
+		var hp=players[i].hp
+		var watched=idx==view
+		rect(x,5,w,48,P,G if watched else L,6)
+		txt(names[i],x+7,17,w-14,15,T if i==0 else W,0,true)
+		txt(str(hp)+"/50" if hp else "Выбыл",x+7,34,w-14,13,R if hp==0 else D,0)
+		bar(x+7,44,w-14,hp/50.0,T if i==0 else R)
+		if idx>=0: hot(x,5,w,48,"watch",idx)
+		if upgrade_time.size()>i and upgrade_time[i]>0:
+			canvas.draw_rect(Rect2(x,5,w,48),Color(G,.6),false,2)
+
+func draw_combat_header(pair):
+	var full=576-left
+	rect(left,0,full,57,BG)
+	icon("insignia",left+12,12,30,G)
+	txt("РАУНД "+str(turn),left+50,18 if wide_prep() else 29,165,20,W,0,true)
+	if wide_prep():
+		var player=players[0]
+		txt("%d мон. · ур. %d · %d опыта"%[player.coins,player.lv,player.xp],left+49,40,208,13,G,0,true)
+	var middle=(left+576)*.5
+	var group=clampf(full*.19,190,250)
+	var pos=middle-71-group
+	for j in 2:
+		var id=pair[j]
+		var col=T if !j else R
+		var x=pos if !j else middle+72
+		icon("shield",x,11,26,col)
+		txt(names[id] if id!=0 else "Ваш штаб",x+32,15,group-34,14,col,0,true)
+		txt("%d / 50"%players[id].hp,x+32,34,group-34,18,W,0,true)
+		bar(x+32,46,group-38,players[id].hp/50.0,col)
+	txt("ПОДГОТОВКА" if wide_prep() else ("БОЙ" if mode=="battle" else "ИТОГ"),middle-68,20 if wide_prep() else 28,136,25,G,1,true)
+	if wide_prep(): txt("%d с"%ceili(clock),middle-65,43,130,15,W,1,true)
+	rect(510,7,55,43,P,L)
+	icon("pause",523,14,29,W)
+	hot(510,7,55,43,"options")
+	rect(455,7,47,43,P,L)
+	icon("help",467,16,23,D)
+	hot(455,7,47,43,"panel","help")
+
+func combat_synergy(side:int,x:float,y:float,w:float):
+	var state=synergy_side(side)
+	var target="syn" if side==0 else "enemy_syn"
+	var accent=T if side==0 else R
+	var present=state.entries.filter(func(e):return e.count>0)
+	var label="Ваши синергии" if state.id==0 else ("Противник" if side==1 else "Взвод")
+	var ht=32+maxi(1,ceili(float(present.size())/3))*30
+	rect(x,y,w,ht,Color("171b1dea"),L,6)
+	txt(label+" ›",x+8,y+15,w-16,14,accent,0,true)
+	if present.is_empty(): txt("Нет",x+8,y+39,w-16,13,D,0)
+	for k in present.size(): synergy_badge(present[k],x+6+(k%3)*((w-12)/3),y+29+(k/3)*30,(w-16)/3,25)
+	hot(x,y,w,ht,"panel",target)
+	return ht
+
+func draw_wide_sidebar():
+	var x=410.0
+	var w=156.0
+	for i in names.size():
+		var idx=-1
+		for j in pairs.size():
+			if i in pairs[j]: idx=j; break
+		var y=69+i*59
+		var hp=players[i].hp
+		var active_pair=idx==view
+		rect(x,y,w,54,Color("181d1eea"),G if active_pair else L,6)
+		txt(str(i+1),x+8,y+25,20,20,G if active_pair else D,1,true)
+		txt(names[i],x+35,y+14,w-43,15,T if i==0 else W,0,true)
+		var status="Выбыл" if hp<=0 else ("Готов" if wide_prep() and online_active and players[i].get("ready",false) else ("Готово" if not wide_prep() and idx>=0 and idx<strikes.size() and strikes[idx]==0 else str(hp)+"/50"))
+		txt(status,x+35,y+31,w-43,12,D,0)
+		bar(x+35,y+44,w-45,hp/50.0,T if i==0 else R)
+		if idx>=0: hot(x,y,w,54,"watch",idx)
+	var sy=72+names.size()*59
+	sy+=combat_synergy(0,x,sy,w)+6
+	combat_synergy(1,x,sy,w)
+
+func draw_wide_prep_screen(pair,p):
+	draw_ground(Rect2(left,57,576-left,h-154))
+	draw_deployment(true)
+	draw_hq_on_field(pair[1],true)
+	draw_hq_on_field(pair[0],false)
+	draw_combat_header(pair)
+	draw_wide_sidebar()
+	var y=h-97
+	rect(left,y,576-left,97,BG)
+	var n=8-p.slots.slice(15).count(null)
+	txt("РЕЗЕРВ %d/8"%n,left+14,y+11,180,13,D,0,true)
+	var editable=not view and (not online_active or online_can_edit())
+	for j in 8:
+		var r=slot_rect(15+j)
+		var u=p.slots[15+j]
+		rect(r.position.x,r.position.y,r.size.x,r.size.y,P,G if selected==15+j else (RARITY[C.roster[u.i].cost] if u else L),6)
+		if u and not hidden_slot(15+j):
+			sprite(u.i,r.get_center().x,r.position.y+26,49,.20)
+			stars(u.star,r.end.x-11,r.position.y+10)
+			txt(C.roster[u.i].name,r.position.x+2,r.end.y-10,r.size.x-4,10)
+		else: txt("+",r.position.x,r.get_center().y,r.size.x,17,L)
+		if editable: hot(r.position.x,r.position.y,r.size.x,r.size.y,"slot",15+j)
+	var x=slot_rect(22).end.x+14
+	var ww=566-x
+	if view:
+		btn(x,y+21,ww,64,"Вернуться на своё поле","watch",0,true,"arrow",18)
+	elif editable:
+		if selected>=0 and p.slots[selected]:
+			txt("Выберите клетку",x,y+11,ww-82,13,T,0)
+			btn(566-79,y+2,79,20,"Отмена","cancel_move",0,false,"",11)
+		btn(x,y+25,ww*.51-4,60,"Магазин","store_open",0,false,"box",18)
+		btn(x+ww*.51,y+25,ww*.49,60,"Готов" if online_active else "В бой","battle",0,true,"cross",19)
+	else:
+		var status="Вы готовы · ожидание" if p.get("ready",false) else ("Штаб разрушен" if p.hp<=0 else "Переподключение")
+		txt(status,x,y+50,ww,18,T,1,true)
+
+func draw_combat_screen(pair,p):
+	var area=Rect2(left,57,576-left,h-118)
+	draw_ground(area)
+	draw_deployment(false)
+	draw_hq_on_field(pair[1],true)
+	draw_hq_on_field(pair[0],false)
+	draw_combat_header(pair)
+	draw_wide_sidebar()
+	var y=h-61
+	rect(left,y,576-left,61,BG)
+	var status="ИДЁТ БОЙ" if mode=="battle" else "РАУНД ЗАВЕРШЁН"
+	if view<strikes.size() and strikes[view]>0: status="ОБСТРЕЛ ШТАБА"
+	elif view<strikes.size() and strikes[view]==0: status="БОЙ ЗАВЕРШЁН"
+	icon("cross",left+14,y+16,27,T)
+	txt(status,left+48,y+19,190,16,T,0,true)
+	var info=fields[view].last_skill if view<fields.size() else ""
+	txt(info,left+48,y+39,218,13,D,0)
+	var units=seen(pair[0]).slice(0,15).filter(func(u):return u!=null)
+	var start=left+282
+	var width=mini(80,int((410-start)/maxi(1,units.size())))
+	for k in units.size():
+		var u=units[k]
+		var xx=start+k*width
+		rect(xx,y+6,width-5,49,P,L,5)
+		sprite(u.i,xx+width*.50,y+30,43,.35)
+		stars(u.star,xx+width-13,y+15)
+		hot(xx,y+6,width-5,49,"inspect",u.i)
+	if view: btn(421,y+7,145,47,"Своё поле","watch",0,false,"arrow",15)
+	else:
+		var other="Дуэль" if fields.size()==1 else ("Вторая пара: итог" if strikes[1]==0 else "Вторая пара: бой")
+		txt(other,421,y+30,145,14,D)
 
 # 0 is the lower side of the viewed battlefield; 1 is its opponent.
 # Use the same scouted board as the field and the enemy composition popup.
@@ -1020,7 +1230,7 @@ func synergy_side(side):
 func synergy_badge(data,x,y,w,ht):
 	var active=data.level>0
 	var color=G if active else D
-	rect(x,y,w,ht,Color("3b301b") if active else Color("152533"),G if active else L,6)
+	rect(x,y,w,ht,Color("443723") if active else Color("22282a"),G if active else L,6)
 	Syn.draw_symbol(canvas,data.id,x+3,y+3,ht-6,color,1.0 if active else .72)
 	txt(data.count,x+ht-1,y+ht*.5,w-ht-1,15,color,1,true)
 	# A small segment lights up for each unlocked threshold.
@@ -1078,7 +1288,7 @@ func synergy_details(side):
 	btn(291,700,225,48,"Состав противника","panel","enemy",side==1)
 
 func side_info(pair,p):
-	rect(12,178,552,302,Color("111f2c"),L,12)
+	rect(12,178,552,302,Color("181d1e"),L,12)
 	txt("Автобой" if mode=="battle" else "Состав пары",28,205,520,20,W,0,true)
 	for j in 2:
 		var id=pair[1-j]
@@ -1107,13 +1317,13 @@ func draw_menu():
 		var ratio=maxf(width/650,h/1155)
 		var crop=Vector2(width,h)/ratio
 		draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
-	draw_rect(Rect2(left,0,width,h),Color("08152230"))
+	draw_rect(Rect2(left,0,width,h),Color("11161630"))
 	icon("insignia",left+25,26,38,G)
 	txt("NATIVE  "+CLIENT_VERSION,left+76,44,width-94,15,W,0,true)
 	top_controls(false)
-	draw_texture_rect(art.wordmark,Rect2(33,88,510,71),false,Color("fff9e9"))
-	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,194,556,17,G,1,true)
-	if holiday.enabled: txt("НОВОГОДНИЙ ПОЛИГОН  •  ДО 11 ЯНВАРЯ",10,232,556,15,T,1,true)
+	draw_texture_rect(art.wordmark,Rect2(33,78,510,71),false,Color("fff9e9"))
+	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,184,556,17,G,1,true)
+	if holiday.enabled: txt("НОВОГОДНИЙ ПОЛИГОН  •  ДО 11 ЯНВАРЯ",10,218,556,15,T,1,true)
 	var y=h-342
 	if FileAccess.file_exists(SAVE): btn(44,y-72,488,62,"Продолжить","resume",0,true,"cross",21)
 	btn(44,y,488,62,"Оффлайн режим","new",0,not FileAccess.file_exists(SAVE),"insignia",21)
@@ -1125,76 +1335,33 @@ func draw_menu():
 	btn(294,y+268,238,53,"Как играть","panel","help",false,"help")
 	btn(left+24,h-70,minf(310,width-48),48,"Канал игры в MAX","max_channel",0,false,"link",17)
 
-func hq(id,y,foe):
-	var c=R if foe else T
-	var hp=players[id].hp
-	var x=left+8
-	var width=-left-16
-	if online_active and foe and pairs[view][0]==pairs[view][1]:
-		rect(x,y,width,54,P,L)
-		txt("Пропуск раунда" if online_bye else "Нет соперника",x+8,y+27,width-16,18,D)
-		return
-	draw_texture_rect_region(holiday.terrain if holiday.enabled else art.terrain,Rect2(x,y,width,54),Rect2(0,200 if foe else 530,700,54))
-	draw_rect(Rect2(x,y,width,54),Color("501821d9") if foe else Color("063539dd"))
-	icon("shield",x+13,y+15,24,c)
-	txt(names[id].left(16) if id else "Ваш штаб",x+48,y+27,width*.5-88,18,c,0,true)
-	draw_set_transform(Vector2(left*.5,y+27),PI if foe else 0.0)
-	icon("hq-art",-26,-26,52)
-	draw_set_transform(Vector2.ZERO)
-	txt("%d / 50"%hp,-204,y+18,178,18,W,2,true)
-	for k in 10: draw_rect(Rect2(-184+16*k,y+36,14,6),c if hp>k*5 else BG)
-
 func machine(u,x,y,angle,moving=false):
-	var s=minf(79,row*.87)
-	sprite(u.i,x,y-9,s,angle)
+	var s=minf(112.0,row*1.43) if moving else minf(89.0,row*1.04)
+	var pos=Vector2(x,y-5)
 	var d=C.roster[u.i]
-	if mode=="prep":
+	var team=R if (u.get("side",0)==1 if moving else angle>1.0) else T
+	canvas.draw_texture_rect(glow,Rect2(pos-Vector2(s*.57,s*.42),Vector2(s*1.14,s*.84)),false,Color(0,0,0,.5))
+	sprite(u.i,pos.x,pos.y,s,angle,Color.WHITE,true)
+	if moving:
+		var bw=56.0
+		var yy=y-s*.45
+		rect(x-bw*.5,yy,bw,7,Color("111414dd"),Z,2)
+		bar(x-bw*.5+1,yy+1,bw-2,u.hp/u.maxhp,team)
+		bar(x-bw*.5+1,yy+7,bw-2,u.rage/100,G)
+		stars(u.star,x+(u.star-1)*6,yy-7)
+	else:
 		for j in (3 if d.spirit else 2):
 			Syn.draw_symbol(canvas,[d.nation,d.role,"spirit"][j],x-40,y-35+j*15,14,G if j==2 else W)
-	elif d.spirit: Syn.draw_symbol(canvas,"spirit",x-44,y-31,15,G)
-	stars(u.star,x+33,y-26)
-	rect(x-40,y+18,80,17,Color("0b141db0"),Z,4)
-	txt(C.roster[u.i].name,x-39,y+26,78,13,W,1,true)
-	if moving:
-		bar(x-26,y+35,52,u.hp/u.maxhp,T if not u.side else R)
-		bar(x-26,y+39,52,u.rage/100,G)
-
-func commanders(y,ht):
-	var step=ht/4
-	var x=left+8
-	var w=field_x-x-7
-	for i in names.size():
-		var j=-1
-		for p in pairs.size():
-			if i in pairs[p]:
-				j=p
-				break
-		var yy=y+i*step
-		var c=[T,R,Color("c29bff"),A][i]
-		var hp=players[i].hp
-		var watching=j==view
-		rect(x,yy+3,w,step-6,Color("22303c") if watching else P,G if watching else L)
-		txt(names[i],x+5,yy+22,w-10,16,W,1,true)
-		var known=i==0 or (not rival and not players[i].has("ghost_profile"))
-		var label="Ур. %d   ·   %d/50"%[players[i].lv,hp] if known else "%d / 50"%hp
-		txt(label,x+5,yy+48,w-10,16,c,1,true)
-		bar(x+9,yy+64,w-18,hp/50.0,c)
-		if j<0 or (pairs[j][0]==pairs[j][1]):
-			txt("Выбыл" if hp==0 else "Пропуск",x+4,yy+103,w-8,14,R if hp==0 else D)
-			if j>=0: hot(x,yy,w,step,"watch",j)
-			continue
-		var partner=pairs[j][1] if i==pairs[j][0] else pairs[j][0]
-		txt("vs "+names[partner],x+5,yy+87,w-10,13,D)
-		var status="Подготовка" if mode=="prep" else ("Завершён" if strikes[j]==0 else "Бой")
-		if online_active and mode=="prep" and players[i].ready: status="Готов"
-		txt(status if hp else "Выбыл",x+3,yy+114,w-6,14,G if watching else D)
-		hot(x,yy,w,step,"watch",j)
+		stars(u.star,x+33,y-26)
+	var label_y=y+maxf(21,s*.39) if moving else y+21
+	rect(x-37,label_y,74,16,Color("101415ca"),Z,4)
+	txt(d.name,x-36,label_y+8,72,12,W,1,true)
 
 func store_panel(top):
 	var end=480
 	var cy=top+36
 	var ht=end-cy-94
-	rect(12,top,552,end-top,Color("111f2c"),L,4)
+	rect(12,top,552,end-top,Color("181d1e"),L,4)
 	txt("Магазин",20,top+18,174,16,W,0,true)
 	txt("Шансы  ›",433,top+18,80,14,D)
 	hot(430,top,80,35,"panel","odds")
@@ -1237,8 +1404,8 @@ func shop_action(j,x,y):
 	var fixed=j==2 and frozen
 	var inset=3.0*strength
 	var cy=y+39+inset*.5
-	var fill=Color("16415a") if fixed else Color("1c3143")
-	var stroke=accent if fixed else Color("446074")
+	var fill=Color("364b4b") if fixed else Color("292f30")
+	var stroke=accent if fixed else Color("555e5b")
 	# The hit area stays fixed during the press animation.
 	if not online_active or online_can_edit(): hot(x,y-3,175,84,key)
 	rect(x+inset,y+inset,175-2*inset,78-inset,fill.lerp(accent,.24*strength),stroke.lerp(accent,strength),11)
@@ -1246,13 +1413,7 @@ func shop_action(j,x,y):
 	var rotation=TAU*(1-t) if t>0 and j==0 and pulse_ok else 0.0
 	var zoom=1.0+.16*sin(t*PI)
 	canvas.draw_set_transform(center,rotation,Vector2.ONE*zoom)
-	if j==2:
-		for k in 6:
-			var dir=Vector2.UP.rotated(k*PI/3)
-			canvas.draw_line(Vector2.ZERO,dir*13,accent,2,true)
-			for side in [-1,1]:
-				canvas.draw_line(dir*7,dir*7+dir.rotated(side*.82)*5,accent,2,true)
-	else: icon("refresh" if j==0 else "level",-14,-14,28,accent)
+	icon(["refresh","level","freeze"][j],-15,-15,30,accent)
 	canvas.draw_set_transform(Vector2.ZERO)
 	txt(["Обновить","+2 опыта","Разморозить" if fixed else "Заморозить"][j],x+48,cy-11,121,18,W,0,true)
 	if j<2:
@@ -1267,7 +1428,7 @@ func draw_bottom(p):
 	for j in 8:
 		var x=12+j*69.5
 		var u=p.slots[15+j]
-		rect(x,h-155,65,60,P if u else Color("132331"),G if selected==15+j else (RARITY[C.roster[u.i].cost] if u else L))
+		rect(x,h-155,65,60,P if u else Color("1b2022"),G if selected==15+j else (RARITY[C.roster[u.i].cost] if u else L))
 		if u and not hidden_slot(15+j):
 			sprite(u.i,x+32,h-130,49)
 			stars(u.star,x+56,h-146)
@@ -1321,23 +1482,32 @@ func draw_motion():
 	if mode=="prep" and panel=="":
 		if tutorial: highlight_lesson()
 		if not view: draw_drag()
-	if mode!="battle": return
+	if not combat_layout() or view>=fields.size(): return
 	canvas=overlay
 	var sim=fields[view]
 	# A finished simulation must not repeatedly interpolate the last movement step.
 	var t=1.0 if sim.result!=null else clampf(elapsed*10,0,1)
+	# Burnt wrecks and dissipating smoke are purely cosmetic, not obstacles.
 	for u in sim.units:
-		if u.hp<=0 and (sim.time-u.get("down_at",-1.0)>.24 or sim.result!=null and sim.traces.is_empty()): continue
+		if u.hp>0: continue
+		var pos=point(u.p)
+		var age=maxf(0.0,sim.time-u.get("down_at",sim.time))
+		sprite(u.i,pos.x,pos.y-5,72,u.angle,Color(.36,.34,.30,.8),true)
+		if not holiday.enabled and age<3.0:
+			Visuals.effect(canvas,2,pos+Vector2(0,-age*7),42+age*10,.42*(1-age/3),u.angle*.2)
+	for u in sim.units:
+		if u.hp<=0: continue
 		var pos=point(u.old.lerp(u.p,t))
 		var angle=lerp_angle(u.get("old_angle",u.angle),u.angle,t)
 		if sim.result!=null and sim.result!=0 and u.side==int(sim.result<0) and u.hp>0 and not u.aux:
-			var target=Vector2(left*.5,h-33 if u.side else 33)
+			var target=hq_point(not bool(u.side))
 			var wait= strike_delays[view] if view<strike_delays.size() else 0.0
 			var progress=1.0 if strikes[view]>=0 else clampf(1.0-wait/.25,0.0,1.0)
 			angle=lerp_angle(angle,pos.direction_to(target).angle()+PI/2,progress)
 		machine(u,pos.x,pos.y,angle,true)
 		if u.shield>0: canvas.draw_arc(pos,32,0,TAU,24,A,2)
 		if u.get("stun",0.0)>sim.time: stars(3,pos.x+10,pos.y-22)
+	if mode!="battle": return
 	renderer.bind(canvas,glow)
 	for e in sim.traces:
 		if e.has("flight"):
@@ -1348,7 +1518,7 @@ func draw_motion():
 			renderer.skill(e.id,point(e.from),targets,e.age/e.life,point(e.caster.p),e.caster.angle)
 	if sim.result!=null and strikes[view]>0 and sim.traces.is_empty():
 		var side=int(sim.result<0)
-		var target=Vector2(left*.5,33 if not side else h-33)
+		var target=hq_point(not bool(side))
 		var phase=fmod(3.15-strikes[view],1.05)
 		for u in sim.units:
 			if u.side==side and not u.aux and u.hp>0:
@@ -1664,7 +1834,7 @@ func draw_leaderboard():
 	txt("Топ-50 игроков",x+50,y+38,580,29,W,0,true)
 	small("close",710,y+19,"close")
 	if net.leaderboard_loading:
-		rect(540,y+15,158,46,Color("132331"),L,10)
+		rect(540,y+15,158,46,Color("1b2022"),L,10)
 		txt("Загрузка…",540,y+38,158,17,D)
 	else:
 		btn(540,y+15,158,46,"Обновить","leaderboard_refresh",0,false,"refresh",16)
@@ -1682,7 +1852,7 @@ func draw_leaderboard():
 		var hint="Проверьте интернет и нажмите «Обновить»." if net.leaderboard_error else ("Сыграйте рейтинговый матч, чтобы попасть в таблицу." if not net.leaderboard_loading else "")
 		txt(hint,x+15,y+219,870,17,D)
 	else:
-		rect(x,y+97,900,30,Color("142330"),Z,6)
+		rect(x,y+97,900,30,Color("171c1d"),Z,6)
 		txt("Место",x+8,y+112,98,15,D)
 		txt("Командир",x+124,y+112,400,15,D,0)
 		txt("Матчи",x+538,y+112,100,15,D,2)
@@ -1693,8 +1863,8 @@ func draw_leaderboard():
 			var row_y=body_y+(i%LEADERBOARD_PER_PAGE)*64
 			var mine=entry.id==net.own_rank.get("id",online_profile.get("id",""))
 			var medal=[G,Color("c7d6e5"),Color("e4a775")][i] if i<3 else D
-			var tint=Color("302c22") if i==0 else (Color("253443") if i==1 else Color("332b28"))
-			var row_bg=Color("1b4046") if mine else (tint if i<3 else Color("11202d"))
+			var tint=Color("302c22") if i==0 else (Color("303536") if i==1 else Color("332b28"))
+			var row_bg=Color("243e36") if mine else (tint if i<3 else Color("1c2223"))
 			rect(x,row_y,900,58,row_bg,T if mine else (medal.darkened(.56) if i<3 else L),9)
 			if i<3:
 				rect(x+1,row_y+9,4,40,medal,Z,2)
@@ -1709,7 +1879,7 @@ func draw_leaderboard():
 			txt(nickname,x+124,row_y+29,nickname_width,22,W,0,mine)
 			if mine:
 				var tag_x=x+124+minf(nickname_width,B.get_string_size(nickname,0,-1,22).x)+12
-				rect(tag_x,row_y+17,42,24,Color("26565b"),Z,5)
+				rect(tag_x,row_y+17,42,24,Color("36584c"),Z,5)
 				txt("ВЫ",tag_x,row_y+29,42,13,T,1,true)
 			txt(str(int(entry.games)),x+538,row_y+29,100,20,D,2)
 			txt(str(int(entry.wins)),x+648,row_y+29,102,20,W,2)
@@ -1718,7 +1888,7 @@ func draw_leaderboard():
 	# Personal rank is independent of the public top (can be outside the top-50).
 	var own=net.own_rank
 	var foot=body_end+12
-	rect(x,foot,900,64,Color("0c1a25"),L,10)
+	rect(x,foot,900,64,Color("141a1a"),L,10)
 	if not net.own_rank_loading and net.own_rank_error.is_empty() and not own.is_empty() and own.get("place")!=null:
 		icon("insignia",x+16,foot+14,36,T)
 		txt("Ваше место",x+66,foot+17,216,14,D,0)
@@ -1819,27 +1989,19 @@ func draw_feed():
 	rect(w+6,(feed.size.y-62)*offset_y/(PITCH*C.roster.size()-feed.size.y),7,62,T)
 
 func draw_upgrades():
+	if mode!="prep" or wide_prep(): return
 	canvas=overlay
+	var gap=5
+	var w=(-left-18-gap*(names.size()-1))/names.size()
 	for i in range(1,upgrade_time.size()):
 		if upgrade_time[i]<=0: continue
-		var t=5-upgrade_time[i]
-		var y=grid_y+i*row*1.5
-		var x=left+8
-		var w=field_x-x-7
-		var pulse=.55+.4*sin(t*9)
-		var gold=Color(G,pulse)
-		canvas.draw_rect(Rect2(x+1,y+4,w-2,row*1.5-8),gold,false,3)
-		rect(x+2,y+71,w-4,61,BG)
+		var x=left+9+i*(w+gap)
+		var gold=Color(G,.55+.4*sin((5-upgrade_time[i])*9))
+		canvas.draw_rect(Rect2(x,5,w,48),gold,false,2)
 		var event=advances[i]
-		var ranks=[]
-		for n in [2,3]:
-			var amount=event.two if n==2 else event.three
-			if amount: ranks.append(("%d × "%amount if amount>1 else "")+str(n)+" зв.")
-		txt("Уровень %d"%players[i].lv if event.level else "Техника",x+4,y+87,w-8,16,T,1,true)
-		if ranks.size()==1 and event.two+event.three==1:
-			var n=2 if event.two else 3
-			stars(n,x+w*.5+(n-1)*5,y+113-3*sin(t*8))
-		else: txt("  ".join(ranks) if ranks.size() else "Повышение",x+4,y+113,w-8,15,G,1,true)
+		var caption="Ур. %d"%players[i].lv if event.level else ("★%d"%3 if event.three else "★2")
+		rect(x+w-56,26,51,18,BG)
+		txt(caption,x+w-56,35,51,12,G,1,true)
 
 func lesson_state():
 	if guide in [2,3]:
@@ -1851,7 +2013,7 @@ func draw_lesson():
 	# Leave the top of the board free for the coach and the lower rows free for drops.
 	var x=field_x+10
 	var w=-x-16
-	var y=grid_y+37
+	var y=grid_y+20
 	var titles=["Задача командира","Как устроен магазин","Первая машина","Разведка","Синергия взвода","Экономика","Первый бой"]
 	var texts=[
 		"Сохраните свой штаб и победите трёх соперников. Каждый уцелевший танк наносит штабу урон по числу своих звёзд.",
@@ -1869,7 +2031,7 @@ func draw_lesson():
 	if step=="place": allow.append("slot")
 	if step=="battle": allow.append("battle")
 	buttons=buttons.filter(func(b):return b[1] in allow and (b[1]!="buy" or b[2]==guide-2))
-	rect(x,y,w,226,Color("0c1a28fa"),G,13)
+	rect(x,y,w,226,Color("171b1dfa"),G,13)
 	txt(titles[guide],x+18,y+28,w-116,20,G,0,true)
 	txt("%d / 7"%(guide+1),x+w-90,y+28,70,15,D,2)
 	lines(body,x+18,y+65,w-36,16)

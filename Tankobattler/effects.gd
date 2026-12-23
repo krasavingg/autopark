@@ -1,6 +1,7 @@
 extends RefCounted
 # Visuals only. All positions are in the canvas coordinate system.
 const Winter=preload("res://new_year.gd")
+const Visuals=preload("res://visual_theme.gd")
 var winter=false
 const gold=Color("ffd255")
 const fire=Color("ff7542")
@@ -37,7 +38,10 @@ func sparks(p,t,c,count=9,r=34.0):
 	if winter:
 		Winter.powder(layer,p,t,r,count,fade)
 		return
-	glow(p,28*(1-t),c,1-t)
+	glow(p,24*(1-t),c,1-t)
+	# Textured burst with expanding smoke; also used by impact abilities.
+	if t<.58: Visuals.effect(layer,1,p,r*(.5+t*1.6),(1-t/.58)*.76*fade,p.x*.013)
+	Visuals.effect(layer,2,p+Vector2(0,-t*11),r*(.8+t*1.3),.40*(1-t)*fade,p.y*.02)
 	for i in count:
 		var v=Vector2.from_angle(2.4*i+p.x*.03)*r*(.58+.42*absf(sin(i*12.7)))
 		var head=p+v*sqrt(t)+Vector2(0,12*t*t)
@@ -66,7 +70,12 @@ func shell(src,dst,t,artillery=false,heavy=false):
 	if t<1:
 		if t<.32:
 			glow(start,40,col,1-t/.32)
-			layer.draw_circle(start,6*(1-t/.32),white)
+			Visuals.effect(layer,3,start+dir*11,48+12*t,1-t/.32,dir.angle())
+		# Analytic trail along the projectile's arc: no extra physics or emitters.
+		for i in range(1,8 if artillery else 4):
+			var past=maxf(0,t-i*.046)
+			var q=start.lerp(dst,past)+Vector2.UP*4*lift*past*(1-past)
+			Visuals.effect(layer,2,q,9+i*3,.27*(1-i/9.0),i*.7)
 		var pos=start.lerp(dst,t)+Vector2.UP*4*lift*t*(1-t)
 		var v=(dst-start+Vector2.UP*4*lift*(1-2*t)).normalized()
 		var size=1.35 if heavy else 1.0
@@ -81,14 +90,11 @@ func shell(src,dst,t,artillery=false,heavy=false):
 		line(back+n*.8,pos+n*.8,fire,1.8)
 		return
 	var u=clampf(t-1,0,1)
-	var radius=54 if heavy or artillery else 31
-	glow(dst,radius*1.6,fire,1-u)
-	arc(dst,4+radius*sqrt(u),gold,2.5,0,TAU,1-u)
-	layer.draw_circle(dst,12*(1-u),Color(white,1-u))
-	sparks(dst,u,gold,12,radius)
-	for i in 3:
-		var offset=Vector2((i-1)*15*u,-u*(10+5*i))
-		layer.draw_circle(dst+offset,4+9*u,Color(.22,.23,.25,.38*(1-u)))
+	var radius=63 if heavy or artillery else 39
+	glow(dst,radius*1.2,fire,1-u)
+	Visuals.effect(layer,1,dst,radius*(.85+1.25*sqrt(u)),(1-u)*.98,dst.x*.012)
+	Visuals.effect(layer,2,dst+Vector2(0,-u*16),radius*(.75+u*1.65),.62*(1-u),dst.y*.014)
+	sparks(dst,u,gold,9,radius)
 
 func skill(id,src,targets,t,body,angle=0.0):
 	if t>=1: return
