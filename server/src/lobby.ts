@@ -85,6 +85,7 @@ export class Lobby {
       return;
     }
     const id=peer.profile.id,entry=this.entry(id);
+    if(this.peers.get(id)!==peer)return;
     switch(msg.type){
       case 'sync':this.sync(peer);return;
       case 'join':{
@@ -101,6 +102,20 @@ export class Lobby {
         return;
       }
       case 'cancel':peer.joinGeneration++;this.queue.cancel(id);this.sync(peer);return;
+      case 'leave':{
+        if(typeof msg.matchId!=='string'||msg.matchId.length<1||msg.matchId.length>64){this.send(peer,'error',{code:'BAD_MATCH_ID'});return;}
+        // Match-scoped and idempotent: a delayed retry must never surrender a new room.
+        if(entry&&entry.match.id===msg.matchId){
+          entry.match.surrender(id,Date.now());
+          this.memberships.delete(id);peer.watch=undefined;
+          // If everyone left, resolve a bot-only remainder immediately.
+          if(entry.match.players.every(p=>p.bot||this.memberships.get(p.id)!==entry.match.id))entry.match.finishUnobserved(Date.now());
+          this.broadcast(entry,true);
+          if(entry.match.phase==='end')this.finish(entry,Date.now());
+        }
+        this.send(peer,'match_left',{matchId:msg.matchId});
+        return;
+      }
       case 'watch':if(!entry||!Number.isInteger(msg.field)){this.send(peer,'error',{code:'BAD_FIELD'});return;}peer.watch=Number(msg.field);this.sync(peer);return;
       case 'action':{
         if(!entry||!msg.action||typeof msg.action!=='object'||Array.isArray(msg.action)){this.send(peer,'error',{code:'NO_MATCH'});return;}
@@ -124,9 +139,12 @@ export class Lobby {
     void this.store.complete({id:m.id,createdAt:m.createdAt,finishedAt:m.finishedAt,rounds:m.turn,standings:entry.ratings}).then(async()=>{
       entry.persisted=true;
       for(const p of m.players.filter(p=>!p.bot)){
-        const peer=this.peers.get(p.id);if(!peer||this.memberships.get(p.id)!==m.id)continue;
-        this.send(peer,'rating',{matchId:m.id,standings:entry.ratings});
-        const profile=await this.store.profile(p.id);if(profile&&this.peers.get(p.id)===peer){peer.profile=profile;this.send(peer,'profile',profile);}
+        const peer=this.peers.get(p.id);if(!peer)continue;
+        // A departed player may already be in another match. Always refresh the
+        // account after the old result commits, without reopening the old room.
+        if(this.memberships.get(p.id)===m.id)this.send(peer,'rating',{matchId:m.id,standings:entry.ratings});
+        const profile=await this.store.profile(p.id);
+        if(profile&&this.peers.get(p.id)===peer&&profile.games>=peer.profile!.games){peer.profile=profile;this.send(peer,'profile',profile);}
       }
     }).catch(e=>{entry.retryAt=Date.now()+5000;this.log.error('Match persistence retry',e instanceof Error?e.stack:undefined);}).finally(()=>entry.saving=false);
   }

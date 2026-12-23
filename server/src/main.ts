@@ -32,6 +32,7 @@ class Api{
   }
   @Get('me')@ApiBearerAuth()me(@Headers('authorization')header?:string){return this.auth(header);}
   @Get('me/history')@ApiBearerAuth()async history(@Headers('authorization')header?:string){return this.store.history((await this.auth(header)).id);}
+  @Get('me/rank')@ApiBearerAuth()async rank(@Headers('authorization')header?:string){return this.store.rank((await this.auth(header)).id);}
   @Get('leaderboard')leaderboard(){return this.store.leaderboard();}
 }
 @Module({controllers:[Api],providers:[Lobby,{provide:STORE,useFactory:()=>{
@@ -49,7 +50,7 @@ async function bootstrap(){
   await store.init();
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.0').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.1').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());
