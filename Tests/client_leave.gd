@@ -59,9 +59,21 @@ func run():
 	if not check(first.panel=="","spectate stays in match"):return
 	first._online_state(next_round)
 	if not check(first.panel=="","no repeated elimination prompt"):return
-	# Restore the real authoritative prep snapshot before sending real commands.
+	# Restore prep and start a real server battle. Keep the options window
+	# open across the phase change to cover the missing-button report.
 	first._online_state(old)
-	first.act("options",0)
+	for g in games:
+		var coins=g.players[0].coins
+		g.act("buy",0)
+		if not check(await wait_until(func():return g.players[0].coins<coins),"purchase acknowledged"):return
+		g.act("slot",15)
+		g.act("slot",0)
+		if not check(await wait_until(func():return g.players[0].slots[0]!=null),"placement acknowledged"):return
+		g.act("battle",0)
+		if g==first: g.act("options",0)
+	if not check(await wait_until(func():return games.all(func(g):return g.mode=="battle")),"real battle started"):return
+	await process_frame
+	if not check(first.panel=="options" and button(first,"online_leave"),"menu and leave button survive real battle transition"):return
 	first.act("online_leave",0)
 	if not check(first.panel=="leave_confirm","real surrender confirmation"):return
 	first.act("online_confirm_leave",0)

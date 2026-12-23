@@ -355,8 +355,9 @@ func _online_state(state):
 		opened=false
 	elif previous_panel=="eliminated" and players[0].hp<=0:
 		panel="eliminated"
-	elif previous_panel=="leave_confirm" and mode!="end":
-		panel="leave_confirm"
+	elif previous_panel in ["options","leave_confirm"] and mode!="end" and not first:
+		panel=previous_panel
+		menu_open=true
 	if mode!="battle" or mode_changed or new_round or previous_view!=view or panel!=previous_panel: refresh.emit()
 
 func _update_remote_strikes():

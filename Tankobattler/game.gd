@@ -556,6 +556,27 @@ func act(key,k):
 		"online_join": online_join()
 		"online_cancel": online_cancel()
 		"online_leave": online_request_leave()
+		"local_leave":
+			if not online_active and mode in ["prep","battle","result"]:
+				menu_open=true
+				show_panel("local_leave_confirm")
+		"local_confirm_leave":
+			if not online_active and panel=="local_leave_confirm":
+				if FileAccess.file_exists(SAVE) and DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))!=OK:
+					notice("Не удалось удалить сохранение. Попробуйте снова.")
+					return
+				menu_open=false
+				opened=false
+				tutorial=false
+				ranked=false
+				rival=null
+				selected=-1
+				view=0
+				panel=""
+				mode="menu"
+				fx.stop()
+				impact.stop()
+				reset_input()
 		"online_confirm_leave": online_confirm_leave()
 		"online_spectate":
 			if online_active and online_leave_pending.is_empty():
@@ -921,7 +942,7 @@ func draw_menu():
 	draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
 	draw_rect(Rect2(left,0,width,h),Color("08152230"))
 	icon("insignia",left+25,26,38,G)
-	txt("NATIVE  0.2.7",left+76,44,width-94,15,W,0,true)
+	txt("NATIVE  0.2.8",left+76,44,width-94,15,W,0,true)
 	top_controls(false)
 	draw_texture_rect(art.wordmark,Rect2(33,88,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,194,556,17,G,1,true)
@@ -1195,7 +1216,7 @@ func draw_popup():
 			draw_leaderboard()
 			return
 		rect(32,115,512,656,P,L,18)
-		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню","leave_confirm":"Покинуть матч?","eliminated":"Вы выбыли","leaving":"Выход из матча","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
+		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню · 0.2.8","local_leave_confirm":"Покинуть матч?","leave_confirm":"Покинуть матч?","eliminated":"Вы выбыли","leaving":"Выход из матча","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
 		txt(titles.get(panel,""),58,158,330 if library_mode else 395,25,W,0,true)
 		if library_mode: btn(394,121,140,64,"Назад","close",0,false,"close",18)
 		elif panel not in ["result","welcome","leaving","eliminated"]: small("close",480,138,"close")
@@ -1244,10 +1265,18 @@ func popup_body():
 			btn(60,333,220,58,"Музыка  "+("Вкл" if profile.music else "Выкл"),"music")
 			btn(292,333,224,58,"Звук  "+("Вкл" if profile.sound else "Выкл"),"sound")
 			lines("Обе пары сражаются одновременно. Итоги появятся после завершения всех боёв.",60,445,456)
-			if online_active: btn(60,553,456,58,"Покинуть матч","online_leave")
-			elif offline() and mode=="prep": btn(60,553,456,58,"Сохранить и выйти","menu")
+			if offline() and mode in ["prep","result"]:
+				btn(60,489,456,50,"Сохранить и выйти","menu")
+			# Local ranked/duel and legacy saves are not online_active, but must
+			# have exactly the same visible way to abandon a match.
+			btn(60,553,456,58,"Покинуть матч","online_leave" if online_active else "local_leave",0,false,"",19)
 			btn(60,645,456,64,"Вернуться в игру","close",0,true)
 
+		"local_leave_confirm":
+			txt("Покинуть матч?",60,248,456,28,G,1,true)
+			lines("Текущая партия и её сохранение будут удалены. Вы вернётесь в главное меню. Серверный рейтинг не изменится.",60,319,456,18)
+			btn(60,581,456,65,"Покинуть матч","local_confirm_leave",0,true)
+			btn(60,663,456,65,"Продолжить игру","close")
 		"leave_confirm":
 			txt("Сдаться и выйти?",60,248,456,28,G,1,true)
 			lines("Вы будете считаться выбывшим из партии. Рейтинг будет рассчитан по итогам матча. Остальные игроки продолжат сражаться.",60,319,456,18)
@@ -1288,7 +1317,11 @@ func popup_body():
 					btn(60,653,456,65,"Покинуть матч","online_leave")
 			else:
 				if not offline() and mode=="result": txt("Следующий раунд начнётся автоматически",60,583,456,16,T)
-				btn(60,653,456,65,"В меню" if mode=="end" else "Далее","menu" if mode=="end" else "next",0,true)
+				if mode=="end":
+					btn(60,653,456,65,"Покинуть матч" if players[0].hp<=0 else "В меню","menu",0,true)
+				else:
+					btn(60,653,220,65,"Покинуть матч","local_leave")
+					btn(292,653,224,65,"Далее","next",0,true)
 		"help":
 			var y=211
 			for paragraph in ["Покупайте технику и ставьте её на три нижних ряда. Три одинаковые машины одного ранга объединяются. Удерживайте карточку для просмотра характеристик.","Разные модели одной школы или роли усиливают друг друга. Ярость растёт в бою. На отметке 100 срабатывает способность.","Каждые 8 монет приносят ещё одну, максимум 3 за раунд. Заморозка сохраняет магазин. Урон штабу равен сумме звёзд выживших.","Нажмите на командира для просмотра его поля. Для победы сохраните свой штаб последним."]:

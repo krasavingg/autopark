@@ -376,7 +376,7 @@ func launch(auto=false):
 	save()
 	profile.remember(p.slots,turn)
 	mode="battle"
-	panel="options" if menu_open else ""
+	panel=("local_leave_confirm" if panel=="local_leave_confirm" else "options") if menu_open else ""
 	selected=-1
 	opened=false
 	view=0
@@ -427,7 +427,7 @@ func finish():
 	last_damage=fields[0].result
 	save()
 	if mode=="end": menu_open=false
-	panel="options" if menu_open else "result"
+	panel=("local_leave_confirm" if panel=="local_leave_confirm" else "options") if menu_open else "result"
 	page=0
 	refresh.emit()
 
@@ -445,8 +445,9 @@ func tick(dt):
 		result_wait-=dt
 		if result_wait<=0:
 			turn+=1
+			var previous_panel=panel
 			prepare()
-			if menu_open: panel="options"
+			if menu_open: panel="local_leave_confirm" if previous_panel=="local_leave_confirm" else "options"
 			refresh.emit()
 			return
 	if mode in ["prep","battle"]:
