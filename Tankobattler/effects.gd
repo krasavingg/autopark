@@ -1,5 +1,7 @@
 extends RefCounted
 # Visuals only. All positions are in the canvas coordinate system.
+const Winter=preload("res://new_year.gd")
+var winter=false
 const gold=Color("ffd255")
 const fire=Color("ff7542")
 const mint=Color("55ffb1")
@@ -32,6 +34,9 @@ func phase(t,start,duration):
 
 func sparks(p,t,c,count=9,r=34.0):
 	if t<=0 or t>=1: return
+	if winter:
+		Winter.powder(layer,p,t,r,count,fade)
+		return
 	glow(p,28*(1-t),c,1-t)
 	for i in count:
 		var v=Vector2.from_angle(2.4*i+p.x*.03)*r*(.58+.42*absf(sin(i*12.7)))
@@ -40,6 +45,9 @@ func sparks(p,t,c,count=9,r=34.0):
 
 func bolt(src,dst,t,c,lift=0.0,w=3.0):
 	if t<=0 or t>=1: return
+	if winter:
+		Winter.snowball(layer,src,dst,t,lift,clampf(w*.30,.85,1.55),fade)
+		return
 	var head=src.lerp(dst,t)+Vector2.UP*4*lift*t*(1-t)
 	var dir=(dst-src+Vector2.UP*4*lift*(1-2*t)).normalized()
 	line(head-dir*21,head,c,w,.75)
@@ -52,6 +60,9 @@ func shell(src,dst,t,artillery=false,heavy=false):
 	var start=src+dir*minf(32,src.distance_to(dst)*.33)
 	var col=fire if heavy else gold
 	var lift=48.0 if artillery else (27.0 if heavy else 0.0)
+	if winter:
+		Winter.snowball(layer,start,dst,t,lift,1.45 if heavy else 1.0)
+		return
 	if t<1:
 		if t<.32:
 			glow(start,40,col,1-t/.32)

@@ -1,6 +1,7 @@
 extends "res://online_match.gd"
 const B=preload("res://assets/OpenSans-Bold.ttf")
 const Syn=preload("res://synergy_ui.gd")
+const Winter=preload("res://new_year.gd")
 const CLIENT_VERSION=preload("res://version.gd").VERSION
 const F=preload("res://assets/OpenSans-Semibold.ttf")
 const W=Color("f2f7fa")
@@ -19,6 +20,9 @@ var art={}
 var styles={}
 var buttons=[]
 var overlay=Node2D.new()
+var holiday=Winter.new()
+var holiday_layer=Node2D.new()
+var next_holiday_check=0
 var modal=Node2D.new()
 var canvas
 var h=680.0
@@ -119,7 +123,7 @@ func _ready():
 		frames.append(Rect2(frame%3*256,frame/3*256,256,256))
 	for a in 10: star_shape.append(Vector2.UP.rotated(a*PI/5)*(5.7 if a%2==0 else 2.45))
 	frame_node.draw.connect(draw_preview)
-	for node in [music,fx,impact,overlay,modal,frame_node,name_edit]: add_child(node)
+	for node in [music,fx,impact,overlay,holiday_layer,modal,frame_node,name_edit]: add_child(node)
 	feed.mouse_filter=Control.MOUSE_FILTER_IGNORE
 	feed.clip_contents=true
 	add_child(feed)
@@ -138,6 +142,9 @@ func _ready():
 	impact.volume_db=-13
 	impact.stream=preload("res://assets/audio/impact.wav")
 	overlay.draw.connect(draw_motion)
+	holiday_layer.draw.connect(draw_holiday)
+	holiday_layer.visible=false
+	sync_holiday()
 	modal.draw.connect(draw_popup)
 	refresh.connect(redraw)
 	get_viewport().size_changed.connect(resize)
@@ -189,7 +196,37 @@ func redraw():
 	name_edit.size=Vector2(444 if panel=="rank" else 304,46)
 	queue_redraw()
 	overlay.queue_redraw()
+	holiday_layer.queue_redraw()
 	modal.queue_redraw()
+
+# Cosmetic event uses the client UTC clock with fixed Moscow boundaries.
+# Recheck continuously (including across midnight and on foreground resume).
+func sync_holiday(unix_time:float=-1.0):
+	if unix_time<0: unix_time=Time.get_unix_time_from_system()
+	next_holiday_check=Time.get_ticks_msec()+1000
+	if not holiday.sync_date(unix_time): return
+	holiday_layer.visible=holiday.enabled
+	renderer.winter=holiday.enabled
+	fx.stop()
+	impact.stop()
+	impact.stream=holiday.impact_sound if holiday.enabled else preload("res://assets/audio/impact.wav")
+	redraw()
+
+func play_fx(stream):
+	# The inherited sound setting remains authoritative.
+	if holiday.enabled and holiday.throw_sound!=null and stream.resource_path in ["res://assets/audio/cannon.wav","res://assets/audio/salvo.wav"]:
+		super.play_fx(holiday.throw_sound)
+	else: super.play_fx(stream)
+
+func draw_holiday():
+	if not holiday.enabled: return
+	if mode=="menu":
+		holiday.draw_snow(holiday_layer,Rect2(left,0,-left,h))
+	elif mode in ["prep","battle","result","end"]:
+		var area=Rect2(field_x,grid_y,cell_w*5,row*6)
+		# Santa is on the headquarters apron, never part of a tank cell.
+		holiday.draw_santa(holiday_layer,Vector2(left*.5+72,h-5),69)
+		holiday.draw_snow(holiday_layer,area)
 
 func _notification(what):
 	# Real Android pause/resume is distinct from keyboard/window focus changes.
@@ -214,6 +251,7 @@ func _notification(what):
 			music.stream_paused=false
 			OS.low_processor_usage_mode=false
 			if online_active and net.is_authorized(): net.sync_state()
+			sync_holiday()
 			redraw()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: save()
 	if what==NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -233,6 +271,10 @@ func _input(event):
 		redraw()
 
 func _process(dt):
+	if Time.get_ticks_msec()>=next_holiday_check: sync_holiday()
+	if holiday.enabled and active:
+		holiday.advance(dt)
+		holiday_layer.queue_redraw()
 	tick(minf(dt,.15))
 	if active and mode in ["prep","battle"] and panel=="" and (tutorial or upgrade_time.any(func(v):return v>0) or ui_time>0):
 		ui_time=ui_time+dt if tutorial or upgrade_time.any(func(v):return v>0) else 0.0
@@ -930,7 +972,8 @@ func _draw():
 	hq(pair[0],h-60,false)
 	var area=Rect2(field_x,grid_y,cell_w*5,row*6)
 	var crop=area.size*(700.0/maxf(area.size.x,area.size.y))
-	draw_texture_rect_region(art.terrain,area,Rect2((Vector2(700,700)-crop)*.5,crop))
+	var ground=holiday.terrain if holiday.enabled else art.terrain
+	draw_texture_rect_region(ground,area,Rect2((Vector2(700,700)-crop)*.5,crop))
 	for j in 30:
 		var foe=j<15
 		var k=14-j if foe else j-15
@@ -938,12 +981,16 @@ func _draw():
 		var y=grid_y+j/5*row
 		var sel=not foe and selected==k and not view
 		var tint=Color("46161a6a") if foe else Color("083e4b85")
+		if holiday.enabled: tint=Color("682d3b38") if foe else Color("09536a49")
 		draw_rect(Rect2(x,y,cell_w,row),tint)
-		draw_rect(Rect2(x,y,cell_w,row),G if sel else Color("c2ddff32"),false,2 if sel else 1)
+		draw_rect(Rect2(x,y,cell_w,row),G if sel else (Color("425d7349") if holiday.enabled else Color("c2ddff32")),false,2 if sel else 1)
+		# Draw props under the tank sprites, with no collision or input target.
+		if holiday.enabled and j in [4,25]:
+			holiday.draw_tree(self,Vector2(x+(cell_w-22 if j==4 else 22),y+row-3),minf(row-5,82))
 		if prep:
 			var u=null if online_active and foe and pair[0]==pair[1] else seen(pair[1 if foe else 0])[k]
 			if u and (foe or not hidden_slot(k)): machine(u,x+cell_w*.5,y+row*.5,PI if foe else 0.0)
-			else: txt("+",x,y+row*.5,cell_w,19,Color("ffffff55"))
+			else: txt("+",x,y+row*.5,cell_w,19,Color("16304470") if holiday.enabled else Color("ffffff55"))
 			if not foe and not view and (not online_active or online_can_edit()): hot(x,y,cell_w,row,"slot",k)
 			elif u: hot(x,y,cell_w,row,"inspect",u.i)
 	draw_line(Vector2(field_x,h*.5),Vector2(-8,h*.5),Color("ffcc7580"),2)
@@ -1052,15 +1099,20 @@ func side_info(pair,p):
 
 func draw_menu():
 	var width=-left
-	var ratio=maxf(width/650,h/1155)
-	var crop=Vector2(width,h)/ratio
-	draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
+	if holiday.enabled:
+		var area=Rect2(left,0,width,h)
+		draw_texture_rect_region(holiday.hero,area,holiday.cover_rect(holiday.hero,area,.43))
+	else:
+		var ratio=maxf(width/650,h/1155)
+		var crop=Vector2(width,h)/ratio
+		draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
 	draw_rect(Rect2(left,0,width,h),Color("08152230"))
 	icon("insignia",left+25,26,38,G)
 	txt("NATIVE  "+CLIENT_VERSION,left+76,44,width-94,15,W,0,true)
 	top_controls(false)
 	draw_texture_rect(art.wordmark,Rect2(33,88,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,194,556,17,G,1,true)
+	if holiday.enabled: txt("НОВОГОДНИЙ ПОЛИГОН  •  ДО 11 ЯНВАРЯ",10,232,556,15,T,1,true)
 	var y=h-342
 	if FileAccess.file_exists(SAVE): btn(44,y-72,488,62,"Продолжить","resume",0,true,"cross",21)
 	btn(44,y,488,62,"Оффлайн режим","new",0,not FileAccess.file_exists(SAVE),"insignia",21)
@@ -1081,7 +1133,7 @@ func hq(id,y,foe):
 		rect(x,y,width,54,P,L)
 		txt("Пропуск раунда" if online_bye else "Нет соперника",x+8,y+27,width-16,18,D)
 		return
-	draw_texture_rect_region(art.terrain,Rect2(x,y,width,54),Rect2(0,200 if foe else 530,700,54))
+	draw_texture_rect_region(holiday.terrain if holiday.enabled else art.terrain,Rect2(x,y,width,54),Rect2(0,200 if foe else 530,700,54))
 	draw_rect(Rect2(x,y,width,54),Color("501821d9") if foe else Color("063539dd"))
 	icon("shield",x+13,y+15,24,c)
 	txt(names[id].left(16) if id else "Ваш штаб",x+48,y+27,width*.5-88,18,c,0,true)
