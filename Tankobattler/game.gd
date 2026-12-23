@@ -42,13 +42,8 @@ var origin=Vector2.ZERO
 var held=0.0
 var name_edit=LineEdit.new()
 var library_mode=false
-var feed=Control.new()
-var demos=Node2D.new()
-const PITCH=450.0
-var offset_y=0.0
-var glide=0.0
-var swiping=false
-var last_motion=0
+const KNOWLEDGE_SECTIONS=["library","catalog","schools","economy","help"]
+var catalog_nation="ru"
 var feed_stock=[]
 var star_rank=1
 var card_slot=-1
@@ -122,17 +117,26 @@ func _ready():
 	for i in C.roster.size(): frames.append(Visuals.vehicle_region(i))
 	frame_node.draw.connect(draw_preview)
 	for node in [music,fx,impact,overlay,holiday_layer,modal,frame_node,name_edit]: add_child(node)
-	feed.mouse_filter=Control.MOUSE_FILTER_IGNORE
-	feed.clip_contents=true
-	add_child(feed)
-	feed.draw.connect(draw_feed)
-	feed.add_child(demos)
-	demos.draw.connect(draw_demos)
 	name_edit.visible=false
 	name_edit.max_length=24
 	name_edit.position=Vector2(66,225)
 	name_edit.size=Vector2(304,46)
-	name_edit.placeholder_text="Ваше имя"
+	name_edit.placeholder_text="Ваш позывной"
+	var input_style=StyleBoxFlat.new()
+	input_style.bg_color=Color("111718")
+	input_style.border_color=L
+	input_style.set_border_width_all(1)
+	input_style.set_corner_radius_all(7)
+	input_style.content_margin_left=15
+	input_style.content_margin_right=15
+	name_edit.add_theme_stylebox_override("normal",input_style)
+	var focus_style=input_style.duplicate()
+	focus_style.border_color=G
+	name_edit.add_theme_stylebox_override("focus",focus_style)
+	name_edit.add_theme_color_override("font_color",W)
+	name_edit.add_theme_color_override("font_placeholder_color",D)
+	name_edit.add_theme_font_override("font",F)
+	name_edit.add_theme_font_size_override("font_size",19)
 	music.stream=preload("res://assets/audio/march.mp3")
 	music.stream.loop=true
 	music.volume_db=-14
@@ -170,8 +174,6 @@ func fit(safe):
 	scale=Vector2.ONE*factor
 	position=safe.get_center()-Vector2(width,h)*factor*.5-Vector2(left*factor,0)
 	update_field_layout()
-	feed.position=Vector2(left+24,94)
-	feed.size=Vector2(576-left-48,574)
 	modal.position=Vector2(left*.5,popup_y)
 	frame_node.position=modal.position
 	name_edit.position=modal.position+Vector2(66,225)
@@ -204,15 +206,12 @@ func redraw():
 	update_field_layout()
 	OS.low_processor_usage_mode=false
 	frame_node.queue_redraw()
-	feed.visible=panel=="catalog"
-	if feed.visible:
-		feed.queue_redraw()
-		demos.queue_redraw()
+	if panel not in KNOWLEDGE_SECTIONS and panel not in ["card","preview"]: library_mode=false
 	var editing=mode=="menu" and (panel=="friends" or (panel=="rank" and not net.is_authorized() and not online_busy))
 	if not editing and name_edit.has_focus(): name_edit.release_focus()
 	name_edit.visible=editing
-	name_edit.position=modal.position+Vector2(66,330 if panel=="rank" else 225)
-	name_edit.size=Vector2(444 if panel=="rank" else 304,46)
+	name_edit.position=modal.position+(Vector2(202,355) if panel=="rank" else Vector2(66,225))
+	name_edit.size=Vector2(494,55) if panel=="rank" else Vector2(304,46)
 	queue_redraw()
 	overlay.queue_redraw()
 	holiday_layer.queue_redraw()
@@ -243,8 +242,6 @@ func draw_holiday():
 		holiday.draw_snow(holiday_layer,Rect2(left,0,-left,h))
 	elif mode in ["prep","battle","result","end"]:
 		var area=Rect2(field_x,grid_y,cell_w*5,row*6)
-		# Santa is on the headquarters apron, never part of a tank cell.
-		holiday.draw_santa(holiday_layer,hq_point(false)+Vector2(70,27),69)
 		holiday.draw_snow(holiday_layer,area)
 
 func _notification(what):
@@ -313,12 +310,6 @@ func _process(dt):
 		if pulse_time>0:
 			pulse_time=maxf(0,pulse_time-dt)
 			queue_redraw()
-	if active and panel=="catalog":
-		preview_age=fmod(preview_age+dt,1.8)
-		if not swiping and absf(glide)>10:
-			scroll_by(glide*dt)
-			glide*=exp(-5*dt)
-		demos.queue_redraw()
 	if panel=="preview" and active:
 		preview_age=fmod(preview_age+dt,1.8)
 		frame_node.queue_redraw()
@@ -337,39 +328,7 @@ func _process(dt):
 			inspect(press[1],press[2])
 			press=[]
 
-func scroll_by(distance):
-	offset_y=clampf(offset_y+distance,0,PITCH*C.roster.size()-feed.size.y)
-	feed.queue_redraw()
-	demos.queue_redraw()
-
 func _unhandled_input(e):
-	if panel=="catalog":
-		if swiping and e is InputEventMouseMotion:
-			var now=Time.get_ticks_msec()
-			var y=to_local(e.position).y
-			var shift=pointer.y-y
-			glide=clampf(shift*1000/maxi(12,now-last_motion),-3900,3900)
-			scroll_by(shift)
-			pointer.y=y
-			last_motion=now
-			return
-		if e is InputEventMouseButton:
-			if e.pressed and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
-				glide=0
-				scroll_by(-144 if e.button_index==MOUSE_BUTTON_WHEEL_UP else 144)
-				return
-			if e.button_index==MOUSE_BUTTON_LEFT:
-				if swiping and (not e.pressed or e.canceled):
-					swiping=false
-					if e.canceled or Time.get_ticks_msec()-last_motion>90: glide=0
-					return
-				if e.pressed and to_local(e.position).y>=90:
-					press=[]
-					swiping=true
-					glide=0
-					last_motion=Time.get_ticks_msec()
-					pointer=to_local(e.position)
-					return
 	if e is InputEventKey and e.pressed and e.keycode==KEY_ESCAPE:
 		if panel!="": close()
 		elif mode in ["prep","battle"]: act("options",0)
@@ -447,8 +406,6 @@ func reset_input():
 	held=0.0
 	drag_started=false
 	lift=0.0
-	swiping=false
-	glide=0
 	press=[]
 	drag_slot=-1
 	flights=[]
@@ -602,12 +559,11 @@ func close():
 	if panel=="online_queue":
 		online_cancel()
 		return
-	if library_mode and panel!="library":
+	if library_mode and panel in ["preview","card"]:
 		if panel=="preview": show_panel("card")
-		elif panel=="card":
+		else:
+			catalog_nation=C.roster[info].nation
 			show_panel("catalog")
-			scroll_by(info*PITCH)
-		else: show_panel("library")
 		return
 	library_mode=false
 	menu_open=false
@@ -626,17 +582,16 @@ func show_panel(key):
 		redraw()
 		return
 	if key=="rank":
+		library_mode=false
 		name_edit.text=profile.me.name
 		online_open_rank()
 		return
-	if key=="library": library_mode=true
+	if key in KNOWLEDGE_SECTIONS: library_mode=true
+	elif key not in ["card","preview"]: library_mode=false
 	press=[]
 	preview_age=0
 	panel=key
-	swiping=false
-	glide=0
 	if key=="catalog":
-		offset_y=0
 		feed_stock=[]
 		if mode!="menu":
 			feed_stock=stock_left()
@@ -737,8 +692,10 @@ func act(key,k):
 			star_rank=1
 			preview_age=0.0
 		"back_list":
+			catalog_nation=C.roster[info].nation
 			show_panel("catalog")
-			scroll_by(info*PITCH)
+		"catalog_nation":
+			if k in C.NATIONS: catalog_nation=k
 		"guide_next":
 			guide=mini(6,guide+1)
 			if guide==5: opened=true
@@ -1324,15 +1281,24 @@ func draw_menu():
 	draw_texture_rect(art.wordmark,Rect2(33,78,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,184,556,17,G,1,true)
 	if holiday.enabled: txt("НОВОГОДНИЙ ПОЛИГОН  •  ДО 11 ЯНВАРЯ",10,218,556,15,T,1,true)
-	var y=h-342
-	if FileAccess.file_exists(SAVE): btn(44,y-72,488,62,"Продолжить","resume",0,true,"cross",21)
-	btn(44,y,488,62,"Оффлайн режим","new",0,not FileAccess.file_exists(SAVE),"insignia",21)
-	btn(44,y+73,488,56,"Рейтинговая игра","panel","rank",false,"trophy",18)
-	btn(44,y+139,238,56,"Друзья   "+str(profile.friends.size()),"panel","friends",false,"friends",18)
-	btn(294,y+139,238,56,"Топ-50 игроков","panel","leaderboard",false,"trophy",18)
-	btn(44,y+204,488,55,"База знаний","panel","library",false,"book",18)
-	btn(44,y+268,238,53,"Обучение","teach",0,false,"school")
-	btn(294,y+268,238,53,"Как играть","panel","help",false,"help")
+	# The ranked mode is the primary call to action; local saves stay visible.
+	rect(44,268,488,92,Color("3b3020"),G,10)
+	rect(45,269,5,90,G,Z,3)
+	rect(60,283,66,62,Color("211d16"),Color("78623c"),8)
+	icon("trophy",69,290,48,G)
+	txt("Рейтинговая игра",141,297,282,24,G,0,true)
+	txt("4 участника · серверный рейтинг",141,329,272,15,W,0)
+	rect(438,292,78,43,G,Z,7)
+	txt("Играть",438,313,78,15,BG,1,true)
+	hot(44,268,488,92,"panel","rank")
+	if FileAccess.file_exists(SAVE):
+		btn(44,373,238,59,"Продолжить","resume",0,false,"cross",19)
+		btn(294,373,238,59,"Новая игра","new",0,false,"insignia",18)
+	else: btn(44,373,488,59,"Офлайн-режим","new",0,false,"insignia",20)
+	btn(44,444,238,56,"Друзья   "+str(profile.friends.size()),"panel","friends",false,"friends",18)
+	btn(294,444,238,56,"Топ-50 игроков","panel","leaderboard",false,"trophy",18)
+	btn(44,512,488,56,"База знаний","panel","library",false,"book",20)
+	btn(44,580,488,56,"Обучение","teach",0,false,"school",18)
 	btn(left+24,h-70,minf(310,width-48),48,"Канал игры в MAX","max_channel",0,false,"link",17)
 
 func machine(u,x,y,angle,moving=false):
@@ -1548,25 +1514,339 @@ func draw_popup():
 	if panel!="":
 		buttons=[]
 		canvas.draw_rect(Rect2(-position/scale-modal.position,get_viewport_rect().size/scale),Color("030b14cd"))
-		if panel=="catalog":
-			var x=left*.5
-			rect(x,102,576-left,680,BG)
-			btn(x+24,112,250,72,"К разделам" if library_mode else "Закрыть","close",0,false,"book" if library_mode else "close",21)
-			txt("Техника и способности",x+302,148,438,27,W,0,true)
-			txt("Листайте вверх и вниз",576-x-365,148,328,20,T,2)
-			return
-		if panel=="leaderboard":
+		if panel in KNOWLEDGE_SECTIONS:
+			draw_knowledge()
+		elif panel=="leaderboard":
 			draw_leaderboard()
-			return
-		rect(32,115,512,656,P,L,18)
-		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню · "+CLIENT_VERSION,"local_leave_confirm":"Покинуть матч?","leave_confirm":"Покинуть матч?","eliminated":"Вы выбыли","leaving":"Выход из матча","syn":"Синергии взвода","enemy_syn":"Синергии противника","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
-		txt(titles.get(panel,""),58,158,330 if library_mode else 395,25,W,0,true)
-		if library_mode: btn(394,121,140,64,"Назад","close",0,false,"close",18)
-		elif panel not in ["result","welcome","leaving","eliminated"]: small("close",480,138,"close")
-		popup_body()
+		elif panel=="options":
+			draw_match_menu()
+		elif library_mode and panel in ["card","preview"] and card_slot<0:
+			draw_knowledge_vehicle(panel=="preview")
+		elif panel=="rank":
+			draw_rank_lobby()
+		elif panel=="online_queue":
+			draw_rank_queue()
+		else:
+			rect(32,115,512,656,P,L,18)
+			var titles={"welcome":"Добро пожаловать","queue":"Подбор на четверых","preview":"Способность","result":finish_text,"replace":"Начать заново?","local_leave_confirm":"Покинуть матч?","leave_confirm":"Покинуть матч?","eliminated":"Вы выбыли","leaving":"Выход из матча","syn":"Синергии взвода","enemy_syn":"Синергии противника","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","friends":"Друзья"}
+			txt(titles.get(panel,""),58,158,330 if library_mode else 395,25,W,0,true)
+			if library_mode: btn(394,121,140,64,"Назад","close",0,false,"arrow",18)
+			elif panel not in ["result","welcome","leaving","eliminated"]: small("close",480,138,"close")
+			popup_body()
 	if msg!="":
-		rect(48,122,480,53,BG,G)
-		txt(msg,54,148,468,16,G)
+		var yy=728 if panel in ["rank","options","online_queue"] else 122
+		rect(48,yy,480,48,BG,G)
+		txt(msg,54,yy+24,468,16,G)
+
+# Wide, touch-friendly overlays share the textured visual language of the arena.
+func wide_header(x,y,w,title,subtitle,symbol):
+	icon(symbol,x+24,y+18,43,G)
+	txt(title,x+82,y+32,w-160,28,W,0,true)
+	txt(subtitle,x+82,y+60,w-160,16,D,0)
+	small("close",x+w-63,y+22,"close")
+	canvas.draw_line(Vector2(x+24,y+79),Vector2(x+w-24,y+79),L)
+
+func danger_btn(x,y,w,ht,label,key,symbol="cross"):
+	rect(x,y,w,ht,Color("432a28"),Color("92584e"),7)
+	icon(symbol,x+14,y+ht*.5-13,26,R)
+	txt(label,x+49,y+ht*.5,w-65,18,R,1,true)
+	hot(x,y,w,ht,key)
+
+func audio_toggle(x,y,w,label,key,enabled):
+	rect(x,y,w,67,Color("171d1e"),L,7)
+	icon(key,x+14,y+17,31,W if enabled else D)
+	txt(label,x+57,y+23,w-155,19,W,0,true)
+	txt("Включено" if enabled else "Выключено",x+57,y+46,w-155,13,T if enabled else D,0)
+	var track=Color("2d6c56") if enabled else Color("363e40")
+	rect(x+w-78,y+18,58,31,track,Z,7)
+	canvas.draw_circle(Vector2(x+w-(35 if enabled else 63),y+33),10,T if enabled else D)
+	hot(x,y,w,67,key)
+
+func draw_match_menu():
+	var x=-152.0
+	var y=157.0
+	rect(x,y,880,560,P,L,7)
+	wide_header(x,y,880,"Меню матча","Раунд %d · %s"%[turn,CLIENT_VERSION],"pause")
+	var stopped=offline()
+	var status_col=G if stopped else T
+	rect(x+24,y+94,832,71,Color("1a211e") if not stopped else Color("292419"),status_col.darkened(.5),7)
+	icon("pause" if stopped else "timer",x+39,y+112,34,status_col)
+	txt("Матч на паузе" if stopped else "Матч продолжается",x+87,y+115,730,21,status_col,0,true)
+	txt("Вернитесь в игру, чтобы продолжить." if stopped else "Раунд и таймер не останавливаются, пока меню открыто.",x+87,y+143,730,16,W,0)
+	var a=x+24
+	var b=x+440
+	txt("Звук",a,y+190,390,21,W,0,true)
+	txt("Действия",b,y+190,416,21,W,0,true)
+	audio_toggle(a,y+213,392,"Музыка","music",profile.music)
+	audio_toggle(a,y+291,392,"Эффекты","sound",profile.sound)
+	var save_allowed=offline() and mode in ["prep","result"]
+	if save_allowed:
+		btn(b,y+213,416,67,"Сохранить и выйти","menu",0,false,"box",19)
+		txt("Продолжите эту партию позже.",b,y+292,416,15,D,0)
+	else:
+		rect(b,y+213,416,80,Color("171d1e"),L,7)
+		icon("help",b+13,y+230,32,D)
+		lines("Рейтинговые партии нельзя поставить на паузу." if not stopped else "Сохранение доступно между боями.",b+58,y+236,344,16)
+	danger_btn(b,y+315,416,59,"Покинуть матч","online_leave" if online_active else "local_leave")
+	txt("Результат повлияет на рейтинг." if online_active else "Текущая партия будет завершена.",b,y+392,416,15,R,0)
+	btn(x+24,y+453,832,78,"Вернуться в игру","close",0,true,"arrow",24)
+
+func draw_rank_lobby():
+	var x=-172.0
+	var y=149.0
+	var left_x=x+24
+	var right_x=202.0
+	rect(x,y,920,568,P,L,7)
+	wide_header(x,y,920,"Рейтинговая игра","Онлайн · 4 участника","trophy")
+	var image_area=Rect2(left_x,y+94,322,449)
+	var image=holiday.hero if holiday.enabled else art.hero
+	canvas.draw_texture_rect_region(image,image_area,Visuals.cover(image,image_area,.45))
+	canvas.draw_rect(image_area,Color("101719ce"))
+	rect(left_x+1,y+95,320,447,Color(0,0,0,0),Color("7d6948"),7)
+	icon("trophy",left_x+106,y+132,110,G)
+	if net.is_authorized():
+		txt("Ваш рейтинг",left_x+20,y+270,282,19,W,1,true)
+		txt(str(online_profile.get("rating",1000)),left_x+12,y+326,298,58,G,1,true)
+		txt(online_profile.get("name","Командир"),left_x+15,y+383,292,20,W,1,true)
+		txt("Результаты сохраняются на сервере",left_x+12,y+510,298,14,D)
+		txt("Статистика командира",right_x,y+111,494,21,W,0,true)
+		for i in 2:
+			var xx=right_x+252*i
+			rect(xx,y+137,242,91,Color("181e1f"),L,7)
+			icon("insignia" if i==0 else "trophy",xx+13,y+160,38,G if i else T)
+			txt(["Матчи","Победы"][i],xx+65,y+160,166,15,D,0)
+			txt(str(online_profile.get("games" if i==0 else "wins",0)),xx+65,y+195,166,28,W,0,true)
+		txt("Как проходит подбор",right_x,y+258,494,19,W,0,true)
+		lines("Поиск до 30 секунд. Если мест не хватит, свободные слоты займут боты. Все покупки, бои и рейтинг рассчитываются сервером.",right_x,y+290,494,17)
+		btn(right_x,y+393,494,72,"Начать подбор","online_join",0,true,"cross",22)
+		btn(right_x,y+476,494,53,"Топ-50 игроков","panel","leaderboard",false,"trophy",18)
+	else:
+		txt("4 командира",left_x+16,y+275,290,30,G,1,true)
+		txt("Один победитель",left_x+16,y+320,290,20,W,1,true)
+		lines("Соберите взвод, сохраните штаб и поднимайтесь в таблице рейтинга.",left_x+24,y+388,274,17)
+		txt("Вход в игру",right_x,y+112,494,25,W,0,true)
+		lines("Выберите позывной. Гостевой вход позволяет участвовать в рейтинге без VK ID.",right_x,y+148,494,17)
+		if online_busy:
+			rect(right_x,y+206,494,125,Color("181e1f"),L,7)
+			icon("refresh",right_x+25,y+249,40,T)
+			txt("Подключаемся…",right_x+80,y+269,394,23,T,0,true)
+		else:
+			txt("Позывной",right_x,y+187,494,16,D,0,true)
+			btn(right_x,y+270,494,66,"Войти как гость","online_login",0,true,"insignia",22)
+			if not net.token.is_empty(): btn(right_x,y+348,494,53,"Повторить подключение","online_retry",0,false,"refresh",18)
+		if online_status!="":
+			rect(right_x,y+417,494,101,Color("181e1f"),L,7)
+			lines(online_status,right_x+15,y+444,464,16)
+		else: lines("Офлайн-режим работает без регистрации.",right_x,y+453,494,17)
+	if net.is_authorized() and online_status!="": txt(online_status,left_x+12,y+480,298,15,R)
+
+func draw_rank_queue():
+	var x=-172.0
+	var y=149.0
+	rect(x,y,920,568,P,L,7)
+	wide_header(x,y,920,"Подбор соперников","Онлайн · 4 участника","timer")
+	var a=x+24
+	var b=202.0
+	var remaining_ms=maxi(0,online_deadline-Time.get_ticks_msec())
+	var seconds=ceili(remaining_ms/1000.0)
+	rect(a,y+94,322,376,Color("151b1c"),L,7)
+	icon("timer",a+126,y+110,70,T)
+	txt("До начала матча",a+12,y+202,298,18,D)
+	txt("%02d с"%seconds,a+12,y+254,298,57,G,1,true)
+	bar(a+25,y+297,272,remaining_ms/30000.0,T)
+	txt("Найдено: %d / 4"%clampi(online_found,1,4),a+12,y+336,298,22,T,1,true)
+	lines("Свободные места займут боты по истечении времени.",a+24,y+378,274,17)
+	btn(a,y+482,322,61,"Отменить поиск","online_cancel",0,false,"close",19)
+	for i in 4:
+		var yy=y+96+i*107
+		var found=i<clampi(online_found,1,4)
+		rect(b,yy,494,96,Color("24362f") if found else Color("181e1f"),T.darkened(.4) if found else L,7)
+		icon("check" if found else "friends",b+16,yy+22,49,T if found else D)
+		txt("Вы" if i==0 else ("Игрок найден" if found else "Поиск игрока…"),b+78,yy+30,322,21,W if found else D,0,true)
+		txt("Готов" if found else "Ожидание",b+78,yy+65,322,16,T if found else D,0)
+		txt(str(i+1),b+425,yy+48,48,25,T if found else D,1,true)
+
+func knowledge_tile(x,y,w,ht,symbol,title,body,destination=""):
+	rect(x,y,w,ht,Color("1b2122"),L,7)
+	rect(x+14,y+15,52,52,Color("292c28"),Color("675638"),7)
+	icon(symbol,x+22,y+23,36,G)
+	txt(title,x+80,y+40,w-96,22,W,0,true)
+	lines(body,x+18,y+85,w-36,17)
+	if destination!="":
+		icon("arrow",x+w-43,y+ht-41,25,G)
+		hot(x,y,w,ht,"panel",destination)
+
+func draw_knowledge():
+	var x=-254.0
+	var y=122.0
+	rect(x,y,1084,640,P,L,7)
+	wide_header(x,y,1084,"База знаний","Техника, правила и развитие взвода","book")
+	var labels=["Обзор","Техника","Синергии","Экономика","Правила боя"]
+	var symbols=["book","box","insignia","coin","cross"]
+	var subtitles=["С чего начать","18 моделей","Школы и роли","Доход и развитие","Подготовка и бой"]
+	for i in KNOWLEDGE_SECTIONS.size():
+		var yy=218+i*72
+		var chosen=panel==KNOWLEDGE_SECTIONS[i]
+		rect(x+22,yy,216,64,Color("393122") if chosen else Color("181e1f"),G if chosen else L,7)
+		icon(symbols[i],x+34,yy+16,31,G if chosen else D)
+		txt(labels[i],x+78,yy+20,146,18,G if chosen else W,0,true)
+		txt(subtitles[i],x+78,yy+43,146,13,D,0)
+		hot(x+22,yy,216,64,"panel",KNOWLEDGE_SECTIONS[i])
+	canvas.draw_line(Vector2(x+248,212),Vector2(x+248,735),L)
+	btn(x+22,681,216,54,"В меню" if mode=="menu" else "В матч","close",0,false,"arrow",18)
+	var cx=8.0
+	var cw=798.0
+	match panel:
+		"library":
+			txt("Выберите, что хотите узнать",cx,228,cw,24,W,0,true)
+			var tiles=[
+				["box","Техника и способности","Узнайте характеристики всех 18 моделей, стоимость и роль. Сравните три ранга и посмотрите способности в действии.","catalog"],
+				["insignia","Школы и синергии","Собирайте разные модели одной школы или роли, чтобы получить бонусы к взводу.","schools"],
+				["coin","Магазин и экономика","Обновляйте предложения, копите монеты и повышайте уровень командира.","economy"],
+				["cross","Как проходит бой","Разместите машины, наблюдайте сражение и защищайте свой штаб до победы.","help"]]
+			for i in tiles.size():
+				var item=tiles[i]
+				knowledge_tile(cx+(i%2)*404,260+(i/2)*231,394,218,item[0],item[1],item[2],item[3])
+		"catalog": draw_knowledge_catalog(cx,cw)
+		"schools": draw_knowledge_synergies(cx,cw)
+		"economy":
+			txt("Управляйте монетами и уровнем",cx,228,cw,23,W,0,true)
+			var tiles=[
+				["refresh","Магазин","Обновить предложения — 2 монеты. Купить 2 опыта — 3 монеты. Заморозка бесплатна и сохраняет непроданные карточки."],
+				["coin","Доход за раунд","5 монет за раунд, +1 за победу, +1 за каждую третью победу подряд. За каждые два поражения подряд — ещё 1, максимум 3."],
+				["box","Накопления","8 монет → +1 монета\n16 монет → +2 монеты\n24 монеты и больше → +3 монеты"],
+				["level","Развитие","После раунда получите 1 опыт до 8 уровня. Уровень задаёт размер взвода. Три одинаковые машины одного ранга объединяются. Максимум — 3 звезды."]]
+			for i in tiles.size():
+				var item=tiles[i]
+				var xx=cx+(i%2)*404
+				var yy=260+(i/2)*231
+				if i==2:
+					rect(xx,yy,394,218,Color("1b2122"),L,7)
+					icon("coin",xx+20,yy+22,41,G)
+					txt("Накопления",xx+80,yy+40,298,22,W,0,true)
+					for j in 3:
+						rect(xx+17,yy+77+j*43,360,36,Color("111718"),L,6)
+						txt("%d монет"%((j+1)*8),xx+30,yy+95+j*43,174,17,D,0,true)
+						txt("+%d к доходу"%(j+1),xx+204,yy+95+j*43,160,17,G,2,true)
+				else: knowledge_tile(xx,yy,394,218,item[0],item[1],item[2])
+		"help":
+			txt("Путь к победе",cx,228,cw,24,W,0,true)
+			var tiles=[
+				["box","Подготовка","Купите машины и перетащите их на три нижних ряда. Нажмите на свою технику, чтобы изучить, переместить или продать её."],
+				["insignia","Состав взвода","Объедините три одинаковые машины одного ранга. Разные модели общей школы или роли включают синергии. Ярость 100 запускает способность."],
+				["cross","Сражение","Бой идёт автоматически. Нажмите на карточку командира, чтобы увидеть его поле. Разведка в подготовке показывает прошлый раунд."],
+				["shield","Победа","Урон штабу равен сумме звёзд выживших машин противника. Защитите свой штаб и останьтесь последним участником с прочностью выше нуля."]]
+			for i in tiles.size():
+				var item=tiles[i]
+				knowledge_tile(cx+(i%2)*404,260+(i/2)*231,394,218,item[0],item[1],item[2])
+
+func draw_knowledge_catalog(x,w):
+	txt("Техника и способности",x,222,w,25,W,0,true)
+	var nations=["ru","us","cn"]
+	for i in nations.size():
+		var nation=nations[i]
+		var xx=x+i*268
+		var selected_nation=nation==catalog_nation
+		rect(xx,245,262,51,Color("393122") if selected_nation else Color("181e1f"),G if selected_nation else L,7)
+		icon(nation,xx+14,258,25)
+		txt(C.NATIONS[nation].name,xx+53,270,190,20,G if selected_nation else W,0,true)
+		hot(xx,245,262,51,"catalog_nation",nation)
+	var indices=[]
+	for i in C.roster.size():
+		if C.roster[i].nation==catalog_nation: indices.append(i)
+	for j in indices.size():
+		var i=indices[j]
+		var d=C.roster[i]
+		var xx=x+(j%3)*268
+		var yy=309+(j/3)*213
+		var col=RARITY[d.cost]
+		rect(xx,yy,262,203,Color("1b2122"),col.darkened(.3),7)
+		rect(xx+1,yy+1,260,3,col,Z,2)
+		txt(d.name,xx+13,yy+26,186,22,col,0,true)
+		icon("coin",xx+210,yy+14,19,G)
+		txt(str(d.cost),xx+231,yy+24,22,18,G,1,true)
+		rect(xx+10,yy+43,242,105,Color("101718"),Z,7)
+		sprite(i,xx+131,yy+95,131,.33)
+		unit_symbols(d,xx+14,yy+154,19,3)
+		txt(C.ROLES[d.role].name,xx+86,yy+165,160,15,W,2,true)
+		txt(C.ABILITIES[d.id].name,xx+14,yy+187,218,16,G,0,true)
+		icon("arrow",xx+235,yy+177,18,D)
+		if feed_stock.size()==C.roster.size():
+			rect(xx+14,yy+47,90,21,Color("111819"),L,5)
+			txt("В пуле: %d"%maxi(0,feed_stock[i]),xx+15,yy+57,88,12,D)
+		hot(xx,yy,262,203,"inspect",i)
+	txt("Нажмите на машину: характеристики, ранги и демонстрация способности.",x,751,w,15,D,0)
+
+func draw_knowledge_synergies(x,w):
+	txt("Школы и синергии",x,222,w,25,W,0,true)
+	txt("Засчитываются разные модели на поле. Повторные машины не увеличивают счётчик.",x,249,w,16,D,0)
+	var j=0
+	for table in [C.NATIONS,C.ROLES,C.SPIRITS]:
+		for key in table:
+			var d=table[key]
+			var xx=x+(j%3)*268
+			var yy=268+(j/3)*154
+			rect(xx,yy,262,144,Color("1b2122"),L,7)
+			Syn.draw_symbol(canvas,key,xx+12,yy+12,36,G)
+			txt(d.name,xx+58,yy+28,192,19,W,0,true)
+			txt(d.text,xx+13,yy+66,236,16,D,0)
+			var tw=(236.0-6*(d.threshold.size()-1))/d.threshold.size()
+			for i in d.threshold.size():
+				var tx=xx+13+i*(tw+6)
+				rect(tx,yy+85,tw,48,Color("2e2a20"),Color("78623c"),6)
+				txt("%d маш."%d.threshold[i],tx,yy+98,tw,12,D)
+				txt("+%d%%"%roundi(d.values[i]*100),tx,yy+117,tw,18,G,1,true)
+			j+=1
+	txt("Например: Т-55 + БМП-1 дают +18% прочности. Две Т-55 — нет.",x,750,w,15,T,0)
+
+func draw_knowledge_vehicle(preview):
+	var d=C.roster[info]
+	var a=C.ABILITIES[d.id]
+	var x=-172.0
+	var y=149.0
+	var lx=x+24
+	var rx=202.0
+	var col=RARITY[d.cost]
+	rect(x,y,920,568,P,L,7)
+	wide_header(x,y,920,d.name,"Способность в действии" if preview else "Характеристики и тактика","box")
+	rect(lx,y+94,322,386,Color("141a1a"),col.darkened(.4),7)
+	if preview:
+		var area=Rect2(lx+3,y+97,316,380)
+		canvas.draw_texture_rect_region(Visuals.TERRAIN,area,Visuals.cover(Visuals.TERRAIN,area))
+		canvas.draw_rect(area,Color("10171948"))
+		btn(lx,y+488,156,55,"Предыдущая","browse",-1,false,"",15)
+		btn(lx+166,y+488,156,55,"Следующая","browse",1,false,"",15)
+		txt(a.name,rx,y+125,494,26,G,0,true)
+		lines(a.desc,rx,y+172,494,19)
+		txt("Тактика",rx,y+308,494,22,W,0,true)
+		lines(TIPS[d.id],rx,y+345,494,18)
+		btn(rx,y+478,494,65,"Характеристики","panel","card",true,"book",20)
+	else:
+		icon(d.nation,lx+16,y+109,29)
+		txt(C.NATIONS[d.nation].name,lx+54,y+124,170,17,W,0,true)
+		icon("coin",lx+251,y+110,22,G)
+		txt(str(d.cost),lx+279,y+121,29,18,G,1,true)
+		sprite(info,lx+161,y+282,281,.38)
+		unit_symbols(d,lx+23,y+416,25,5)
+		txt(C.ROLES[d.role].name,lx+131,y+431,176,19,W,2,true)
+		txt(TIERS[d.cost],lx+12,y+463,298,16,col,1,true)
+		btn(lx,y+488,322,55,"К списку техники","back_list",0,false,"arrow",18)
+		for i in 3:
+			btn(rx+i*168,y+97,158,49,"%d ранг"%(i+1),"rank_view",i+1,star_rank==i+1,"star",17)
+		var mult=[0,1.0,1.65,2.65][star_rank]
+		var labels=["Прочность","Урон","Броня"]
+		var values=[str(roundi(d.hp*mult)),str(roundi(d.damage*mult)),str(roundi(d.armor*100))+"%"]
+		for i in 3:
+			var xx=rx+i*168
+			rect(xx,y+159,158,86,Color("181e1f"),L,7)
+			txt(labels[i],xx+5,y+179,148,15,D)
+			txt(values[i],xx+5,y+215,148,27,[T,G,A][i],1,true)
+		txt("Дальность %.2f   ·   Перезарядка %.2f с"%[d.range,d.reload],rx,y+265,494,16,D,0)
+		txt(a.name,rx,y+301,494,22,G,0,true)
+		lines(a.desc,rx,y+329,494,16)
+		txt("Тактика",rx,y+403,494,17,W,0,true)
+		lines(TIPS[d.id],rx,y+428,494,15)
+		btn(rx,y+488,494,55,"Показать в бою","panel","preview",true,"cross",20)
 
 func popup_body():
 	match panel:
@@ -1576,56 +1856,15 @@ func popup_body():
 			lines("Научитесь покупать и расставлять технику, собирать синергии и вести взвод в бой. Обучение займёт несколько минут.",62,405,452,18)
 			btn(62,602,452,68,"Пройти обучение","welcome_teach",0,true,"school",21)
 			btn(62,683,452,54,"Пропустить обучение","welcome_skip",0,false,"cross",17)
-		"library":
-			lines("Листайте карточки техники, сравнивайте ранги и смотрите способности в действии.",60,220,456,17)
-			btn(60,284,456,86,"Техника и способности   •   18","panel","catalog",true,"box",18)
-			btn(60,382,456,86,"Школы и синергии","panel","schools",false,"insignia",18)
-			btn(60,480,456,86,"Магазин и экономика","panel","economy",false,"coin",18)
-			btn(60,578,456,86,"Как проходит бой","panel","help",false,"cross",18)
-			btn(60,676,456,76,"В главное меню","close")
-		"schools":
-			lines("Считаются разные модели на поле. Например, Т-55 и БМП-1 дают +18% прочности. Две Т-55 не дадут этот бонус.",60,206,456,15)
-			var y=285
-			for table in [C.NATIONS,C.ROLES,C.SPIRITS]:
-				for key in table:
-					var d=table[key]
-					Syn.draw_symbol(canvas,key,60,y-8,28,T)
-					txt(d.name,95,y,157,15,T,0,true)
-					txt(d.text,252,y,263,14,W,2)
-					var steps=[]
-					for i in d.threshold.size(): steps.append("%d машин  +%d%%"%[d.threshold[i],roundi(d.values[i]*100)])
-					txt("     ".join(steps),95,y+21,420,14,D,0)
-					y+=45
-			btn(60,691,456,68,"К разделам","panel","library")
-		"economy":
-			var y=206
-			for item in [["Магазин","Обновление стоит 2 монеты. Ещё за 3 можно получить 2 опыта. Бесплатная заморозка сохраняет непроданные карточки."],["Доход","За раунд дают 5 монет, за победу ещё 1. Каждая третья победа подряд приносит ещё 1. Каждые два поражения подряд повышают бонус на 1, максимум до 3."],["Накопления","При остатке 8, 16 или 24 монет в конце боя вы получите 1, 2 или 3 дополнительных монеты."],["Развитие","После раунда начисляется 1 опыт до 8 уровня. Уровень задаёт размер взвода. Три одинаковые машины одного ранга объединяются. Максимум — 3 звезды."]]:
-				txt(item[0],60,y,456,18,G,0,true)
-				y=lines(item[1],60,y+27,456,15)+12
-			btn(60,691,456,68,"К разделам","panel","library")
-		"options":
-			txt("Пауза" if offline() else "Матч продолжается",60,226,456,23,G if offline() else T,1,true)
-			var status="Игра остановлена до вашего возвращения." if offline() else "Таймер и бои идут, пока открыто меню."
-			lines(status,62,273,452,16)
-			btn(60,333,220,58,"Музыка  "+("Вкл" if profile.music else "Выкл"),"music")
-			btn(292,333,224,58,"Звук  "+("Вкл" if profile.sound else "Выкл"),"sound")
-			lines("Обе пары сражаются одновременно. Итоги появятся после завершения всех боёв.",60,445,456)
-			if offline() and mode in ["prep","result"]:
-				btn(60,489,456,50,"Сохранить и выйти","menu")
-			# Local ranked/duel and legacy saves are not online_active, but must
-			# have exactly the same visible way to abandon a match.
-			btn(60,553,456,58,"Покинуть матч","online_leave" if online_active else "local_leave",0,false,"",19)
-			btn(60,645,456,64,"Вернуться в игру","close",0,true)
-
 		"local_leave_confirm":
 			txt("Покинуть матч?",60,248,456,28,G,1,true)
 			lines("Текущая партия и её сохранение будут удалены. Вы вернётесь в главное меню. Серверный рейтинг не изменится.",60,319,456,18)
-			btn(60,581,456,65,"Покинуть матч","local_confirm_leave",0,true)
+			danger_btn(60,581,456,65,"Покинуть матч","local_confirm_leave")
 			btn(60,663,456,65,"Продолжить игру","close")
 		"leave_confirm":
 			txt("Сдаться и выйти?",60,248,456,28,G,1,true)
 			lines("Вы будете считаться выбывшим из партии. Рейтинг будет рассчитан по итогам матча. Остальные игроки продолжат сражаться.",60,319,456,18)
-			btn(60,581,456,65,"Сдаться и покинуть матч","online_confirm_leave",0,true)
+			danger_btn(60,581,456,65,"Сдаться и покинуть матч","online_confirm_leave")
 			btn(60,663,456,65,"Продолжить игру","close")
 		"eliminated":
 			txt("Штаб уничтожен",60,247,456,27,G,1,true)
@@ -1667,41 +1906,6 @@ func popup_body():
 				else:
 					btn(60,653,220,65,"Покинуть матч","local_leave")
 					btn(292,653,224,65,"Далее","next",0,true)
-		"help":
-			var y=211
-			for paragraph in ["Покупайте технику и ставьте её на три нижних ряда. Нажмите на свою машину для характеристик, продажи или перемещения. Перетаскивание тоже работает. Три одинаковые машины одного ранга объединяются.","Разные модели одной школы или роли усиливают друг друга. Ярость растёт в бою. На отметке 100 срабатывает способность.","Каждые 8 монет приносят ещё одну, максимум 3 за раунд. Заморозка сохраняет магазин. Урон штабу равен сумме звёзд выживших.","Нажмите на командира для просмотра его поля. Для победы сохраните свой штаб последним."]:
-				y=lines(paragraph,60,y,452,16)+10
-			lines("Во время подготовки разведка показывает расстановку прошлого раунда. В бою виден текущий состав.",60,600,456,15)
-			btn(60,691,455,68,"К разделам" if library_mode else "Справочник","panel","library" if library_mode else "catalog")
-		"rank":
-			txt("ОНЛАЙН · 4 УЧАСТНИКА",62,214,452,16,T,1,true)
-			if net.is_authorized():
-				txt(online_profile.get("name","Командир"),62,262,452,21,W,1,true)
-				txt(online_profile.get("rating",1000),62,323,452,49,G,1,true)
-				txt("%d партий    •    %d побед"%[online_profile.get("games",0),online_profile.get("wins",0)],62,378,452)
-				lines("До 30 секунд на поиск. Свободные места займут боты. Все покупки, бои и рейтинг рассчитываются сервером.",62,431,452)
-				btn(62,596,452,61,"Начать подбор","online_join",0,true,"cross",18)
-			else:
-				txt("Вход в рейтинговую игру",62,265,452,24,W,1,true)
-				if online_busy:
-					txt("Подключаемся…",62,354,452,18,T)
-				else:
-					btn(62,398,452,59,"Войти как гость (тест)","online_login",0,true,"insignia",18)
-					if not net.token.is_empty(): btn(62,470,452,47,"Повторить подключение","online_retry")
-				lines("Офлайн-игра остаётся доступной без регистрации. VK ID появится после тестирования.",62,566,452,16)
-			if online_status!="": lines(online_status,62,687,452,15)
-		"online_queue":
-			txt("СЕРВЕРНЫЙ ПОДБОР",60,210,456,14,D)
-			txt("%02d с"%maxi(0,ceili((online_deadline-Time.get_ticks_msec())/1000.0)),60,264,456,43,G,1,true)
-			bar(66,307,444,maxf(0.0,(online_deadline-Time.get_ticks_msec())/30000.0),T)
-			for i in 4:
-				var y=338+i*57
-				var found=i<online_found
-				rect(62,y,452,49,BG,L)
-				txt("Вы" if i==0 else ("Игрок найден" if found else "Поиск игрока…"),78,y+24,320,17,W if found else D,0,true)
-				txt("Готов" if found else "Ожидание",387,y+24,111,14,T if found else D,2)
-			lines("Оставшиеся места займут боты после 30 секунд.",62,594,452,15)
-			btn(62,687,452,52,"Отменить поиск","online_cancel")
 		"queue":
 			txt("ОФЛАЙН    /    СНИМКИ ВЗВОДОВ",60,210,456,14,D)
 			txt("%02d:%02d"%[remaining/60,remaining%60],60,259,456,39,G,1,true)
@@ -1916,7 +2120,7 @@ func draw_preview():
 	if panel!="preview": return
 	canvas=frame_node
 	renderer.bind(canvas,glow)
-	demo(info,Vector2.ZERO)
+	demo(info,Vector2(-270,60) if library_mode else Vector2.ZERO)
 
 func demo(index,shift):
 	var src=shift+Vector2(288,445)
@@ -1936,57 +2140,6 @@ func demo(index,shift):
 		shown.append(dst)
 		sprite(4 if id=="brem" else (12 if a.kind=="attack" else 0),dst.x,dst.y,68,PI if a.kind=="attack" else 0.0)
 	if preview_age<1.2: renderer.skill(id,src,targets,preview_age/1.2,src)
-
-func draw_demos():
-	if panel!="catalog": return
-	canvas=demos
-	renderer.bind(canvas,glow)
-	for i in range(floori(offset_y/PITCH),C.roster.size()):
-		var y=roundf(i*PITCH-offset_y)
-		if y+55>=feed.size.y: break
-		if y+380>0: demo(i,Vector2(feed.size.x-477,y-135))
-
-func draw_feed():
-	if panel!="catalog": return
-	canvas=feed
-	var w=feed.size.x-18
-	var first=floori(offset_y/PITCH)
-	for i in range(first,C.roster.size()):
-		var y=roundf(i*PITCH-offset_y)
-		if y>=feed.size.y: break
-		var d=C.roster[i]
-		var a=C.ABILITIES[d.id]
-		var col=RARITY[d.cost]
-		rect(2,y+2,w-4,430,P,L,16)
-		rect(18,y+18,350,398,BG)
-		sprite(i,87,y+85,130,.4)
-		txt(d.name,155,y+51,199,26,col,0,true)
-		unit_symbols(d,155,y+70,27,6)
-		txt(C.NATIONS[d.nation].name+" • "+C.ROLES[d.role].name,155,y+113,199,15,W,0)
-		txt("%d мон. • "%d.cost+TIERS[d.cost],155,y+139,199,15,col,0)
-		for j in 3:
-			var x=139+j*73
-			stars(j+1,x+36+j*5,y+179)
-			var m=[1.0,1.65,2.65][j]
-			txt(roundi(d.hp*m),x,y+220,72,21,T,1,true)
-			txt(roundi(d.damage*m),x,y+263,72,21,G,1,true)
-		txt("Прочность",30,y+220,108,16,T,0,true)
-		txt("Урон",30,y+263,108,16,G,0,true)
-		txt("Броня %d%%    Дальность %.2f"%[roundi(d.armor*100),d.range],31,y+326,324,18)
-		txt("Перезарядка %.2f с"%d.reload,31,y+371,324,18)
-		var cw=w-740
-		txt("СПОСОБНОСТЬ    %02d / %02d"%[i+1,C.roster.size()],394,y+44,cw,16,T,0,true)
-		txt(a.name,394,y+86,cw,25,G,0,true)
-		lines(a.desc,394,y+132,cw,19)
-		txt("Тактика",394,y+266,cw,20,W,0,true)
-		lines(TIPS[d.id],394,y+300,cw,18)
-		rect(w-324,y+18,306,398,BG)
-		txt("В бою",w-315,y+49,288,18,W,1,true)
-		var note="Боевой дух" if d.spirit else ""
-		if feed_stock.size(): note+="   В пуле %d"%maxi(0,feed_stock[i])
-		txt(note,w-315,y+389,288,17,T)
-	rect(w+6,0,7,feed.size.y,L)
-	rect(w+6,(feed.size.y-62)*offset_y/(PITCH*C.roster.size()-feed.size.y),7,62,T)
 
 func draw_upgrades():
 	if mode!="prep" or wide_prep(): return

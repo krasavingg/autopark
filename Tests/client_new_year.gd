@@ -21,7 +21,7 @@ func run():
 	if not check(not g.holiday.enabled and not g.renderer.winter and not g.holiday_layer.visible and g.impact.stream.resource_path=="res://assets/audio/impact.wav","ordinary presentation before event"):return
 	g.sync_holiday(Winter.START_UNIX)
 	var w=g.holiday
-	if not check(w.enabled and g.renderer.winter and g.holiday_layer.visible and w.hero!=null and w.terrain!=null and w.tree!=null and w.santa_idle!=null and w.santa_wave!=null and w.throw_sound!=null and w.impact_sound!=null,"all seasonal assets loaded"):return
+	if not check(w.enabled and g.renderer.winter and g.holiday_layer.visible and w.hero!=null and w.terrain!=null and w.tree!=null and not w.has_method("draw_santa") and w.throw_sound!=null and w.impact_sound!=null,"seasonal assets loaded without Santa"):return
 	if not check(g.art.hero.resource_path=="res://assets/art/hero.webp" and g.art.terrain.resource_path=="res://assets/art/terrain.webp","ordinary assets preserved"):return
 	w.advance(.1)
 	if not check(w.elapsed>0 and w.flakes.size()==92,"independent snowfall animation"):return

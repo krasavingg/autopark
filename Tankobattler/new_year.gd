@@ -10,8 +10,6 @@ var elapsed=0.0
 var hero:Texture2D
 var terrain:Texture2D
 var tree:Texture2D
-var santa_idle:Texture2D
-var santa_wave:Texture2D
 var throw_sound:AudioStream
 var impact_sound:AudioStream
 var flakes=[]
@@ -28,8 +26,6 @@ func sync_date(unix_time:float)->bool:
 			hero=load(ROOT+"hero.webp")
 			terrain=load(ROOT+"terrain.webp")
 			tree=load(ROOT+"tree.webp")
-			santa_idle=load(ROOT+"ded_moroz_idle.webp")
-			santa_wave=load(ROOT+"ded_moroz_wave.webp")
 			throw_sound=load(ROOT+"snow_throw.wav")
 			impact_sound=load(ROOT+"snow_impact.wav")
 			# Independent deterministic particles; do not touch global game RNG.
@@ -53,21 +49,6 @@ func draw_tree(canvas,center:Vector2,height:float):
 	if not enabled or tree==null: return
 	var width=height*tree.get_width()/float(tree.get_height())
 	canvas.draw_texture_rect(tree,Rect2(center-Vector2(width*.5,height),Vector2(width,height)),false)
-
-func draw_santa(canvas,feet:Vector2,height:float):
-	if not enabled or santa_idle==null or santa_wave==null: return
-	# A slow breathing motion plus a periodic wave. Both poses share a
-	# matching transparent canvas/foot anchor, so there is no position jump.
-	var phase=fposmod(elapsed,7.5)
-	var waving=phase>=3.8 and phase<5.4
-	var texture=santa_wave if waving else santa_idle
-	var width=height*texture.get_width()/float(texture.get_height())
-	var bob=sin(elapsed*2.35)*1.1
-	var angle=sin(elapsed*1.65)*.025
-	if waving: angle+=sin((phase-3.8)*9.0)*.035
-	canvas.draw_set_transform(feet+Vector2(0,bob),angle)
-	canvas.draw_texture_rect(texture,Rect2(-width*.5,-height,width,height),false)
-	canvas.draw_set_transform(Vector2.ZERO)
 
 func draw_snow(canvas,area:Rect2):
 	if not enabled or not area.has_area(): return
