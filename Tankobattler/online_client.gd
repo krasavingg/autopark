@@ -1,5 +1,6 @@
 extends Node
 ## Native transport for the authoritative multiplayer alpha.
+signal guest_created
 signal authenticated(profile: Dictionary)
 signal queue_changed(queue: Variant)
 signal match_changed(state: Dictionary)
@@ -33,6 +34,7 @@ var _action_pending := false
 var _pending_revision := -1
 var _pending_turn := -1
 var _connect_deadline := 0
+var _sync_deadline := 0
 
 func _ready() -> void:
 	add_child(_http)
@@ -122,6 +124,7 @@ func _guest_result(result: int, code: int, _headers: PackedStringArray, body: Pa
 		failed.emit("BAD_AUTH_RESPONSE")
 		return
 	token = data.token
+	guest_created.emit()
 	connect_session(token)
 
 func connect_session(access_token: String) -> void:
@@ -133,6 +136,7 @@ func connect_session(access_token: String) -> void:
 	_authorized = false
 	_auth_sent = false
 	_action_pending = false
+	_sync_deadline=0
 	_connect_deadline=Time.get_ticks_msec()+12000
 	var ws_url := api_url.replace("https://", "wss://").replace("http://", "ws://") + "/ws"
 	var err := _peer.connect_to_url(ws_url)
@@ -147,6 +151,10 @@ func _process(_delta: float) -> void:
 		while _peer.get_available_packet_count() > 0:
 			var message: Variant = JSON.parse_string(_peer.get_packet().get_string_from_utf8())
 			if message is Dictionary: _handle(message)
+	# Android can return with a half-open connection after a network change.
+	if _sync_deadline>0 and Time.get_ticks_msec()>_sync_deadline:
+		connect_session(token)
+		return
 	if state == WebSocketPeer.STATE_CLOSED or (not _authorized and Time.get_ticks_msec()>_connect_deadline):
 		var code=_peer.get_close_code()
 		_peer.close()
@@ -169,9 +177,11 @@ func _handle(message: Dictionary) -> void:
 			profile = data
 			authenticated.emit(profile)
 		"queue":
+			_sync_deadline=0
 			queue_state = data
 			queue_changed.emit(data)
 		"match":
+			_sync_deadline=0
 			match_state = data
 			if _action_pending:
 				var own: Dictionary = data.players[int(data.me)]
@@ -196,6 +206,16 @@ func _send(message: Dictionary) -> bool:
 	if not _running or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN: return false
 	return _peer.send_text(JSON.stringify(message)) == OK
 
+func claim_name(nickname: String) -> bool:
+	return _authorized and _send({"type":"set_name","name":nickname})
+
+func resume_session() -> void:
+	if not _authorized: return
+	if sync_state():
+		if not _sync_deadline: _sync_deadline=Time.get_ticks_msec()+5000
+	else:
+		connect_session(token)
+
 func join_queue() -> bool:
 	return _authorized and _send({"type":"join"})
 
@@ -209,7 +229,7 @@ func leave_match(match_id: String) -> bool:
 	return _authorized and _send({"type":"leave","matchId":match_id})
 
 func watch_field(index: int) -> bool:
-	return _authorized and _send({"type":"watch", "field":index})
+	return _authorized and _send({"type":"watch", "field":index, "round":int(match_state.round)})
 
 func action(kind: String, args: Dictionary = {}) -> bool:
 	if not _authorized or _action_pending or match_state.get("phase") != "prep": return false

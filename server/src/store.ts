@@ -10,6 +10,7 @@ export interface Completed {id:string;createdAt:number;finishedAt:number;rounds:
 export interface Store {
   init():Promise<void>;close():Promise<void>;
   guest(name:string):Promise<{token:string;profile:Profile}>;
+  claimName(id:string,previous:string,name:string):Promise<Profile|null>;
   authenticate(token:string):Promise<Profile|null>;profile(id:string):Promise<Profile|null>;
   leaderboard():Promise<Profile[]>;rank(id:string):Promise<RankedProfile|null>;history(id:string):Promise<unknown[]>;
   complete(match:Completed):Promise<void>;
@@ -17,7 +18,13 @@ export interface Store {
 export const STORE=Symbol('STORE');
 const hash=(token:string)=>createHash('sha256').update(token).digest('hex');
 const newToken=()=>randomBytes(32).toString('base64url');
-const expiry=()=>new Date(Date.now()+30*86400_000);
+// No provider sign-in yet. A placeholder account may claim a real name once.
+export function nickname(value:unknown):string|null {
+  if(typeof value!=='string')return null;
+  const name=value.trim();
+  if([...name].length<2||[...name].length>24||/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)||name.toLowerCase()==='командир')return null;
+  return name;
+}
 const validToken=(token:string)=>/^[a-zA-Z0-9_-]{43}$/.test(token);
 const fields='id,name,rating,games,wins';
 const LEADERBOARD_LIMIT=50;
@@ -31,9 +38,14 @@ export class PgStore implements Store{
     const id=randomUUID(),token=newToken(),db=await this.pool.connect();
     try{await db.query('BEGIN');
       const p=await db.query<Profile>('INSERT INTO players(id,name) VALUES($1,$2) RETURNING '+fields,[id,name]);
-      await db.query('INSERT INTO sessions(token_hash,player_id,expires_at) VALUES($1,$2,$3)',[hash(token),id,expiry()]);
+      await db.query('INSERT INTO sessions(token_hash,player_id,expires_at) VALUES($1,$2,$3)',[hash(token),id,'infinity']);
       await db.query('COMMIT');return {token,profile:p.rows[0]};
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+  async claimName(id:string,previous:string,name:string){
+    if(nickname(previous)||nickname(name)!==name)return null;
+    const updated=await this.pool.query<Profile>('UPDATE players SET name=$3 WHERE id=$1 AND name=$2 RETURNING '+fields,[id,previous,name]);
+    return updated.rows[0]??null;
   }
   async authenticate(token:string){
     if(!validToken(token))return null;
@@ -68,7 +80,12 @@ export class MemoryStore implements Store{
   async init(){} async close(){}
   async guest(name:string){
     const p={id:randomUUID(),name,rating:1000,games:0,wins:0},token=newToken();
-    this.players.set(p.id,p);this.sessions.set(hash(token),{id:p.id,expires:+expiry()});return {token,profile:{...p}};
+    this.players.set(p.id,p);this.sessions.set(hash(token),{id:p.id,expires:Infinity});return {token,profile:{...p}};
+  }
+  async claimName(id:string,previous:string,name:string){
+    const player=this.players.get(id);
+    if(!player||player.name!==previous||nickname(previous)||nickname(name)!==name)return null;
+    player.name=name;return {...player};
   }
   async authenticate(token:string){const s=this.sessions.get(hash(token));return s&&s.expires>Date.now()?this.profile(s.id):null;}
   async profile(id:string){const p=this.players.get(id);return p?{...p}:null;}

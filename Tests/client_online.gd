@@ -45,7 +45,10 @@ func run():
 	if not check(buyer.panel=="card" and buyer.buttons.any(func(b):return b[1]=="card_sell") and buyer.owned_card_valid(),"online owned card"):return
 	buyer.act("card_sell",0)
 	if not check(await wait_until(func():return buyer.players[0].slots[15]==null and buyer.players[0].coins==money),"server acknowledges card sale and coins"):return
+	var starts={}
 	for g in games:
+		var slot=[0,3,7,14][int(g.net.match_state.me)]
+		if not check(g.pairs.size()==2 and g.pairs[0][1]!=0 and not g.online_bye,"real own pair during preparation"):return
 		if not check(g.online_id==id and g.pairs[0][0]==0 and g.players[0].slots.size()==23,"same match and own side"):return
 		var coins=g.players[0].coins
 		var offer=0
@@ -56,10 +59,20 @@ func run():
 		await process_frame
 		if not check(g.panel=="card" and g.owned_card_valid(),"online card for purchased vehicle"):return
 		g.act("card_move",0)
-		g.tap_slot(0)
-		if not check(await wait_until(func():return g.players[0].slots[0]!=null),"placement acknowledged"):return
+		g.tap_slot(slot)
+		if not check(await wait_until(func():return g.players[0].slots[slot]!=null),"placement acknowledged"):return
+		# The first battle packet may be followed by movement in the same frame.
+		g.net.match_changed.connect(func(s):
+			if s.phase=="battle" and not starts.has(g):
+				var own=g.fields[g.view].units.filter(func(u):return u.side==0)
+				starts[g]=g.view==0 and own.size()==1 and own[0].p==Vector2(slot%5,3+slot/5) and own[0].i==g.players[0].slots[slot].i)
 		g.act("battle",0)
+		if g!=games.back():
+			if not check(await wait_until(func():return g.players[0].ready),"ready acknowledged"):return
+			g.act("watch",1)
+			if not check(g.view==1,"scout other pair before launch"):return
 	if not check(await wait_until(func():return games.all(func(g):return g.mode=="battle")), "battle via ready"):return
+	if not check(starts.size()==4 and not starts.values().has(false),"all four slots and tank models match on tick zero"):return
 	var first=games[0]
 	if not check(first.synergy_side(1).known and first.synergy_side(1).board.filter(func(u):return u!=null).size()==1,"enemy synergies use revealed battle composition"):return
 	if not check(await wait_until(func():return first.fields[first.view].units.size()>=2),"battle snapshot"):return
@@ -79,6 +92,7 @@ func run():
 	if not check(await wait_until(func():return first.net.is_authorized() and first.online_id==id),"reconnect same game"):return
 	if not check(await wait_until(func():return games.all(func(g):return g.turn>=2 or g.mode in ["result","end"]),45000),"round result"):return
 	for g in games:
+		if not check(g.finish_text in ["Победа","Поражение","Ничья"],"participant result, not a bye"):return
 		if not check(g.report.size()==4 and g.players[0].coins>=0,"server result applied"):return
 	print("PASS: first launch, four native scenes, real room, purchase, move, ready, battle, watch, lifecycle, reconnect, round result")
 	for g in games:

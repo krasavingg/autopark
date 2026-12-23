@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:net';
+import {createServer as createHttpServer} from 'node:http';
+import {MemoryStore} from '../src/store';
+import {Lobby} from '../src/lobby';
 import {WebSocket} from 'ws';
 import {RULES_VERSION} from '../src/game/catalog';
 const pause=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -16,6 +19,10 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     let ready=false;
     for(let n=0;n<100;n++){try{ready=(await fetch(base+'/health')).ok;if(ready)break;}catch{}await pause(50);}
     assert(ready,logs);
+    for(const name of ['','  ',' КОМАНДИР ','x','a\u200bb','x'.repeat(25)]){
+      const response=await fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
+      assert.equal(response.status,400);
+    }
     const users=await Promise.all(Array.from({length:4},async(_,i)=>{
       const r=await fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Tester '+i})});assert.equal(r.status,201);return r.json() as Promise<{token:string;profile:{id:string}}>;
     }));
@@ -74,4 +81,35 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     assert.equal(after.games,1);
 
   }finally{for(const ws of sockets)ws.terminate();process.kill('SIGTERM');await once(process,'exit');}
+});
+
+test('a placeholder must be replaced exactly once on its original authenticated profile',{timeout:5000},async()=>{
+  const store=new MemoryStore(),guest=await store.guest('Командир');
+  const player=store.players.get(guest.profile.id)!;
+  Object.assign(player,{rating:1174,games:16,wins:4});
+  const http=createHttpServer(),lobby=new Lobby(store);
+  lobby.attach(http);
+  http.listen(0,'127.0.0.1');await once(http,'listening');
+  const ws=new WebSocket('ws://127.0.0.1:'+(http.address() as {port:number}).port+'/ws');
+  const inbox:any[]=[];
+  ws.on('message',raw=>inbox.push(JSON.parse(raw.toString())));
+  async function next(type:string){
+    for(let i=0;i<100&&!inbox.length;i++)await pause(10);
+    const msg=inbox.shift();assert.equal(msg?.type,type);return msg.data;
+  }
+  const send=(msg:object)=>ws.send(JSON.stringify(msg));
+  try{
+    await next('hello');
+    send({type:'auth',token:guest.token,rulesVersion:RULES_VERSION});
+    assert.deepEqual(await next('authenticated'),player);await next('queue');
+    send({type:'join'});assert.equal((await next('error')).code,'NAME_REQUIRED');
+    send({type:'set_name',name:' командир '});assert.equal((await next('error')).code,'NAME_REQUIRED');
+    send({type:'set_name',name:' Байкал '});
+    const renamed=await next('profile');
+    assert.deepEqual(renamed,{...guest.profile,name:'Байкал',rating:1174,games:16,wins:4});
+    send({type:'set_name',name:'Другой'});assert.equal((await next('error')).code,'NAME_LOCKED');
+    assert.deepEqual(await store.authenticate(guest.token),renamed);
+    assert.equal(store.players.size,1);
+    send({type:'join'});assert.equal((await next('queue')).found,1);
+  }finally{ws.terminate();lobby.close();http.close();}
 });

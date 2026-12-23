@@ -34,18 +34,63 @@ func init_online():
 	net.configure(DEFAULT_API if address.is_empty() else address)
 	var test_session=OS.get_environment("TANK_SESSION_PATH")
 	if OS.get_name()!="Android" and not test_session.is_empty(): online_session_path=test_session
+	net.guest_created.connect(_save_guest_session)
 	net.authenticated.connect(_online_authenticated)
 	net.queue_changed.connect(_online_queue)
 	net.match_changed.connect(_online_state)
 	net.match_left.connect(_online_left)
 	net.rating_changed.connect(_online_rating)
-	net.profile_changed.connect(func(p):online_profile=p;refresh.emit())
+	net.profile_changed.connect(_online_profile_changed)
 	net.leaderboard_changed.connect(func():
 		if panel=="leaderboard": refresh.emit())
 	net.failed.connect(_online_error)
 	net.disconnected.connect(_online_disconnected)
+	var temp=online_session_path+".tmp"
 	if FileAccess.file_exists(online_session_path):
 		net.token=FileAccess.get_file_as_string(online_session_path).strip_edges()
+	elif FileAccess.file_exists(temp):
+		var pending=FileAccess.get_file_as_string(temp).strip_edges()
+		if pending.length()==43:
+			net.token=pending
+			DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(online_session_path))
+
+func _save_guest_session():
+	# Store the HTTP result before opening the socket. Never truncate a good
+	# session on reconnect. A finished temporary write survives process death.
+	var temp=online_session_path+".tmp"
+	var file=FileAccess.open(temp,FileAccess.WRITE)
+	if file:
+		file.store_string(net.token)
+		file.flush()
+		var ok=file.get_error()==OK
+		file.close()
+		if ok and FileAccess.get_file_as_string(temp)==net.token:
+			if DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(online_session_path))==OK:
+				return
+	online_status="Не удалось сохранить вход. Проверьте свободное место."
+
+func _online_profile_changed(p):
+	online_profile=p
+	online_busy=false
+	online_status=""
+	refresh.emit()
+
+func online_named():
+	var nick=str(online_profile.get("name","")).strip_edges()
+	return nick.length()>=2 and nick.length()<=24 and nick.to_lower()!="командир"
+
+func online_needs_name():
+	if online_busy: return false
+	return not online_named() if net.is_authorized() else net.token.is_empty()
+
+func online_resume():
+	if not online_active and panel not in ["rank","online_queue"]: return
+	if net.is_authorized():
+		net.resume_session()
+	elif not net.token.is_empty() and not online_busy:
+		online_retry=0
+		online_busy=true
+		net.connect_session(net.token)
 
 func offline():
 	return not online_active and super.offline()
@@ -63,27 +108,32 @@ func online_open_rank():
 	online_status=""
 	if not net.is_authorized() and not net.token.is_empty() and not online_busy:
 		online_busy=true
+		online_retry=0
 		online_status="Подключение…"
 		net.connect_session(net.token)
 	elif net.is_authorized():
-		net.sync_state()
+		net.resume_session()
 	refresh.emit()
 
 func online_login(nick):
-	if online_busy: return
+	if not online_needs_name(): return
 	nick=nick.strip_edges()
-	if nick.length()<2 or nick.length()>24:
-		notice("Имя: от 2 до 24 символов")
+	if nick.length()<2 or nick.length()>24 or nick.to_lower()=="командир":
+		_online_error("NAME_REQUIRED")
 		return
 	online_busy=true
-	online_status="Вход…"
+	online_status="Сохраняем позывной…"
 	refresh.emit()
-	net.guest_login(nick)
+	if net.is_authorized():
+		if not net.claim_name(nick): _online_error("WS_CONNECT_FAILED")
+	else:
+		net.guest_login(nick)
 
 func online_join():
 	if not net.is_authorized():
 		online_open_rank()
 		return
+	if not online_named() or online_busy: return
 	if net.join_queue():
 		online_found=1
 		online_deadline=Time.get_ticks_msec()+30000
@@ -100,13 +150,13 @@ func online_cancel():
 
 func _online_authenticated(p):
 	online_profile=p
+	if online_active: view=0
 	online_busy=false
 	online_reconnecting=false
 	online_retry=0
 	online_status=""
-	# App-private file, no token in logs or in the old local profile.
-	var file=FileAccess.open(online_session_path,FileAccess.WRITE)
-	if file: file.store_string(net.token)
+	if not FileAccess.file_exists(online_session_path):
+		_save_guest_session()
 	if not online_leave_pending.is_empty():
 		_send_online_leave()
 	refresh.emit()
@@ -122,13 +172,15 @@ func _online_queue(q):
 
 func _online_disconnected(code):
 	online_busy=false
+	if panel=="online_queue": panel="rank"
 	if code==4003:
 		online_leave_pending=""
 		net.token=""
 		online_profile={}
 		online_retry=0
 		online_reconnecting=false
-		if FileAccess.file_exists(online_session_path): DirAccess.remove_absolute(ProjectSettings.globalize_path(online_session_path))
+		for path in [online_session_path,online_session_path+".tmp"]:
+			if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
 		online_status="Сессия истекла. Войдите снова."
 		if online_active:
 			online_active=false
@@ -148,12 +200,14 @@ func _online_disconnected(code):
 		if online_active or panel in ["rank","online_queue"]:
 			online_retry=Time.get_ticks_msec()+3000
 			online_reconnecting=true
-		if panel=="online_queue": panel="rank"
 	refresh.emit()
 
 func _online_error(code):
 	online_busy=false
 	var labels={
+		"NAME_REQUIRED":"Выберите позывной от 2 до 24 символов. «Командир» использовать нельзя.",
+		"NAME_LOCKED":"Позывной уже сохранён. Переподключитесь.",
+		"GUEST_LOGIN_FAILED_400":"Проверьте позывной. Введите от 2 до 24 видимых символов.",
 		"UPDATE_REQUIRED":"Обновите игру: версия сервера отличается.",
 		"GUEST_LOGIN_FAILED_403":"Тестовый вход на сервере пока закрыт",
 		"GUEST_LOGIN_FAILED_0":"Сервер недоступен",
@@ -200,6 +254,12 @@ func _slots(raw):
 		slots.append({"i":int(c.i),"star":int(c.star)} if c is Dictionary else null)
 	slots.resize(23)
 	return slots
+
+# JSON decodes numbers as floats. Array.has() in Godot compares types too.
+func _contains_seat(indices,seat):
+	for index in indices:
+		if int(index)==int(seat): return true
+	return false
 
 func _online_state(state):
 	if state.id==online_suppressed: return
@@ -253,8 +313,8 @@ func _online_state(state):
 	var old_pairs=online_pairs.duplicate()
 	var own_pair=-1
 	for i in state.pairs.size():
-		if int(state.me) in state.pairs[i]: own_pair=i
-	online_bye=int(state.me) in state.get("bye",[])
+		if _contains_seat(state.pairs[i],state.me): own_pair=i
+	online_bye=_contains_seat(state.get("bye",[]),state.me)
 	online_pairs=[]
 	if own_pair>=0: online_pairs.append(own_pair)
 	elif mode=="prep": online_pairs.append(-1)
@@ -297,9 +357,11 @@ func _online_state(state):
 		if first:
 			online_rating=null
 			online_place=0
-		if mode=="prep":
+		if mode in ["prep","battle"]:
 			view=0
-			if online_pairs[0]>=0: net.watch_field(online_pairs[0])
+			# Older servers can carry a spectator selection over to the next fight.
+			if mode=="battle" and own_pair>=0 and int(state.watch)!=own_pair:
+				net.watch_field(own_pair)
 	online_deadline=Time.get_ticks_msec()+maxi(0,int(state.deadline)-int(state.serverTime))
 	if mode=="prep": clock=maxf(0.0,float(int(state.deadline)-int(state.serverTime))/1000.0)
 	if mode=="battle":
@@ -312,8 +374,8 @@ func _online_state(state):
 					online_strike_start[i]=Time.get_ticks_msec()+int(status.strikeStartAt)-int(state.serverTime)
 					online_strike_end[i]=Time.get_ticks_msec()+int(status.strikeUntil)-int(state.serverTime)
 		var watched=online_pairs.find(int(state.watch))
-		if watched>=0 and state.battle is Dictionary:
-			view=watched
+		# Never let an older watch reply switch the user's current field.
+		if watched==view and state.battle is Dictionary:
 			var sim=fields[view]
 			if sim.apply(state.battle,online_flip[view]):
 				elapsed=0.0
@@ -331,7 +393,7 @@ func _online_state(state):
 		if state.results is Dictionary:
 			for i in state.results.pairs.size():
 				var raw=state.results.pairs[i]
-				if int(state.me) in raw:
+				if _contains_seat(raw,state.me):
 					delta=int(state.results.deltas[i])*(1 if int(raw[0])==int(state.me) else -1)
 					participated=true
 		last_damage=delta
@@ -376,7 +438,7 @@ func online_watch(index):
 	selected=-1
 	opened=false
 	panel=""
-	if online_pairs[index]>=0: net.watch_field(online_pairs[index])
+	if mode=="battle" and online_pairs[index]>=0: net.watch_field(online_pairs[index])
 	refresh.emit()
 
 func online_prep_action(key,k):

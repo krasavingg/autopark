@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import {Body,Controller,Get,Headers,Inject,Module,Post,Req,UnauthorizedException,BadRequestException,ForbiddenException,HttpException} from '@nestjs/common';
 import {NestFactory} from '@nestjs/core';
 import {ApiBearerAuth,ApiBody,DocumentBuilder,SwaggerModule} from '@nestjs/swagger';
-import {STORE,Store,PgStore,MemoryStore} from './store';
+import {STORE,Store,PgStore,MemoryStore,nickname} from './store';
 import {Lobby} from './lobby';
 import {C,RULES_VERSION} from './game/catalog';
 
@@ -13,7 +13,7 @@ class Api{
   @Get('health')health(){return {ok:true,rulesVersion:RULES_VERSION};}
   @Get('catalog')catalog(){return {version:RULES_VERSION,...C};}
   @Post('auth/guest')
-  @ApiBody({schema:{type:'object',properties:{name:{type:'string',minLength:2,maxLength:24,example:'Командир'}},required:['name']}})
+  @ApiBody({schema:{type:'object',properties:{name:{type:'string',minLength:2,maxLength:24,example:'Барс_17'}},required:['name']}})
   async guest(@Body()body:unknown,@Req()req:{ip?:string}){
     if(process.env.ALLOW_GUEST_LOGIN!=='true')throw new ForbiddenException('Guest login disabled');
     const ip=req.ip??'unknown',now=Date.now();
@@ -21,8 +21,8 @@ class Api{
     const lim=this.signupLimits.get(ip)??{count:0,until:now+60_000};
     if(++lim.count>20)throw new HttpException('Too many requests',429);
     this.signupLimits.set(ip,lim);
-    const name=body&&typeof body==='object'&&'name'in body&&typeof body.name==='string'?body.name.trim():'';
-    if(name.length<2||name.length>24||/[\p{Cc}\p{Cf}]/u.test(name))throw new BadRequestException('Name must contain 2–24 visible characters');
+    const name=nickname(body&&typeof body==='object'&&'name'in body?body.name:null);
+    if(!name)throw new BadRequestException('Choose a nickname of 2–24 characters');
     return this.store.guest(name);
   }
   private async auth(header:string|undefined){
@@ -50,7 +50,7 @@ async function bootstrap(){
   await store.init();
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.1').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.3').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());

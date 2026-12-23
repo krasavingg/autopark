@@ -5,8 +5,8 @@ import {Action,Match} from './game/match';
 import {Queue} from './game/queue';
 import {rate,Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
-import {Profile,STORE,Store} from './store';
-interface Peer{ws:WebSocket;profile?:Profile;watch?:number;loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+import {Profile,STORE,Store,nickname} from './store';
+interface Peer{ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
@@ -62,9 +62,14 @@ export class Lobby {
     peer.ws.send(JSON.stringify({type,data}));
   }
   private entry(id:string){const key=this.memberships.get(id);return key?this.matches.get(key):undefined;}
+  private sendView(peer:Peer,match:Match,includeFx:boolean){
+    // Scouting is local during preparation. Spectator choices expire each round.
+    if(match.phase!=='battle'||peer.watch?.round!==match.turn)peer.watch=undefined;
+    this.send(peer,'match',match.view(peer.profile!.id,Date.now(),peer.watch?.field,includeFx));
+  }
   private sync(peer:Peer,includeFx=false){
     const id=peer.profile!.id,entry=this.entry(id);
-    if(entry){this.send(peer,'match',entry.match.view(id,Date.now(),peer.watch,includeFx));if(entry.persisted)this.send(peer,'rating',{matchId:entry.match.id,standings:entry.ratings});}
+    if(entry){this.sendView(peer,entry.match,includeFx);if(entry.persisted)this.send(peer,'rating',{matchId:entry.match.id,standings:entry.ratings});}
     else this.send(peer,'queue',this.queue.status(id,Date.now()));
   }
   private async message(peer:Peer,msg:Record<string,unknown>){
@@ -88,6 +93,21 @@ export class Lobby {
     if(this.peers.get(id)!==peer)return;
     switch(msg.type){
       case 'sync':this.sync(peer);return;
+      case 'set_name':{
+        const name=nickname(msg.name);
+        if(!name){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
+        if(peer.loading||nickname(peer.profile.name)){this.send(peer,'error',{code:'NAME_LOCKED'});return;}
+        peer.loading=true;
+        try{
+          const updated=await this.store.claimName(id,peer.profile.name,name);
+          const current=this.peers.get(id);
+          if(updated&&current?.profile){
+            current.profile=updated;
+            this.send(current,'profile',updated);
+          }else this.send(peer,'error',{code:'NAME_LOCKED'});
+        }finally{peer.loading=false;}
+        return;
+      }
       case 'join':{
         if(entry&&!entry.persisted){this.sync(peer);return;}
         if(this.queue.has(id)){this.sync(peer);return;}
@@ -95,6 +115,7 @@ export class Lobby {
         try{
           const profile=await this.store.profile(id);
           if(!profile||this.peers.get(id)!==peer||peer.ws.readyState!==WebSocket.OPEN||generation!==peer.joinGeneration)return;
+          if(!nickname(profile.name)){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
           this.memberships.delete(id);peer.watch=undefined;peer.profile=profile;
           this.queue.join({...profile,bot:false},Date.now());this.sync(peer);
           this.tick(Date.now());
@@ -116,7 +137,14 @@ export class Lobby {
         this.send(peer,'match_left',{matchId:msg.matchId});
         return;
       }
-      case 'watch':if(!entry||!Number.isInteger(msg.field)){this.send(peer,'error',{code:'BAD_FIELD'});return;}peer.watch=Number(msg.field);this.sync(peer);return;
+      case 'watch':{
+        if(!entry||!Number.isInteger(msg.field)){this.send(peer,'error',{code:'BAD_FIELD'});return;}
+        const match=entry.match,field=Number(msg.field);
+        if(match.phase==='battle'&&(msg.round===undefined||msg.round===match.turn)&&match.pairs[field]){
+          peer.watch={field,round:match.turn};
+        }
+        this.sync(peer);return;
+      }
       case 'action':{
         if(!entry||!msg.action||typeof msg.action!=='object'||Array.isArray(msg.action)){this.send(peer,'error',{code:'NO_MATCH'});return;}
         try{entry.match.action(id,msg.action as Action,Date.now());}
@@ -129,7 +157,7 @@ export class Lobby {
   private broadcast(entry:Entry,includeFx:boolean){
     for(const p of entry.match.players){
       const peer=this.peers.get(p.id);
-      if(peer&&this.memberships.get(p.id)===entry.match.id)this.send(peer,'match',entry.match.view(p.id,Date.now(),peer.watch,includeFx));
+      if(peer&&this.memberships.get(p.id)===entry.match.id)this.sendView(peer,entry.match,includeFx);
     }
   }
   private finish(entry:Entry,now:number){

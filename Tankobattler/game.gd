@@ -209,7 +209,7 @@ func redraw():
 	OS.low_processor_usage_mode=false
 	frame_node.queue_redraw()
 	if panel not in KNOWLEDGE_SECTIONS and panel not in ["card","preview"]: library_mode=false
-	var editing=mode=="menu" and (panel=="friends" or (panel=="rank" and not net.is_authorized() and not online_busy))
+	var editing=mode=="menu" and (panel=="friends" or (panel=="rank" and online_needs_name()))
 	if not editing and name_edit.has_focus(): name_edit.release_focus()
 	name_edit.visible=editing
 	name_edit.position=modal.position+(Vector2(202,355) if panel=="rank" else Vector2(66,225))
@@ -269,7 +269,7 @@ func _notification(what):
 			if name_edit.has_focus(): name_edit.release_focus()
 			music.stream_paused=false
 			OS.low_processor_usage_mode=false
-			if online_active and net.is_authorized(): net.sync_state()
+			if what==NOTIFICATION_APPLICATION_RESUMED: online_resume()
 			sync_holiday()
 			redraw()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: save()
@@ -586,7 +586,7 @@ func show_panel(key):
 		return
 	if key=="rank":
 		library_mode=false
-		name_edit.text=profile.me.name
+		name_edit.clear()
 		online_open_rank()
 		return
 	if key in KNOWLEDGE_SECTIONS: library_mode=true
@@ -1246,6 +1246,9 @@ func draw_combat_screen(pair,p):
 	var stage="Идёт бой" if mode=="battle" else "Итоги раунда"
 	if view<strikes.size() and strikes[view]>0: stage="Обстрел штаба"
 	elif view<strikes.size() and strikes[view]==0: stage="Бой завершён"
+	if pair[0]!=0:
+		stage="Пропуск • чужой бой" if online_active and online_bye else "Наблюдение"
+		skill=""
 	txt(skill if skill!="" and stage=="Идёт бой" else stage,left+64,y+56,185,14,T,0)
 	var start=left+260
 	var step=minf(137.0,(403-start)/maxi(1,units.size()))
@@ -1726,10 +1729,10 @@ func draw_rank_lobby():
 	canvas.draw_rect(image_area,Color("101719ce"))
 	rect(left_x+1,y+95,320,447,Color(0,0,0,0),Color("7d6948"),7)
 	icon("trophy",left_x+106,y+132,110,G)
-	if net.is_authorized():
+	if net.is_authorized() and online_named():
 		txt("Ваш рейтинг",left_x+20,y+270,282,19,W,1,true)
-		txt(str(online_profile.get("rating",1000)),left_x+12,y+326,298,58,G,1,true)
-		txt(online_profile.get("name","Командир"),left_x+15,y+383,292,20,W,1,true)
+		txt(str(int(online_profile.rating)),left_x+12,y+326,298,58,G,1,true)
+		txt(leaderboard_nick(online_profile.name,292,false),left_x+15,y+383,292,20,W,1,true)
 		txt("Результаты сохраняются на сервере",left_x+12,y+510,298,14,D)
 		txt("Статистика командира",right_x,y+111,494,21,W,0,true)
 		for i in 2:
@@ -1737,7 +1740,7 @@ func draw_rank_lobby():
 			rect(xx,y+137,242,91,Color("181e1f"),L,7)
 			icon("insignia" if i==0 else "trophy",xx+13,y+160,38,G if i else T)
 			txt(["Матчи","Победы"][i],xx+65,y+160,166,15,D,0)
-			txt(str(online_profile.get("games" if i==0 else "wins",0)),xx+65,y+195,166,28,W,0,true)
+			txt(str(int(online_profile.get("games" if i==0 else "wins",0))),xx+65,y+195,166,28,W,0,true)
 		txt("Как проходит подбор",right_x,y+258,494,19,W,0,true)
 		lines("Поиск до 30 секунд. Если мест не хватит, свободные слоты займут боты. Все покупки, бои и рейтинг рассчитываются сервером.",right_x,y+290,494,17)
 		btn(right_x,y+393,494,72,"Начать подбор","online_join",0,true,"cross",22)
@@ -1746,21 +1749,24 @@ func draw_rank_lobby():
 		txt("4 командира",left_x+16,y+275,290,30,G,1,true)
 		txt("Один победитель",left_x+16,y+320,290,20,W,1,true)
 		lines("Соберите взвод, сохраните штаб и поднимайтесь в таблице рейтинга.",left_x+24,y+388,274,17)
-		txt("Вход в игру",right_x,y+112,494,25,W,0,true)
-		lines("Выберите позывной. Гостевой вход позволяет участвовать в рейтинге без VK ID.",right_x,y+148,494,17)
-		if online_busy:
+		if online_needs_name():
+			txt("Выберите позывной",right_x,y+112,494,25,W,0,true)
+			lines("Рейтинг и матчи сохранятся за вами." if net.is_authorized() else "Другие игроки увидят его в боях и топ-50.",right_x,y+145,494,17)
+			txt("От 2 до 24 символов",right_x,y+187,494,16,D,0,true)
+			btn(right_x,y+280,494,66,"Сохранить позывной","online_login",0,true,"insignia",22)
+		elif online_busy:
 			rect(right_x,y+206,494,125,Color("181e1f"),L,7)
 			icon("refresh",right_x+25,y+249,40,T)
 			txt("Подключаемся…",right_x+80,y+269,394,23,T,0,true)
 		else:
-			txt("Позывной",right_x,y+187,494,16,D,0,true)
-			btn(right_x,y+270,494,66,"Войти как гость","online_login",0,true,"insignia",22)
-			if not net.token.is_empty(): btn(right_x,y+348,494,53,"Повторить подключение","online_retry",0,false,"refresh",18)
+			txt("Вход в профиль",right_x,y+112,494,25,W,0,true)
+			lines("Профиль сохранён на устройстве. Проверьте соединение с интернетом.",right_x,y+160,494,17)
+			btn(right_x,y+270,494,66,"Повторить подключение","online_retry",0,true,"refresh",18)
 		if online_status!="":
 			rect(right_x,y+417,494,101,Color("181e1f"),L,7)
 			lines(online_status,right_x+15,y+444,464,16)
-		else: lines("Офлайн-режим работает без регистрации.",right_x,y+453,494,17)
-	if net.is_authorized() and online_status!="": txt(online_status,left_x+12,y+480,298,15,R)
+		else: lines("Вход сохранится на этом устройстве. При удалении игры доступ к профилю можно потерять.",right_x,y+453,494,17)
+	if net.is_authorized() and online_named() and online_status!="": txt(online_status,left_x+12,y+480,298,15,R)
 
 func draw_rank_queue():
 	var x=-172.0

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {Pool} from 'pg';
 import {PgStore} from '../src/store';
 import {rate} from '../src/game/rating';
 const url=process.env.TEST_DATABASE_URL;
@@ -9,6 +10,21 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
   const store=new PgStore(url!);await store.init();
   try{
     const users=await Promise.all([0,1,2,3].map(i=>store.guest('PG test '+i)));
+    const db=new Pool({connectionString:url});
+    try{
+      const legacy=await store.guest('Командир'),expired=await store.guest('Expired');
+      await db.query("UPDATE sessions SET expires_at=now()+interval '1 day' WHERE player_id=$1",[legacy.profile.id]);
+      await db.query("UPDATE sessions SET expires_at=now()-interval '1 day' WHERE player_id=$1",[expired.profile.id]);
+      await db.query('UPDATE players SET rating=1267 WHERE id=$1',[legacy.profile.id]);
+      await store.init();await store.init();
+      const persistent=await db.query("SELECT player_id FROM sessions WHERE expires_at='infinity' AND player_id IN ($1,$2)",[legacy.profile.id,users[0].profile.id]);
+      assert.equal(persistent.rowCount,2);
+      assert.equal(await store.authenticate(expired.token),null);
+      const renamed=await store.claimName(legacy.profile.id,'Командир','Ангара');
+      assert.deepEqual(renamed,{...legacy.profile,name:'Ангара',rating:1267});
+      assert.equal(await store.claimName(legacy.profile.id,'Командир','Дубль'),null);
+      assert.deepEqual(await store.authenticate(legacy.token),renamed);
+    }finally{await db.end();}
     assert.equal((await store.rank(users[0].profile.id))?.place,null);
     const standings=rate(users.map((u,i)=>({...u.profile,bot:false,place:i+1,hp:50-i})));
     const now=Date.now(),m={id:randomUUID(),createdAt:now,finishedAt:now+1000,rounds:5,standings};

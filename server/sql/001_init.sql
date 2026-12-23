@@ -18,6 +18,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
+-- The current session table contains guest logins only. Preserve existing
+-- accounts without reviving expired tokens. A revoked token must stay deleted.
+UPDATE sessions SET expires_at='infinity' WHERE expires_at>now() AND isfinite(expires_at);
 CREATE TABLE IF NOT EXISTS matches (
   id uuid PRIMARY KEY, rules_version text NOT NULL,
   created_at timestamptz NOT NULL, finished_at timestamptz NOT NULL,
