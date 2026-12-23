@@ -55,10 +55,10 @@ func add_side(board,side):
 func dict_unit(card,d,pos,side,hp,mult,n,r,team):
 	return {"i":card.i,"star":card.star,"side":side,"p":pos,"hp":hp,"maxhp":hp,
 		"dmg":d.damage*mult*(1+n if d.nation=="us" else 1)*(1+r if d.role=="main" else 1),
-		"armor":d.armor+(r if d.role=="heavy" else 0),"cd":randf_range(.22,.6),"healcd":1.0,"dealt":0.0,"aim":pos,"old":pos,"angle":PI if side else 0.0,"cast_at":-2.0,"uid":units.size(),"heal":mult*(23+4*d.cost)*(1+r),
+		"armor":d.armor+(r if d.role=="heavy" else 0),"cd":randf_range(.22,.6),"healcd":1.0,"dealt":0.0,"aim":pos,"old":pos,"angle":PI if side else 0.0,"old_angle":PI if side else 0.0,"target_uid":-1,"avoid":0.0,"cast_at":-2.0,"uid":units.size(),"heal":mult*(23+4*d.cost)*(1+r),
 		"reload":d.reload/(1+(n if d.nation=="cn" else 0)+(r if d.role=="recon" else 0)),
 		"role_bonus":r,"rage":15.0,"gain":1+bonus(team,"spirit","spirit",C.SPIRITS.spirit) if d.spirit else 1,
-		"stun":0,"slow":0,"buff":0,"mark":0,"breach":0,"guard":0,"shield":0.0,"until":0,"aux":false,"expires":100}
+		"stun":0,"slow":0,"buff":0,"mark":0,"breach":0,"guard":0,"shield":0.0,"until":0,"aux":false,"parent_uid":-1,"expires":100}
 
 func hit(a,b,factor):
 	if b.hp<=0: return
@@ -115,7 +115,7 @@ func cast(a,b,foes,allies,wounded):
 			for v in others.slice(0,2): shield(v,.14)
 		"brem":
 			for v in allies:
-				if v.aux and v.uid==a.uid and v.hp>0:
+				if v.aux and v.parent_uid==a.uid and v.hp>0:
 					casting.targets.append(v.p)
 					casting=null
 					v.expires=time+7
@@ -123,6 +123,8 @@ func cast(a,b,foes,allies,wounded):
 					return true
 			var bot=a.duplicate()
 			bot.aux=true
+			bot.parent_uid=a.uid
+			bot.uid=units.size()
 			bot.expires=time+7
 			bot.maxhp=135*[0,1,1.65,2.65][a.star]
 			bot.heal=42*[0,1,1.65,2.65][a.star]
@@ -130,6 +132,7 @@ func cast(a,b,foes,allies,wounded):
 			bot.dealt=0
 			bot.hp=bot.maxhp
 			bot.p.x+=.38 if a.p.x<2 else -.38
+			bot.old=bot.p
 			units.append(bot)
 			casting.targets.append(bot.p)
 		"t90","bradley":
@@ -168,6 +171,7 @@ func step():
 	if roundi(time*10)%2: order.reverse()
 	for u in order:
 		u.old=u.p
+		u.old_angle=u.angle
 		if u.until<=time: u.shield=0
 		if u.expires<=time: u.hp=0
 	var teams=[[],[]]
@@ -181,6 +185,12 @@ func step():
 		var b=foes[0]
 		for v in foes:
 			if v.p.distance_squared_to(a.p)<b.p.distance_squared_to(a.p): b=v
+		# Retain a nearby current target instead of swapping every 100 ms.
+		for v in foes:
+			if v.uid==a.target_uid and v.p.distance_to(a.p)<=b.p.distance_to(a.p)+.25:
+				b=v
+				break
+		a.target_uid=b.uid
 		if a.rage>=99 and d.id in ["bradley","t90"]:
 			foes.sort_custom(func(x,y):return x.p.distance_squared_to(a.p)<y.p.distance_squared_to(a.p))
 		var allies=teams[a.side]
@@ -197,17 +207,21 @@ func step():
 					a.healcd=1.05 if a.aux else 1.35
 					break
 		if a.aux: continue
-		a.angle=a.p.direction_to(b.p).angle()+PI/2
+		a.angle=lerp_angle(a.angle,a.p.direction_to(b.p).angle()+PI/2,.45)
 		var near=a.p.distance_to(b.p)<=d.range
 		if a.rage>=99.999 and (a.p.distance_to(b.p)<=d.range+.02 or C.ABILITIES[d.id].kind!="attack"):
 			if cast(a,b,foes,allies,wounded): continue
 		if not near:
 			var walk={"recon":.118,"heavy":.063,"artillery":.056}.get(d.role,.078)
 			var delta=a.p.direction_to(b.p)*minf(a.p.distance_to(b.p)-d.range+.025,walk*(1.3 if a.buff>time and d.id=="type63" else 1))
+			var avoid_target=0.0
 			for v in allies:
-				if v!=a and v.p.distance_squared_to(a.p+delta)<.2025:
-					delta+=delta.orthogonal()*(.8 if a.uid%2 else -.8)
-					break
+				if v!=a and v.hp>0:
+					var closeness=clampf((.62-v.p.distance_to(a.p+delta))/.25,0.0,1.0)
+					avoid_target=maxf(avoid_target,closeness*.8)
+			a.avoid=lerpf(a.avoid,avoid_target,.35)
+			var length=delta.length()
+			delta=(delta+delta.orthogonal()*a.avoid*(1 if a.uid%2 else -1)).limit_length(length)
 			a.p=(a.p+delta).clamp(Vector2(-.2,-.2),Vector2(4.2,5.2))
 		elif a.cd<=0:
 			a.cd=a.reload

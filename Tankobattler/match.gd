@@ -18,6 +18,9 @@ var elapsed=0.0
 var pairs=[]
 var fields=[]
 var strikes=[]
+var strike_delays=[]
+const SALVO_DELAY=1.45
+const SALVO_DURATION=3.15
 var view=0
 var opened=true
 var clock=30.0
@@ -160,8 +163,13 @@ func resume():
 	panel=""
 	if mode=="result":
 		panel="result"
-		fields=[{"time":0.0,"result":last_damage}]
-		strikes=[0.0,0.0]
+		fields=[]
+		strikes=[]
+		strike_delays=[]
+		for pair in pairs:
+			fields.append({"time":0.0,"result":last_damage})
+			strikes.append(0.0)
+			strike_delays.append(0.0)
 	refresh.emit()
 
 func start(teach=false,friend=null,rating=false,local_seats=[]):
@@ -375,12 +383,14 @@ func launch(auto=false):
 	elapsed=0.0
 	fields=[]
 	strikes=[]
+	strike_delays=[]
 	for pair in pairs:
 		var sim=Fight.new()
 		sim.add_side(players[pair[0]].slots,0)
 		sim.add_side(players[pair[1]].slots,1)
 		fields.append(sim)
 		strikes.append(-1.0)
+		strike_delays.append(0.0)
 	refresh.emit()
 
 func settle(pair,delta):
@@ -461,15 +471,23 @@ func tick(dt):
 			var sim=fields[j]
 			if sim.result!=null: continue
 			sim.step()
-			if j==view: sim.capture()
+			sim.capture()
 			if j==view and (sim.shots.size() or sim.casts.any(func(e):return C.ABILITIES[e.id].kind=="attack")) and not fx.playing: play_fx(preload("res://assets/audio/cannon.wav"))
 			if sim.result!=null:
-				strikes[j]=3.15 if sim.result else 0.0
+				strike_delays[j]=SALVO_DELAY
 				refresh.emit()
 	for j in strikes.size():
+		# Resolve the final projectiles/ability effect first, then turn toward HQ.
+		if strike_delays[j]>0.0:
+			strike_delays[j]=maxf(0.0,strike_delays[j]-dt)
+			if strike_delays[j]==0.0:
+				strikes[j]=SALVO_DURATION if fields[j].result else 0.0
+				if j==view and strikes[j]>0: play_fx(preload("res://assets/audio/salvo.wav"))
+				refresh.emit()
+			continue
 		if strikes[j]<=0: continue
 		var old=strikes[j]
 		strikes[j]=maxf(0,old-dt)
-		if j==view and floori(old)>floori(strikes[j]): play_fx(preload("res://assets/audio/salvo.wav"))
+		if j==view and floori((SALVO_DURATION-old)/1.05)<floori((SALVO_DURATION-strikes[j])/1.05): play_fx(preload("res://assets/audio/salvo.wav"))
 		if strikes[j]==0: refresh.emit()
 	if strikes.all(func(v):return v==0): finish()

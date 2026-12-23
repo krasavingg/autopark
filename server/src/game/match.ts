@@ -188,7 +188,7 @@ export class Match {
       this.lastStep+=100;changed=true;
       for(let i=0;i<this.battles.length;i++){
         const b=this.battles[i];if(b.result!==null){b.shots=[];b.casts=[];continue;}b.step();
-        if(b.result!==null)this.strikeUntil[i]=this.lastStep+(b.result===0?0:3150);
+        if(b.result!==null)this.strikeUntil[i]=this.lastStep+1450+(b.result===0?0:3150);
       }
     }
     if(this.battles.every((b,i)=>b.result!==null&&now>=this.strikeUntil[i])){this.settle(now);return true;}
@@ -210,7 +210,8 @@ export class Match {
         slots:i===me? p.slots : this.phase==='prep'?this.scouting[i].slice(0,15):p.slots.slice(0,15),
         ...(i===me?{coins:p.coins,xp:p.xp,shop:p.shop,frozen:p.frozen,revision:p.revision,streak:p.streak,income:p.income,xpGain:p.xpGain,roundDamage:p.roundDamage}:{})})),
       stock:this.phase==='prep'?this.stock():null,watch:selected,
-      battle:b?{...b.snapshot(includeFx),strikeUntil:this.strikeUntil[selected],pair:this.pairs[selected]}:null,
+      battleStatuses:this.battles.map((fight,i)=>({result:fight.result,strikeStartAt:fight.result===null?0:this.strikeUntil[i]-(fight.result===0?0:3150),strikeUntil:this.strikeUntil[i]})),
+      battle:b?{...b.snapshot(includeFx),strikeStartAt:b.result===null?0:this.strikeUntil[selected]-(b.result===0?0:3150),strikeUntil:this.strikeUntil[selected],pair:this.pairs[selected]}:null,
       results:this.lastResult,placements:this.phase==='end'?this.placements():null};
   }
   get finishedAt(){return this.endAt;}

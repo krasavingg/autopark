@@ -84,3 +84,20 @@ test('simultaneous elimination shares a place; bot fill does not fake humans',()
   assert.deepEqual(m.placements().map(p=>p.place),[3,3,2,1]);
   assert(botsFor([human(0)]).every(p=>p.bot&&p.id.startsWith('bot-')));
 });
+test('HQ barrage waits 1.45 seconds after the last combat tick',()=>{
+  const m=new Match(four(),0,17);
+  for(const p of m.players){p.slots[2]={i:p.rating===1000?0:1,star:1};p.ready=true;}
+  m.tick(m.deadline);
+  let now=m.deadline||30000;
+  for(let n=0;n<400;n++){
+    now+=100;m.tick(now);
+    if(m.battles[0].result!==null){
+      const b=m.view(m.players[0].id,now).battle!;
+      assert(b.strikeStartAt-now>=1400);
+      assert(b.strikeUntil>=b.strikeStartAt);
+      assert.equal(m.phase,'battle');
+      return;
+    }
+  }
+  assert.fail('Battle did not finish');
+});

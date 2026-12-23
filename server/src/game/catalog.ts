@@ -1,6 +1,6 @@
 import data from './catalog.json';
 export const C=data;
-export const RULES_VERSION='native-0.2.4-online-0.1';
+export const RULES_VERSION='native-0.2.5-online-0.2';
 export type UnitDef=typeof C.roster[number];
 export type Card={i:number;star:number};
 export type Slot=Card|null;

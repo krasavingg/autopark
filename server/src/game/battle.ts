@@ -4,7 +4,7 @@ const distance2=(a:Point,b:Point)=>(a.x-b.x)**2+(a.y-b.y)**2;
 const distance=(a:Point,b:Point)=>Math.sqrt(distance2(a,b));
 const direction=(a:Point,b:Point)=>{const d=distance(a,b)||1;return {x:(b.x-a.x)/d,y:(b.y-a.y)/d};};
 interface Unit {
-  uid:number; parent:number|null;i:number;star:number;side:number;p:Point;hp:number;maxhp:number;dmg:number;armor:number;
+  uid:number; parent:number|null;targetUid:number;avoid:number;i:number;star:number;side:number;p:Point;hp:number;maxhp:number;dmg:number;armor:number;
   cd:number;healcd:number;dealt:number;aim:Point;angle:number;cast_at:number;heal:number;reload:number;role_bonus:number;
   rage:number;gain:number;stun:number;slow:number;buff:number;mark:number;breach:number;guard:number;shield:number;until:number;
   aux:boolean;expires:number;
@@ -28,7 +28,7 @@ export class Battle {
       const d=C.roster[card.i],n=bonus(team,'nation',d.nation,NATIONS[d.nation]),r=bonus(team,'role',d.role,ROLES[d.role]),mult=STAR[card.star];
       const hp=d.hp*mult*(d.nation==='ru'?1+n:1);
       const x=slot%5,y=3+Math.floor(slot/5),p=side?{x:4-x,y:5-y}:{x,y};
-      this.units.push({uid:this.units.length,parent:null,i:card.i,star:card.star,side,p,hp,maxhp:hp,dmg:d.damage*mult*(d.nation==='us'?1+n:1)*(d.role==='main'?1+r:1),
+      this.units.push({uid:this.units.length,parent:null,targetUid:-1,avoid:0,i:card.i,star:card.star,side,p,hp,maxhp:hp,dmg:d.damage*mult*(d.nation==='us'?1+n:1)*(d.role==='main'?1+r:1),
         armor:d.armor+(d.role==='heavy'?r:0),cd:this.rng.range(.22,.6),healcd:1,dealt:0,aim:p,angle:side?Math.PI:0,cast_at:-2,
         heal:mult*(23+4*d.cost)*(1+r),reload:d.reload/(1+(d.nation==='cn'?n:0)+(d.role==='recon'?r:0)),
         role_bonus:r,rage:15,gain:d.spirit?1+bonus(team,'spirit','spirit',C.SPIRITS.spirit):1,
@@ -88,20 +88,30 @@ export class Battle {
       if(a.hp<=0)continue;const d=C.roster[a.i],foes=teams[1-a.side].filter(v=>v.hp>0);
       if(!foes.length)continue;
       let b=foes[0];for(const v of foes)if(distance2(v.p,a.p)<distance2(b.p,a.p))b=v;
+      const previous=foes.find(v=>v.uid===a.targetUid);
+      if(previous&&distance(previous.p,a.p)<=distance(b.p,a.p)+.25)b=previous;
+      a.targetUid=b.uid;
       if(a.rage>=99&&['bradley','t90'].includes(d.id))foes.sort((x,y)=>distance2(x.p,a.p)-distance2(y.p,a.p));
       const allies=teams[a.side],wounded=d.role==='support'?allies.filter(v=>v.hp>0&&v.hp<v.maxhp&&distance(v.p,a.p)<=3.2).sort((x,y)=>x.hp/x.maxhp-y.hp/y.maxhp):[];
       a.rage+=.7*a.gain;a.healcd-=.1;a.cd-=.1*(a.slow>t?.65:1)*(a.buff>t?(d.id==='type63'?1.5:1.35):1);
       if(a.stun>t)continue;
       if(d.role==='support'&&a.healcd<=0){const v=wounded.find(v=>v!==a);if(v){this.heal(v,a.heal);a.healcd=a.aux?1.05:1.35;}}
       if(a.aux)continue;
-      a.angle=Math.atan2(b.p.y-a.p.y,b.p.x-a.p.x)+Math.PI/2;
+      const desiredAngle=Math.atan2(b.p.y-a.p.y,b.p.x-a.p.x)+Math.PI/2;
+      const angleDelta=Math.atan2(Math.sin(desiredAngle-a.angle),Math.cos(desiredAngle-a.angle));
+      a.angle+=angleDelta*.45;
       const dist=distance(a.p,b.p),near=dist<=d.range;
       if(a.rage>=99.999&&(dist<=d.range+.02||ABILITIES[d.id].kind!=='attack')&&this.cast(a,b,foes,allies,wounded))continue;
       if(!near){
         const walk=({recon:.118,heavy:.063,artillery:.056} as Record<string,number>)[d.role]??.078;
         const f=Math.min(dist-d.range+.025,walk*(a.buff>t&&d.id==='type63'?1.3:1)),dir=direction(a.p,b.p);
         let dx=dir.x*f,dy=dir.y*f;
-        if(allies.some(v=>v!==a&&distance2(v.p,{x:a.p.x+dx,y:a.p.y+dy})<.2025)){const k=a.uid%2?.8:-.8;[dx,dy]=[dx+dy*k,dy-dx*k];}
+        let avoidTarget=0;
+        for(const v of allies)if(v!==a&&v.hp>0)avoidTarget=Math.max(avoidTarget,clamp((.62-distance(v.p,{x:a.p.x+dx,y:a.p.y+dy}))/.25,0,1)*.8);
+        a.avoid+=(avoidTarget-a.avoid)*.35;
+        const k=a.avoid*(a.uid%2?1:-1),length=Math.hypot(dx,dy);
+        [dx,dy]=[dx+dy*k,dy-dx*k];const adjusted=Math.hypot(dx,dy);
+        if(adjusted>length&&adjusted>0){dx*=length/adjusted;dy*=length/adjusted;}
         a.p={x:clamp(a.p.x+dx,-.2,4.2),y:clamp(a.p.y+dy,-.2,5.2)};
       }else if(a.cd<=0){
         a.cd=a.reload;this.shots.push({from:a.p,to:b.p,side:a.side,arc:d.role==='artillery'});this.hit(a,b,this.rng.range(.91,1.09));a.rage+=18*a.gain;

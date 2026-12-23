@@ -1,0 +1,411 @@
+extends "res://match.gd"
+## Adapts authoritative snapshots to the existing native renderer.
+const Net=preload("res://online_client.gd")
+const RemoteFight=preload("res://online_fight.gd")
+const DEFAULT_API="https://api.tankobattler.ru"
+var net=Net.new()
+var online_active=false
+var online_busy=false
+var online_status=""
+var online_id=""
+var online_profile={}
+var online_rating=null
+var online_place=0
+var online_found=1
+var online_deadline=0
+var online_retry=0
+var online_pairs=[]
+var online_flip=[]
+var online_global=[]
+var online_bye=false
+var online_stock=[]
+var online_suppressed=""
+var online_strike_start=[]
+var online_strike_end=[]
+var online_reconnecting=false
+var online_session_path="user://online_session.dat"
+
+func init_online():
+	add_child(net)
+	var address=OS.get_environment("TANK_API_URL") if OS.get_name()!="Android" else ""
+	net.configure(DEFAULT_API if address.is_empty() else address)
+	var test_session=OS.get_environment("TANK_SESSION_PATH")
+	if OS.get_name()!="Android" and not test_session.is_empty(): online_session_path=test_session
+	net.authenticated.connect(_online_authenticated)
+	net.queue_changed.connect(_online_queue)
+	net.match_changed.connect(_online_state)
+	net.rating_changed.connect(_online_rating)
+	net.profile_changed.connect(func(p):online_profile=p;refresh.emit())
+	net.failed.connect(_online_error)
+	net.disconnected.connect(_online_disconnected)
+	if FileAccess.file_exists(online_session_path):
+		net.token=FileAccess.get_file_as_string(online_session_path).strip_edges()
+
+func offline():
+	return not online_active and super.offline()
+
+func save():
+	# Server owns ranked matches; never overwrite a local PvE save.
+	if not online_active: super.save()
+
+func stock_left():
+	if online_active and online_stock.size()==C.roster.size(): return online_stock.duplicate()
+	return super.stock_left()
+
+func online_open_rank():
+	panel="rank"
+	online_status=""
+	if not net.is_authorized() and not net.token.is_empty() and not online_busy:
+		online_busy=true
+		online_status="Подключение…"
+		net.connect_session(net.token)
+	elif net.is_authorized():
+		net.sync_state()
+	refresh.emit()
+
+func online_login(nick):
+	if online_busy: return
+	nick=nick.strip_edges()
+	if nick.length()<2 or nick.length()>24:
+		notice("Имя: от 2 до 24 символов")
+		return
+	online_busy=true
+	online_status="Вход…"
+	refresh.emit()
+	net.guest_login(nick)
+
+func online_join():
+	if not net.is_authorized():
+		online_open_rank()
+		return
+	if net.join_queue():
+		online_found=1
+		online_deadline=Time.get_ticks_msec()+30000
+		online_status=""
+		panel="online_queue"
+		refresh.emit()
+	else: notice("Нет соединения с сервером")
+
+func online_cancel():
+	net.cancel_queue()
+	panel="rank"
+	online_found=1
+	refresh.emit()
+
+func _online_authenticated(p):
+	online_profile=p
+	online_busy=false
+	online_reconnecting=false
+	online_retry=0
+	online_status=""
+	# App-private file, no token in logs or in the old local profile.
+	var file=FileAccess.open(online_session_path,FileAccess.WRITE)
+	if file: file.store_string(net.token)
+	refresh.emit()
+
+func _online_queue(q):
+	if q is Dictionary:
+		online_found=int(q.found)
+		online_deadline=Time.get_ticks_msec()+maxi(0,int(q.deadline)-int(q.serverTime))
+		if mode=="menu" and panel in ["rank","online_queue"]: panel="online_queue"
+	elif panel=="online_queue":
+		panel="rank"
+	refresh.emit()
+
+func _online_disconnected(code):
+	online_busy=false
+	if code==4003:
+		net.token=""
+		online_profile={}
+		online_retry=0
+		online_reconnecting=false
+		if FileAccess.file_exists(online_session_path): DirAccess.remove_absolute(ProjectSettings.globalize_path(online_session_path))
+		online_status="Сессия истекла. Войдите снова."
+		if online_active:
+			online_active=false
+			mode="menu"
+			panel="rank"
+	elif code==4000:
+		online_status="Аккаунт открыт на другом устройстве"
+		online_retry=0
+		online_reconnecting=false
+		if online_active:
+			online_active=false
+			mode="menu"
+			panel="rank"
+	else:
+		online_status="Связь потеряна. Переподключение…"
+		if online_active or panel in ["rank","online_queue"]:
+			online_retry=Time.get_ticks_msec()+3000
+			online_reconnecting=true
+		if panel=="online_queue": panel="rank"
+	refresh.emit()
+
+func _online_error(code):
+	online_busy=false
+	var labels={
+		"UPDATE_REQUIRED":"Обновите игру: версия сервера отличается.",
+		"GUEST_LOGIN_FAILED_403":"Тестовый вход на сервере пока закрыт",
+		"GUEST_LOGIN_FAILED_0":"Сервер недоступен",
+		"WS_CONNECT_FAILED":"Не удалось подключиться",
+		"STALE_STATE":"Состояние изменилось. Повторите действие.",
+		"FIELD_FULL":"Взвод заполнен. Повысьте уровень",
+		"FIELD_EMPTY":"Сначала выставьте машину из резерва",
+		"NOT_AVAILABLE":"Не хватает монет или карточка недоступна",
+		"RESERVE_FULL":"Резерв заполнен",
+		"NOT_ENOUGH_COINS":"Недостаточно монет",
+		"PHASE_LOCKED":"Подготовка уже завершена",
+		"BAD_SLOT":"Неверная клетка",
+		"SERVER_ERROR":"Ошибка сервера. Попробуйте ещё раз."
+	}
+	var message=labels.get(code,"Не удалось выполнить действие: "+code)
+	if code=="UPDATE_REQUIRED": online_retry=0;online_reconnecting=false
+	elif code=="WS_CONNECT_FAILED" and (online_active or panel=="rank") and not net.token.is_empty():
+		online_retry=Time.get_ticks_msec()+3000
+		online_reconnecting=true
+	if not online_active: online_status=message
+	else: notice(message)
+	refresh.emit()
+
+func _online_rating(data):
+	if data.get("matchId")!=online_id: return
+	for s in data.standings:
+		if s.id==online_profile.get("id",""):
+			online_rating=int(s.delta)
+			online_place=int(s.place)
+	refresh.emit()
+
+func online_can_edit():
+	return online_active and mode=="prep" and not players.is_empty() and players[0].hp>0 and not players[0].ready and view==0 and net.is_authorized() and clock>0.0
+
+func _slots(raw):
+	var slots=[]
+	for c in raw:
+		slots.append({"i":int(c.i),"star":int(c.star)} if c is Dictionary else null)
+	slots.resize(23)
+	return slots
+
+func _online_state(state):
+	if state.id==online_suppressed and state.phase=="end": return
+	# Don't replace offline gameplay with an unsolicited snapshot.
+	if not online_active and mode!="menu": return
+	var first=not online_active or online_id!=state.id
+	var previous_phase=mode
+	var previous_view=view
+	var previous_turn=turn
+	var new_round=first or previous_turn!=int(state.round)
+	var mode_changed=first or previous_phase!=state.phase
+	online_active=true
+	online_id=state.id
+	tutorial=false
+	ranked=true
+	rival=null
+	online_reconnecting=false
+	online_status=""
+	turn=int(state.round)
+	mode=state.phase
+	online_global=[int(state.me)]
+	for i in state.players.size():
+		if i!=int(state.me): online_global.append(i)
+	var normalized=[]
+	names=[]
+	for i in online_global:
+		var src=state.players[i]
+		var p=src.duplicate()
+		for key in ["hp","lv","coins","xp","streak","income","xpGain","roundDamage","revision"]:
+			p[key]=int(src.get(key,0))
+		p.slots=_slots(src.slots)
+		normalized.append(p)
+		names.append("Вы" if i==int(state.me) else (src.name+(" · Бот" if src.bot else "")))
+	players=normalized
+	scouting=players.map(func(p):return p.slots)
+	upgrade_time=[0.0,0.0,0.0,0.0]
+	advances=[{},{},{},{}]
+	online_stock=[]
+	if state.stock is Array:
+		for n in state.stock: online_stock.append(int(n))
+	shop=[]
+	for i in players[0].get("shop",[]): shop.append(int(i))
+	while shop.size()<5: shop.append(-1)
+	frozen=bool(players[0].get("frozen",false))
+	if selected>=0 and not players[0].slots[selected]: selected=-1
+	var old_pairs=online_pairs.duplicate()
+	var own_pair=-1
+	for i in state.pairs.size():
+		if int(state.me) in state.pairs[i]: own_pair=i
+	online_bye=int(state.me) in state.get("bye",[])
+	online_pairs=[]
+	if own_pair>=0: online_pairs.append(own_pair)
+	elif mode=="prep": online_pairs.append(-1)
+	for i in state.pairs.size():
+		if i!=own_pair: online_pairs.append(i)
+	if online_pairs.is_empty(): online_pairs=[-1]
+	pairs=[]
+	online_flip=[]
+	for i in online_pairs:
+		if i<0:
+			pairs.append([0,0])
+			online_flip.append(false)
+		else:
+			var raw=state.pairs[i]
+			var swap=int(raw[1])==int(state.me)
+			var pair=[online_global.find(int(raw[0])),online_global.find(int(raw[1]))]
+			if swap: pair.reverse()
+			pairs.append(pair)
+			online_flip.append(swap)
+	if new_round or old_pairs!=online_pairs or fields.size()!=pairs.size():
+		fields=[]
+		strikes=[]
+		strike_delays=[]
+		online_strike_start=[]
+		online_strike_end=[]
+		for _i in pairs.size():
+			fields.append(RemoteFight.new())
+			strikes.append(-1.0)
+			strike_delays.append(0.0)
+			online_strike_start.append(0)
+			online_strike_end.append(0)
+		view=0
+		elapsed=0.0
+	if new_round or mode_changed:
+		selected=-1
+		opened=mode=="prep" and players[0].hp>0 and not players[0].ready
+		menu_open=false
+		panel="result" if mode in ["result","end"] else ""
+		page=0
+		if first:
+			online_rating=null
+			online_place=0
+		if mode=="prep":
+			view=0
+			if online_pairs[0]>=0: net.watch_field(online_pairs[0])
+	online_deadline=Time.get_ticks_msec()+maxi(0,int(state.deadline)-int(state.serverTime))
+	if mode=="prep": clock=maxf(0.0,float(int(state.deadline)-int(state.serverTime))/1000.0)
+	if mode=="battle":
+		for i in online_pairs.size():
+			var server_index=online_pairs[i]
+			var statuses=state.get("battleStatuses",[])
+			if server_index>=0 and server_index<statuses.size():
+				var status=statuses[server_index]
+				if status.result!=null:
+					online_strike_start[i]=Time.get_ticks_msec()+int(status.strikeStartAt)-int(state.serverTime)
+					online_strike_end[i]=Time.get_ticks_msec()+int(status.strikeUntil)-int(state.serverTime)
+		var watched=online_pairs.find(int(state.watch))
+		if watched>=0 and state.battle is Dictionary:
+			view=watched
+			var sim=fields[view]
+			if sim.apply(state.battle,online_flip[view]):
+				elapsed=0.0
+				if (state.battle.shots.size() or state.battle.casts.size()) and not fx.playing:
+					play_fx(preload("res://assets/audio/cannon.wav"))
+			if sim.result!=null:
+				online_strike_start[view]=Time.get_ticks_msec()+int(state.battle.get("strikeStartAt",state.battle.strikeUntil))-int(state.serverTime)
+				online_strike_end[view]=Time.get_ticks_msec()+int(state.battle.strikeUntil)-int(state.serverTime)
+			_update_remote_strikes()
+	if mode in ["result","end"]:
+		for i in strikes.size(): strikes[i]=0.0
+		var own=players[0]
+		var delta=0
+		var participated=false
+		if state.results is Dictionary:
+			for i in state.results.pairs.size():
+				var raw=state.results.pairs[i]
+				if int(state.me) in raw:
+					delta=int(state.results.deltas[i])*(1 if int(raw[0])==int(state.me) else -1)
+					participated=true
+		last_damage=delta
+		var interest=mini(3,maxi(0,own.coins-own.income)/8) if own.income>0 else 0
+		report=[own.income,interest,maxi(0,own.income-5-interest),own.xpGain]
+		finish_text=("Победа" if delta>0 else ("Поражение" if delta<0 else "Ничья")) if participated else ("Выбыли" if own.hp==0 else "Пропуск раунда")
+		if mode=="end":
+			for p in state.placements:
+				if p.id==own.id: online_place=int(p.place)
+			finish_text="Место %d из 4"%online_place
+		# Keep the battle timer display valid even after reconnecting straight to results.
+		view=clampi(view,0,pairs.size()-1)
+	if mode!="battle" or mode_changed or new_round or previous_view!=view: refresh.emit()
+
+func _update_remote_strikes():
+	var now=Time.get_ticks_msec()
+	for i in online_strike_end.size():
+		if online_strike_end[i]==0: continue
+		var before=strikes[i]
+		strike_delays[i]=maxf(0.0,(online_strike_start[i]-now)/1000.0)
+		strikes[i]=-1.0 if strike_delays[i]>0.0 else maxf(0.0,(online_strike_end[i]-now)/1000.0)
+		if i==view and strikes[i]>0.0 and (before<0.0 or floori((SALVO_DURATION-before)/1.05)<floori((SALVO_DURATION-strikes[i])/1.05)):
+			play_fx(preload("res://assets/audio/salvo.wav"))
+
+func online_watch(index):
+	if index<0 or index>=online_pairs.size(): return
+	view=index
+	selected=-1
+	opened=false
+	panel=""
+	if online_pairs[index]>=0: net.watch_field(online_pairs[index])
+	refresh.emit()
+
+func online_prep_action(key,k):
+	if key in ["toggle","store_open","store_close"]:
+		opened=not opened if key=="toggle" else key=="store_open"
+		return
+	if not online_can_edit(): return
+	if net.action_pending(): return
+	var p=players[0]
+	match key:
+		"slot":
+			if selected<0: selected=k if p.slots[k] else -1
+			elif selected==k: selected=-1
+			else:
+				if net.action("move",{"from":selected,"to":k}): selected=-1
+		"buy":
+			if net.action("buy",{"slot":k}): selected=-1
+		"sell":
+			if selected>=0 and net.action("sell",{"slot":selected}): selected=-1
+		"roll","xp","freeze": net.action(key)
+
+func online_ready():
+	if not online_can_edit(): return
+	if count_field(players[0])==0:
+		notice("Сначала выставьте машину")
+		return
+	net.action("ready")
+	selected=-1
+
+func online_leave_end():
+	online_suppressed=online_id
+	online_active=false
+	ranked=false
+	mode="menu"
+	panel=""
+	refresh.emit()
+
+func tick(dt):
+	var now=Time.get_ticks_msec()
+	if online_retry>0 and now>=online_retry and active:
+		online_retry=0
+		online_busy=true
+		net.connect_session(net.token)
+	if panel=="online_queue":
+		var sec=maxi(0,ceili((online_deadline-now)/1000.0))
+		if sec!=remaining:
+			remaining=sec
+			refresh.emit()
+	if not online_active:
+		super.tick(minf(dt,.15))
+		return
+	if not active: return
+	if msg_age>0:
+		msg_age-=dt
+		if msg_age<=0: msg="";refresh.emit()
+	if mode=="prep":
+		var sec=ceili(clock)
+		clock=maxf(0.0,(online_deadline-now)/1000.0)
+		if sec!=ceili(clock): refresh.emit()
+	elif mode=="battle":
+		elapsed=minf(.1,elapsed+dt)
+		for f in fields: f.age_fx(dt)
+		_update_remote_strikes()
+	elif mode=="result":
+		var before=ceili(result_wait)
+		result_wait=maxf(0.0,(online_deadline-now)/1000.0)
+		if before!=ceili(result_wait): refresh.emit()
