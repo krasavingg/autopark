@@ -1,5 +1,7 @@
 extends "res://online_match.gd"
 const B=preload("res://assets/OpenSans-Bold.ttf")
+const Syn=preload("res://synergy_ui.gd")
+const CLIENT_VERSION=preload("res://version.gd").VERSION
 const F=preload("res://assets/OpenSans-Semibold.ttf")
 const W=Color("f2f7fa")
 const D=Color("a7bbca")
@@ -43,6 +45,11 @@ var swiping=false
 var last_motion=0
 var feed_stock=[]
 var star_rank=1
+var card_slot=-1
+var card_unit={}
+var card_turn=-1
+var card_match=""
+var card_revision=-1
 const TIPS={
 	"t55":"Ставьте за бронёй. Усиленный выстрел добивает одну цель.",
 	"bmp1":"Ставьте рядом с основными танками, чтобы они били по отмеченной цели.",
@@ -69,7 +76,6 @@ var pending=[]
 
 var glow=GradientTexture2D.new()
 var started=false
-var bonus_list=[]
 var last_status=-1
 var drag_started=false
 var drag_slot=-1
@@ -365,11 +371,14 @@ func _unhandled_input(e):
 			if drag_slot<0 and pos.distance_to(origin)>10 and players[0].slots[item[2]]:
 				lift_tank(item[2],pos)
 			if drag_slot>=0:
-				if not drag_started and held>=.5 and pos.distance_to(origin)<=10:
+				if not drag_started and pos.distance_to(origin)<=10:
 					reset_input()
-					inspect("slot",item[2])
+					tap_slot(item[2])
 					return
 				drop_tank(pos)
+				return
+			if item[0].has_point(pos):
+				tap_slot(item[2])
 				return
 		if item[0].has_point(pos): act(item[1],item[2])
 
@@ -478,16 +487,50 @@ func draw_drag():
 		if t>.4:
 			canvas.draw_arc(resting(f.dest),18+22*t,0,TAU,28,Color(T,1-t),2,true)
 
+# Only actual taps open a card. Drag/drop and the existing explicit move
+# path still use act("slot") directly, so swapping and tutorial are unchanged.
+func tap_slot(k):
+	if mode!="prep" or view!=0 or panel!="" or (online_active and not online_can_edit()): return
+	if not tutorial and players[0].slots[k] and (selected<0 or selected==k):
+		inspect("slot",k)
+	else:
+		act("slot",k)
+
+func clear_owned_card():
+	card_slot=-1
+	card_unit={}
+	card_turn=-1
+	card_match=""
+	card_revision=-1
+
+func owned_card_valid():
+	if card_slot<0 or panel!="card" or mode!="prep" or view!=0 or tutorial or players.is_empty(): return false
+	if card_turn!=turn or card_match!=online_id or players[0].slots[card_slot]!=card_unit: return false
+	if online_active and (not online_can_edit() or net.action_pending() or players[0].revision!=card_revision): return false
+	return true
+
 func inspect(key,k):
+	clear_owned_card()
 	star_rank=1
 	if key=="inspect": info=k
 	elif key=="buy" and shop[k]>=0: info=shop[k]
-	elif key=="slot" and players[0].slots[k]: info=players[0].slots[k].i
+	elif key=="slot" and players[0].slots[k]:
+		var u=players[0].slots[k]
+		info=u.i
+		star_rank=u.star
+		if mode=="prep" and view==0 and not tutorial and (not online_active or online_can_edit()):
+			card_slot=k
+			card_unit=u.duplicate(true)
+			card_turn=turn
+			card_match=online_id
+			card_revision=players[0].get("revision",-1)
+			selected=-1
 	else: return
 	show_panel("card")
 
 func close():
 	if panel in ["welcome","leaving"]: return
+	clear_owned_card()
 	if panel=="eliminated":
 		act("online_spectate",0)
 		return
@@ -508,6 +551,7 @@ func close():
 	redraw()
 
 func show_panel(key):
+	if key!="card": clear_owned_card()
 	if key=="leaderboard":
 		library_mode=false
 		panel=key
@@ -602,7 +646,27 @@ func act(key,k):
 			fx.stop()
 			impact.stop()
 			profile.save()
-		"rank_view": star_rank=k
+		"rank_view":
+			if card_slot<0: star_rank=k
+		"card_move":
+			if owned_card_valid():
+				var slot=card_slot
+				close()
+				selected=slot
+			else:
+				close()
+				notice("Машина больше недоступна")
+		"card_sell":
+			if owned_card_valid():
+				var slot=card_slot
+				close()
+				selected=slot
+				prep_action("sell",0)
+				save()
+			else:
+				close()
+				notice("Машина больше недоступна")
+		"cancel_move": selected=-1
 		"browse":
 			info=posmod(info+k,C.roster.size())
 			star_rank=1
@@ -843,13 +907,6 @@ func _draw():
 		return
 	var pair=pairs[view]
 	var p=players[0]
-	var team=p.slots.slice(0,15)
-	bonus_list=[]
-	for item in [["nation",C.NATIONS],["role",C.ROLES],["spirit",C.SPIRITS]]:
-		for k in item[1]:
-			var d=item[1][k]
-			var v=Fight.bonus(team,item[0],k,d)
-			if v: bonus_list.append([d.get("short",d.name)+" +%d%%"%roundi(v*100),d.text])
 	icon("insignia",14,15,32,G)
 	txt("Раунд "+str(turn),53,22,222,19,W,0,true)
 	txt(("Рейтинг · сервер" if net.is_authorized() else "Нет связи · переподключение") if online_active else (("Подбор · офлайн" if ranked else "PvE · 4 участника") if not rival else ("Рейтинг" if ranked else "Дуэль")),53,40,200,12,T if online_active and net.is_authorized() else D,0)
@@ -867,20 +924,8 @@ func _draw():
 		txt([str(p.coins),str(p.lv),str(seconds)+" с"][i],x+10,92,60,22,col,0,true)
 		if i<2: txt((" +%d накопл."%mini(p.coins/8,3)) if not i else ("%d/%d опыта"%[p.xp,limit] if p.lv<8 else "Максимум"),x+(55 if not i else 34),94,114,12,D,0)
 		bar(x+3,108,174,[p.coins/24.0,p.xp/float(limit) if p.lv<8 else 1,clock/duration if prep else seconds/35.0][i],col)
-	txt("Взвод %d/%d"%[count_field(p),p.lv],12,134,170,17,W,0,true)
-	for j in 2:
-		var x=292+136*j
-		var c=[R,T][j]
-		rect(x,116,132,34,BG.lerp(c,.13))
-		txt(["Противник","Синергии "+str(bonus_list.size())][j],x+2,133,128,15,c,1,true)
-		hot(x,114,132,38,"panel",["enemy","syn"][j])
-	var xx=12
-	for j in mini(bonus_list.size(),5):
-		var t=bonus_list[j][0] if j<4 else "+"+str(bonus_list.size()-4)
-		var ww=F.get_string_size(t,0,-1,12).x+15
-		rect(xx,154,ww,20,Color("153137"))
-		txt(t,xx,164,ww,12,T)
-		xx+=ww+5
+	draw_synergy_row(0,116)
+	draw_synergy_row(1,146)
 	hq(pair[1],6,true)
 	hq(pair[0],h-60,false)
 	var area=Rect2(field_x,grid_y,cell_w*5,row*6)
@@ -914,6 +959,76 @@ func _draw():
 	draw_bottom(p)
 	if prep and tutorial and panel=="": draw_lesson()
 
+# 0 is the lower side of the viewed battlefield; 1 is its opponent.
+# Use the same scouted board as the field and the enemy composition popup.
+func synergy_side(side):
+	var pair=pairs[view]
+	var id=pair[side]
+	var unavailable=online_active and side==1 and pair[0]==pair[1]
+	var known=not unavailable and (mode!="prep" or id==0 or turn>1)
+	var board=seen(id) if known else []
+	return {"id":id,"known":known,"unavailable":unavailable,"board":board,"entries":Syn.entries(board)}
+
+func synergy_badge(data,x,y,w,ht):
+	var active=data.level>0
+	var color=G if active else D
+	rect(x,y,w,ht,Color("3b301b") if active else Color("152533"),G if active else L,6)
+	Syn.draw_symbol(canvas,data.id,x+3,y+3,ht-6,color,1.0 if active else .72)
+	txt(data.count,x+ht-1,y+ht*.5,w-ht-1,15,color,1,true)
+	# A small segment lights up for each unlocked threshold.
+	for i in data.level:
+		canvas.draw_rect(Rect2(x+ht+i*4,y+ht-4,3,2),G)
+
+func draw_synergy_row(side,y):
+	var state=synergy_side(side)
+	var target="syn" if side==0 else "enemy_syn"
+	var accent=T if side==0 else R
+	var label=("Взвод %d/%d"%[count_field(players[0]),players[0].lv] if state.id==0 else names[state.id]) if side==0 else ("Противник" if view==0 else names[state.id])
+	rect(12,y,132,27,BG.lerp(accent,.13),Z,6)
+	txt(label+" ›",17,y+13,122,14,accent,0,true)
+	hot(12,y,552,28,"panel",target)
+	if not state.known:
+		txt("Пропуск раунда" if state.unavailable else "Нет данных разведки",154,y+13,405,14,D,0)
+		return
+	var present=state.entries.filter(func(e):return e.count>0)
+	if present.is_empty():
+		txt("Нет техники на поле",154,y+13,405,14,D,0)
+		return
+	for i in present.size():
+		synergy_badge(present[i],150+46*i,y,43,27)
+
+func unit_symbols(d,x,y,size,gap=2):
+	Syn.draw_symbol(canvas,d.nation,x,y,size,W)
+	Syn.draw_symbol(canvas,d.role,x+size+gap,y,size,W)
+	if d.spirit: Syn.draw_symbol(canvas,"spirit",x+2*(size+gap),y,size,G)
+
+func synergy_details(side):
+	var state=synergy_side(side)
+	var title=("Ваш взвод" if state.id==0 else names[state.id])
+	var timing=" • Разведка раунда %d"%(turn-1) if mode=="prep" and state.id!=0 and state.known else ""
+	if not state.known: timing=" • Нет данных" if not state.unavailable else " • Пропуск"
+	txt(title+timing,60,195,456,17,T if side==0 else R,0,true)
+	if not state.known:
+		lines("Состав пока неизвестен. Синергии появятся, когда станет доступна разведка или начнётся бой.",60,237,456,17)
+	else:
+		var y=221
+		for e in state.entries:
+			var d=e.data
+			var active=e.level>0
+			var c=G if active else D
+			rect(60,y,456,47,Color("302a20") if active else BG,G if active else Z,7)
+			Syn.draw_symbol(canvas,e.id,66,y+8,31,c,1.0 if active else .72)
+			txt(d.name+"  ·  "+str(e.count),105,y+13,195,15,c,0,true)
+			var steps=[]
+			for i in d.threshold.size(): steps.append("%d → %d%%"%[d.threshold[i],roundi(d.values[i]*100)])
+			txt("  |  ".join(steps),105,y+34,230,12,D,0)
+			txt(d.text,309,y+13,198,13,W,2)
+			txt("+%d%% активно"%roundi(e.value*100) if active else "Нужно ещё %d"%(d.threshold[0]-e.count),337,y+34,170,13,c,2,true)
+			y+=49
+		txt("Разные модели на поле. Золотые — активные.",60,678,456,14,D,0)
+	btn(60,700,221,48,"Синергии противника" if side==0 else "Синергии взвода","panel","enemy_syn" if side==0 else "syn")
+	btn(291,700,225,48,"Состав противника","panel","enemy",side==1)
+
 func side_info(pair,p):
 	rect(12,178,552,302,Color("111f2c"),L,12)
 	txt("Автобой" if mode=="battle" else "Состав пары",28,205,520,20,W,0,true)
@@ -942,7 +1057,7 @@ func draw_menu():
 	draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
 	draw_rect(Rect2(left,0,width,h),Color("08152230"))
 	icon("insignia",left+25,26,38,G)
-	txt("NATIVE  0.2.8",left+76,44,width-94,15,W,0,true)
+	txt("NATIVE  "+CLIENT_VERSION,left+76,44,width-94,15,W,0,true)
 	top_controls(false)
 	draw_texture_rect(art.wordmark,Rect2(33,88,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,194,556,17,G,1,true)
@@ -979,7 +1094,11 @@ func hq(id,y,foe):
 func machine(u,x,y,angle,moving=false):
 	var s=minf(79,row*.87)
 	sprite(u.i,x,y-9,s,angle)
-	if C.roster[u.i].spirit: txt("ϟ",x-44,y-21,14,16,G,1,true)
+	var d=C.roster[u.i]
+	if mode=="prep":
+		for j in (3 if d.spirit else 2):
+			Syn.draw_symbol(canvas,[d.nation,d.role,"spirit"][j],x-40,y-35+j*15,14,G if j==2 else W)
+	elif d.spirit: Syn.draw_symbol(canvas,"spirit",x-44,y-31,15,G)
 	stars(u.star,x+33,y-26)
 	rect(x-40,y+18,80,17,Color("0b141db0"),Z,4)
 	txt(C.roster[u.i].name,x-39,y+26,78,13,W,1,true)
@@ -1041,13 +1160,16 @@ func store_panel(top):
 		rect(x,cy,103,ht,BG.lerp(col,.1),col)
 		draw_texture_rect(glow,Rect2(x+2,cy+2,99,ht-4),false,col)
 		rect(x+7,cy+ht-3,89,3,col,Z,1)
-		txt(C.NATIONS[d.nation].short,x+4,cy+13,61,11,W,0)
+		Syn.draw_symbol(canvas,d.nation,x+4,cy+3,20,W)
+		txt(C.NATIONS[d.nation].short,x+25,cy+13,43,10,W,0)
 		txt(d.cost,x+68,cy+13,15,13,G if players[0].coins>=d.cost else R)
 		icon("coin",x+85,cy+6,14,G)
 		sprite(i,x+52,cy+ht*.5-15,minf(92,ht-68),.5)
 		if players[0].slots.count({"i":i,"star":1})>=2: stars(2,x+91,cy+ht-66)
 		txt(d.name,x+3,cy+ht-46,97,16,W,1,true)
-		txt(C.ROLES[d.role].name+(" ϟ" if d.spirit else ""),x+3,cy+ht-28,97,13,D)
+		Syn.draw_symbol(canvas,d.role,x+5,cy+ht-37,18,W)
+		txt(C.ROLES[d.role].name,x+25,cy+ht-28,58 if d.spirit else 73,12,D,0)
+		if d.spirit: Syn.draw_symbol(canvas,"spirit",x+83,cy+ht-37,17,G)
 		txt(TIERS[d.cost],x+3,cy+ht-13,97,11,col,1,true)
 		if not online_active or online_can_edit(): hot(x,cy,103,ht,"buy",k)
 	for j in 3: shop_action(j,20+j*181,end-86)
@@ -1097,7 +1219,10 @@ func draw_bottom(p):
 			sprite(u.i,x+32,h-130,49)
 			stars(u.star,x+56,h-146)
 			txt(C.roster[u.i].name,x+2,h-103,61,11)
-			if C.roster[u.i].spirit: txt("ϟ",x+3,h-144,10,14,G)
+			var d=C.roster[u.i]
+			Syn.draw_symbol(canvas,d.nation,x+2,h-152,14,W)
+			Syn.draw_symbol(canvas,d.role,x+2,h-136,14,W)
+			if d.spirit: Syn.draw_symbol(canvas,"spirit",x+48,h-132,13,G)
 		else: txt("+",x,h-125,65,17,L)
 		if mode=="prep" and not view and (not online_active or online_can_edit()): hot(x,h-155,65,60,"slot",15+j)
 	if mode=="battle":
@@ -1122,11 +1247,10 @@ func draw_bottom(p):
 			rect(12,h-66,552,55,P,L,11)
 			txt(label,24,h-39,528,17,T,1,true)
 			return
-		var hint="Выберите машину и укажите клетку на поле"
+		var hint="Нажмите на машину для просмотра или перетащите её"
 		if selected>=0 and p.slots[selected] and not tutorial:
-			var u=p.slots[selected]
-			btn(12,h-96,332,29,C.ABILITIES[C.roster[u.i].id].name,"inspect",u.i,false,"",13)
-			btn(352,h-96,212,29,"Продать за "+str(price(u)),"sell",0,false,"",13)
+			btn(12,h-96,332,29,"Выберите клетку для перемещения","noop",0,false,"",13)
+			btn(352,h-96,212,29,"Отмена","cancel_move",0,false,"",13)
 			hint=""
 		if tutorial:
 			hint=["Купите Т-55","Купите БМП-1","Синергия активна. В бой!"][mini(2,count_field(p))]
@@ -1216,7 +1340,7 @@ func draw_popup():
 			draw_leaderboard()
 			return
 		rect(32,115,512,656,P,L,18)
-		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню · 0.2.8","local_leave_confirm":"Покинуть матч?","leave_confirm":"Покинуть матч?","eliminated":"Вы выбыли","leaving":"Выход из матча","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
+		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню · "+CLIENT_VERSION,"local_leave_confirm":"Покинуть матч?","leave_confirm":"Покинуть матч?","eliminated":"Вы выбыли","leaving":"Выход из матча","syn":"Синергии взвода","enemy_syn":"Синергии противника","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
 		txt(titles.get(panel,""),58,158,330 if library_mode else 395,25,W,0,true)
 		if library_mode: btn(394,121,140,64,"Назад","close",0,false,"close",18)
 		elif panel not in ["result","welcome","leaving","eliminated"]: small("close",480,138,"close")
@@ -1244,12 +1368,14 @@ func popup_body():
 			lines("Считаются разные модели на поле. Например, Т-55 и БМП-1 дают +18% прочности. Две Т-55 не дадут этот бонус.",60,206,456,15)
 			var y=285
 			for table in [C.NATIONS,C.ROLES,C.SPIRITS]:
-				for d in table.values():
-					txt(d.name,60,y,146,15,T,0,true)
-					txt(d.text,210,y,305,14,W,2)
+				for key in table:
+					var d=table[key]
+					Syn.draw_symbol(canvas,key,60,y-8,28,T)
+					txt(d.name,95,y,157,15,T,0,true)
+					txt(d.text,252,y,263,14,W,2)
 					var steps=[]
 					for i in d.threshold.size(): steps.append("%d машин  +%d%%"%[d.threshold[i],roundi(d.values[i]*100)])
-					txt("     ".join(steps),60,y+21,456,14,D,0)
+					txt("     ".join(steps),95,y+21,420,14,D,0)
 					y+=45
 			btn(60,691,456,68,"К разделам","panel","library")
 		"economy":
@@ -1324,7 +1450,7 @@ func popup_body():
 					btn(292,653,224,65,"Далее","next",0,true)
 		"help":
 			var y=211
-			for paragraph in ["Покупайте технику и ставьте её на три нижних ряда. Три одинаковые машины одного ранга объединяются. Удерживайте карточку для просмотра характеристик.","Разные модели одной школы или роли усиливают друг друга. Ярость растёт в бою. На отметке 100 срабатывает способность.","Каждые 8 монет приносят ещё одну, максимум 3 за раунд. Заморозка сохраняет магазин. Урон штабу равен сумме звёзд выживших.","Нажмите на командира для просмотра его поля. Для победы сохраните свой штаб последним."]:
+			for paragraph in ["Покупайте технику и ставьте её на три нижних ряда. Нажмите на свою машину для характеристик, продажи или перемещения. Перетаскивание тоже работает. Три одинаковые машины одного ранга объединяются.","Разные модели одной школы или роли усиливают друг друга. Ярость растёт в бою. На отметке 100 срабатывает способность.","Каждые 8 монет приносят ещё одну, максимум 3 за раунд. Заморозка сохраняет магазин. Урон штабу равен сумме звёзд выживших.","Нажмите на командира для просмотра его поля. Для победы сохраните свой штаб последним."]:
 				y=lines(paragraph,60,y,452,16)+10
 			lines("Во время подготовки разведка показывает расстановку прошлого раунда. В бою виден текущий состав.",60,600,456,15)
 			btn(60,691,455,68,"К разделам" if library_mode else "Справочник","panel","library" if library_mode else "catalog")
@@ -1390,17 +1516,39 @@ func popup_body():
 			rect(60,193,456,145,BG,L)
 			sprite(info,138,264,135,.45)
 			txt(d.name,213,225,290,25,RARITY[d.cost],0,true)
-			txt(C.NATIONS[d.nation].name+"   •   "+C.ROLES[d.role].name,213,260,290,16,W,0)
-			txt("%d мон.   •   "%d.cost+TIERS[d.cost]+("   •   Боевой дух" if d.spirit else ""),213,297,290,14,G,0)
-			for i in 3:
-				btn(60+i*155,350,146,42,"%d ранг"%(i+1),"rank_view",i+1,star_rank==i+1)
+			Syn.draw_symbol(canvas,d.nation,213,247,22,W)
+			txt(C.NATIONS[d.nation].name,240,258,110,15,W,0)
+			Syn.draw_symbol(canvas,d.role,352,247,22,W)
+			txt(C.ROLES[d.role].name,378,258,124,15,W,0)
+			txt("%d мон.   •   "%d.cost+TIERS[d.cost],213,287,290,14,G,0)
+			if d.spirit:
+				Syn.draw_symbol(canvas,"spirit",213,304,19,G)
+				txt("Боевой дух",237,314,262,14,G,0)
+			if card_slot>=0:
+				rect(60,350,456,42,BG,L)
+				stars(star_rank,103+(star_rank-1)*5,372)
+				txt("Ранг %d   ·   "%star_rank+("На поле" if card_slot<15 else "В резерве"),136,371,365,19,W,0,true)
+			else:
+				for i in 3:
+					btn(60+i*155,350,146,42,"%d ранг"%(i+1),"rank_view",i+1,star_rank==i+1)
 			txt("Прочность %d    Урон %d    Броня %d%%"%[roundi(d.hp*mult),roundi(d.damage*mult),roundi(d.armor*100)],60,420,456)
 			txt("Дальность %.2f    Перезарядка %.2f с"%[d.range,d.reload],60,446,456,15,D)
 			txt(C.ABILITIES[d.id].name,60,482,456,19,G,0,true)
 			lines(C.ABILITIES[d.id].desc,60,513,456,15)
 			lines(TIPS[d.id],60,599,456,15)
-			btn(60,674,148,62,"К списку","back_list")
-			btn(217,674,299,62,"Показать в бою","panel","preview",true,"cross",17)
+			if card_slot>=0:
+				if owned_card_valid():
+					btn(60,674,220,62,"Переместить","card_move",0,false,"arrow",18)
+					rect(290,674,226,62,Color("55282a"),R,10)
+					icon("coin",304,692,25,G)
+					txt("Продать за %d"%price(card_unit),333,705,174,18,W,1,true)
+					hot(290,674,226,62,"card_sell")
+				else:
+					txt("Машина больше недоступна",60,661,456,16,R)
+					btn(60,691,456,48,"Закрыть","close")
+			else:
+				btn(60,674,148,62,"К списку","back_list")
+				btn(217,674,299,62,"Показать в бою","panel","preview",true,"cross",17)
 		"preview":
 			rect(60,200,456,310,BG)
 			var d=C.roster[info]
@@ -1416,33 +1564,28 @@ func popup_body():
 			lines("Шансы зависят от уровня. Если модели закончились, магазин перераспределит их шанс.",65,518,446)
 			btn(60,666,456,56,"Все способности","panel","catalog",true)
 		"enemy":
-			var team=[] if online_active and pairs[view][0]==pairs[view][1] else seen(pairs[view][1]).slice(0,15).filter(func(u):return u!=null)
-			if mode=="prep":
-				txt("Раунд "+str(turn-1) if team.size() else "Состав пока неизвестен",60,716,456,17,D)
+			var state=synergy_side(1)
+			var team=state.board.slice(0,15).filter(func(u):return u!=null)
+			if not state.known:
+				txt("Состав пока неизвестен" if not state.unavailable else "Нет соперника в этом раунде",60,237,456,17,D)
+			elif team.is_empty():
+				txt("Нет техники на поле",60,237,456,17,D)
+			else:
+				txt(names[state.id]+(" · разведка раунда %d"%(turn-1) if mode=="prep" else ""),60,197,456,16,R,0,true)
 			for j in team.size():
 				var i=team[j].i
 				var d=C.roster[i]
-				var y=194+j*62
-				rect(60,y,456,57,BG)
-				sprite(i,92,y+28,55,.4)
-				txt(d.name,129,y+17,274,16,RARITY[d.cost],0,true)
-				txt(C.ABILITIES[d.id].name,129,y+39,300,14,D,0)
-				stars(team[j].star,486,y+27)
-				hot(60,y,456,57,"inspect",i)
-		"syn":
-			var y=210
-			for item in [["nation",C.NATIONS],["role",C.ROLES],["spirit",C.SPIRITS]]:
-				for k in item[1]:
-					var d=item[1][k]
-					var count={}
-					for u in players[0].slots.slice(0,15):
-						if u and C.roster[u.i][item[0]]==k: count[u.i]=true
-					txt(d.name+"  "+str(count.size()),60,y,189,15,T if count.size()>=d.threshold[0] else D,0,true)
-					txt(d.text,251,y,264,14,W,2)
-					var steps=[]
-					for i in d.threshold.size(): steps.append("%d → %d%%"%[d.threshold[i],roundi(d.values[i]*100)])
-					txt("     ".join(steps),60,y+22,454,13,D,0)
-					y+=57
+				var y=218+j*53
+				rect(60,y,456,49,BG)
+				sprite(i,89,y+24,46,.4)
+				txt(d.name,122,y+14,225,16,RARITY[d.cost],0,true)
+				txt(C.ABILITIES[d.id].name,122,y+35,235,13,D,0)
+				unit_symbols(d,362,y+15,18,3)
+				stars(team[j].star,498,y+25)
+				hot(60,y,456,49,"inspect",i)
+			btn(60,700,456,48,"Синергии противника","panel","enemy_syn",true)
+		"syn": synergy_details(0)
+		"enemy_syn": synergy_details(1)
 
 func draw_leaderboard():
 	var entries=net.leaderboard
@@ -1545,8 +1688,9 @@ func draw_feed():
 		rect(18,y+18,350,398,BG)
 		sprite(i,87,y+85,130,.4)
 		txt(d.name,155,y+51,199,26,col,0,true)
-		txt(C.NATIONS[d.nation].name+" • "+C.ROLES[d.role].name,155,y+86,199,17,W,0)
-		txt("%d мон. • "%d.cost+TIERS[d.cost],155,y+118,199,17,col,0)
+		unit_symbols(d,155,y+70,27,6)
+		txt(C.NATIONS[d.nation].name+" • "+C.ROLES[d.role].name,155,y+113,199,15,W,0)
+		txt("%d мон. • "%d.cost+TIERS[d.cost],155,y+139,199,15,col,0)
 		for j in 3:
 			var x=139+j*73
 			stars(j+1,x+36+j*5,y+179)
@@ -1611,7 +1755,7 @@ func draw_lesson():
 		"Каждая карточка показывает цену, школу и роль. Купленный танк попадает в резерв. Три одинаковые машины одного ранга объединяются.",
 		"Нажмите на подсвеченную карточку Т-55. Она стоит одну монету.",
 		"Купите БМП-1. Две разные модели одной школы усилят друг друга.",
-		"Т-55 и БМП-1 дают обеим машинам +18% прочности. Бонусы действуют только на поле. Повтор одной модели не считается.",
+		"Т-55 и БМП-1 дают +18% прочности. Золотой значок показывает активную синергию. Нажмите на строку синергий после обучения. Повторы не считаются.",
 		"Обновление меняет ассортимент. Опыт повышает лимит взвода. Заморозка сохраняет карточки. Каждые 8 монет дают ещё одну после боя.",
 		"Нажмите «В бой». Танки атакуют сами. Зелёная полоска показывает прочность, жёлтая — ярость. При 100 ярости машина применяет способность."
 	]
@@ -1642,7 +1786,7 @@ func highlight_lesson():
 		for j in range(15,23):
 			if players[0].slots[j]: focus.append(slot_rect(j))
 		focus.append(Rect2(field_x,grid_y+3*row,5*cell_w,3*row))
-	elif guide==4: focus=[Rect2(10,151,430,25)]
+	elif guide==4: focus=[Rect2(10,115,554,28)]
 	elif guide==5: focus=[Rect2(17,391,543,84)]
 	elif guide==6: focus=[Rect2(261,h-66,303,55)]
 	for r in focus:
