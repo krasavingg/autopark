@@ -20,7 +20,10 @@ func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	await process_frame
+	g.name_edit.text="Leaderboard QA"
+	g.act("nickname",0)
 	g.act("welcome_skip",0)
+	if not check(await wait_until(func():return not g.net.token.is_empty()),"registered without entering ranked mode"):return
 	await process_frame
 	if not check(has_button("panel","leaderboard"),"main menu button"):return
 	g.act("panel","leaderboard")
@@ -28,8 +31,6 @@ func run():
 	if not check(not g.net.leaderboard_error and g.net.leaderboard.is_empty(),"fresh server has no ranked players"):return
 	g.close()
 	g.act("panel","rank")
-	g.name_edit.text="Leaderboard QA"
-	g.act("online_login",0)
 	if not check(await wait_until(func():return g.net.is_authorized()),"guest login"):return
 	g.act("panel","leaderboard")
 	if not check(await wait_until(func():return not g.net.leaderboard_loading and not g.net.own_rank_loading),"authenticated requests completed"):return

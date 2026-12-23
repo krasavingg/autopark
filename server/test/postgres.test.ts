@@ -20,10 +20,16 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
       const persistent=await db.query("SELECT player_id FROM sessions WHERE expires_at='infinity' AND player_id IN ($1,$2)",[legacy.profile.id,users[0].profile.id]);
       assert.equal(persistent.rowCount,2);
       assert.equal(await store.authenticate(expired.token),null);
-      const renamed=await store.claimName(legacy.profile.id,'Командир','Ангара');
+      const renamed=await store.rename(legacy.profile.id,'Командир','Ангара');
       assert.deepEqual(renamed,{...legacy.profile,name:'Ангара',rating:1267});
-      assert.equal(await store.claimName(legacy.profile.id,'Командир','Дубль'),null);
+      assert.equal(await store.rename(legacy.profile.id,'Командир','Дубль'),null);
       assert.deepEqual(await store.authenticate(legacy.token),renamed);
+      const again=await store.rename(legacy.profile.id,'Ангара','Обь');
+      assert.deepEqual(again,{...renamed,name:'Обь'});
+      const key=randomUUID().replaceAll('-','')+randomUUID().replaceAll('-','');
+      const attempts=await Promise.all([store.guest('Повтор',key),store.guest('Повтор',key)]);
+      assert.deepEqual(attempts[0],attempts[1]);
+      assert.equal((await db.query("SELECT id FROM players WHERE name='Повтор'")).rowCount,1);
     }finally{await db.end();}
     assert.equal((await store.rank(users[0].profile.id))?.place,null);
     const standings=rate(users.map((u,i)=>({...u.profile,bot:false,place:i+1,hp:50-i})));

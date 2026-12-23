@@ -41,6 +41,9 @@ func run():
 	if not check(stats.size()==9 and entry(stats,"ru").count==2 and is_equal_approx(entry(stats,"ru").value,.18),"nine categories, distinct models unlock school"):return
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
+	g.net.configure("http://127.0.0.1:1")
+	g.name_edit.text="Offline QA"
+	g.act("nickname",0)
 	g.act("welcome_skip",0)
 	g.start()
 	g.players[0].lv=8

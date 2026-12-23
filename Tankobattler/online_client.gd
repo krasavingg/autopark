@@ -19,6 +19,7 @@ var match_state: Dictionary = {}
 var queue_state: Variant = null
 var _peer := WebSocketPeer.new()
 var _http := HTTPRequest.new()
+var _signup_only := false
 var _leaderboard_http := HTTPRequest.new()
 var _rank_http := HTTPRequest.new()
 var leaderboard: Array = []
@@ -39,6 +40,7 @@ var _sync_deadline := 0
 func _ready() -> void:
 	add_child(_http)
 	_http.timeout = 10
+	_http.max_redirects = 0
 	_http.request_completed.connect(_guest_result)
 	for request in [_leaderboard_http, _rank_http]:
 		add_child(request)
@@ -108,11 +110,14 @@ func is_authorized() -> bool:
 func action_pending() -> bool:
 	return _action_pending
 
-func guest_login(nickname: String) -> void:
+func guest_login(nickname: String, signup_key: String = "") -> void:
 	if not api_url.begins_with("https://") and not api_url.begins_with("http://"):
 		failed.emit("BAD_SERVER_URL")
 		return
-	var err := _http.request(api_url + "/auth/guest", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify({"name":nickname}))
+	var payload := {"name":nickname}
+	_signup_only = not signup_key.is_empty()
+	if _signup_only: payload.signupKey = signup_key
+	var err := _http.request(api_url + "/auth/guest", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(payload))
 	if err != OK: failed.emit("HTTP_REQUEST_FAILED")
 
 func _guest_result(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -120,12 +125,13 @@ func _guest_result(result: int, code: int, _headers: PackedStringArray, body: Pa
 		failed.emit("GUEST_LOGIN_FAILED_%d" % code)
 		return
 	var data: Variant = JSON.parse_string(body.get_string_from_utf8())
-	if not data is Dictionary or not data.get("token") is String:
+	if not data is Dictionary or not data.get("token") is String or data.token.length()!=43 or not _is_rank_profile(data.get("profile")):
 		failed.emit("BAD_AUTH_RESPONSE")
 		return
 	token = data.token
+	profile = data.profile
 	guest_created.emit()
-	connect_session(token)
+	if not _signup_only: connect_session(token)
 
 func connect_session(access_token: String) -> void:
 	token = access_token
@@ -206,7 +212,7 @@ func _send(message: Dictionary) -> bool:
 	if not _running or _peer.get_ready_state() != WebSocketPeer.STATE_OPEN: return false
 	return _peer.send_text(JSON.stringify(message)) == OK
 
-func claim_name(nickname: String) -> bool:
+func rename_profile(nickname: String) -> bool:
 	return _authorized and _send({"type":"set_name","name":nickname})
 
 func resume_session() -> void:

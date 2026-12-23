@@ -26,6 +26,8 @@ var online_elimination_prompted=false
 var online_strike_start=[]
 var online_strike_end=[]
 var online_reconnecting=false
+var signup_retry_at=0
+var renaming=false
 var online_session_path="user://online_session.dat"
 
 func init_online():
@@ -34,7 +36,7 @@ func init_online():
 	net.configure(DEFAULT_API if address.is_empty() else address)
 	var test_session=OS.get_environment("TANK_SESSION_PATH")
 	if OS.get_name()!="Android" and not test_session.is_empty(): online_session_path=test_session
-	net.guest_created.connect(_save_guest_session)
+	net.guest_created.connect(_guest_created)
 	net.authenticated.connect(_online_authenticated)
 	net.queue_changed.connect(_online_queue)
 	net.match_changed.connect(_online_state)
@@ -66,25 +68,121 @@ func _save_guest_session():
 		file.close()
 		if ok and FileAccess.get_file_as_string(temp)==net.token:
 			if DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(online_session_path))==OK:
-				return
+				return true
 	online_status="Не удалось сохранить вход. Проверьте свободное место."
+	return false
 
-func _online_profile_changed(p):
-	online_profile=p
+func init_identity():
+	online_profile=profile.rank_cache.duplicate()
+	# Pre-0.4.2 installs can have an offline nickname unrelated to the token.
+	# Restore the existing account before suggesting any new registration.
+	if not net.token.is_empty() and not online_named():
+		panel="identify"
+		connect_profile()
+	elif not profile.valid_name(profile.me.name):
+		panel="identify"
+	else:
+		panel="" if profile.taught else "welcome"
+		if net.token.is_empty() and profile.rank_cache.is_empty(): register_profile()
+
+func register_profile():
+	if online_busy or not net.token.is_empty() or not profile.valid_name(profile.me.name): return
+	# Persist the same secret before each retry, including across process death.
+	if profile.signup_key.is_empty(): profile.signup_key=Crypto.new().generate_random_bytes(32).hex_encode()
+	if profile.signup_key.length()!=64 or not profile.save():
+		online_status="Проверьте свободное место на устройстве."
+		refresh.emit()
+		return
+	signup_retry_at=0
+	online_busy=true
+	online_status="Сохраняем профиль…"
+	net.guest_login(profile.me.name,profile.signup_key)
+	refresh.emit()
+
+func _guest_created():
 	online_busy=false
 	online_status=""
+	if _save_guest_session(): profile.signup_key=""
+	_cache_profile(net.profile)
+	# Offline players need a single HTTP request, not a live game socket.
+	if panel in ["rank","account"]: connect_profile()
+	refresh.emit()
+
+func _cache_profile(p):
+	online_profile=p
+	if not online_named(): return
+	if profile.rank_cache!=p or profile.me.name!=p.name:
+		profile.me.name=p.name
+		profile.rank_cache=p.duplicate()
+		profile.save()
+	if panel=="identify": panel="" if profile.taught else "welcome"
+
+func _online_profile_changed(p):
+	_cache_profile(p)
+	online_busy=false
+	online_status=""
+	if renaming and panel=="rename": panel="account"
+	renaming=false
 	refresh.emit()
 
 func online_named():
-	var nick=str(online_profile.get("name","")).strip_edges()
-	return nick.length()>=2 and nick.length()<=24 and nick.to_lower()!="командир"
+	return profile.valid_name(str(online_profile.get("name","")))
 
-func online_needs_name():
-	if online_busy: return false
-	return not online_named() if net.is_authorized() else net.token.is_empty()
+func connect_profile():
+	if online_busy: return
+	if net.token.is_empty():
+		if profile.rank_cache.is_empty(): register_profile()
+		return
+	online_retry=0
+	if net.is_authorized():
+		net.resume_session()
+	else:
+		online_busy=true
+		online_status="Подключение…"
+		net.connect_session(net.token)
+	refresh.emit()
+
+func submit_nickname(raw):
+	if panel not in ["identify","rename"] or online_busy: return
+	var nick=profile.clean_name(raw)
+	if not profile.valid_name(nick):
+		_online_error("NAME_REQUIRED")
+		return
+	if panel=="rename":
+		if not net.is_authorized():
+			_online_error("WS_CONNECT_FAILED")
+			return
+		if nick==online_profile.get("name",""):
+			panel="account"
+			refresh.emit()
+			return
+		_send_rename(nick)
+		return
+	# The first local choice unlocks training immediately, even in airplane mode.
+	var previous=profile.me.name
+	profile.me.name=nick
+	if not profile.save():
+		profile.me.name=previous
+		online_status="Не удалось сохранить имя. Проверьте свободное место."
+		refresh.emit()
+		return
+	panel="" if profile.taught else "welcome"
+	online_status=""
+	if net.is_authorized(): _send_rename(nick)
+	elif net.token.is_empty(): register_profile()
+	else: connect_profile()
+	refresh.emit()
+
+func _send_rename(nick):
+	online_busy=true
+	renaming=true
+	online_status="Сохраняем позывной…"
+	if not net.rename_profile(nick): _online_error("WS_CONNECT_FAILED")
+	refresh.emit()
 
 func online_resume():
-	if not online_active and panel not in ["rank","online_queue"]: return
+	if not profile.signup_key.is_empty() and net.token.is_empty(): register_profile()
+	if not online_active and panel not in ["rank","online_queue","account","rename","identify"]: return
 	if net.is_authorized():
 		net.resume_session()
 	elif not net.token.is_empty() and not online_busy:
@@ -105,29 +203,8 @@ func stock_left():
 
 func online_open_rank():
 	panel="rank"
-	online_status=""
-	if not net.is_authorized() and not net.token.is_empty() and not online_busy:
-		online_busy=true
-		online_retry=0
-		online_status="Подключение…"
-		net.connect_session(net.token)
-	elif net.is_authorized():
-		net.resume_session()
+	connect_profile()
 	refresh.emit()
-
-func online_login(nick):
-	if not online_needs_name(): return
-	nick=nick.strip_edges()
-	if nick.length()<2 or nick.length()>24 or nick.to_lower()=="командир":
-		_online_error("NAME_REQUIRED")
-		return
-	online_busy=true
-	online_status="Сохраняем позывной…"
-	refresh.emit()
-	if net.is_authorized():
-		if not net.claim_name(nick): _online_error("WS_CONNECT_FAILED")
-	else:
-		net.guest_login(nick)
 
 func online_join():
 	if not net.is_authorized():
@@ -149,14 +226,18 @@ func online_cancel():
 	refresh.emit()
 
 func _online_authenticated(p):
-	online_profile=p
+	_cache_profile(p)
 	if online_active: view=0
 	online_busy=false
 	online_reconnecting=false
 	online_retry=0
 	online_status=""
-	if not FileAccess.file_exists(online_session_path):
-		_save_guest_session()
+	if FileAccess.file_exists(online_session_path) or _save_guest_session():
+		if not profile.signup_key.is_empty():
+			profile.signup_key=""
+			profile.save()
+	if not online_named() and profile.valid_name(profile.me.name):
+		_send_rename(profile.me.name)
 	if not online_leave_pending.is_empty():
 		_send_online_leave()
 	refresh.emit()
@@ -172,6 +253,7 @@ func _online_queue(q):
 
 func _online_disconnected(code):
 	online_busy=false
+	renaming=false
 	if panel=="online_queue": panel="rank"
 	if code==4003:
 		online_leave_pending=""
@@ -181,7 +263,9 @@ func _online_disconnected(code):
 		online_reconnecting=false
 		for path in [online_session_path,online_session_path+".tmp"]:
 			if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-		online_status="Сессия истекла. Войдите снова."
+		online_status="Сессия недействительна. Создайте новый профиль для рейтинга."
+		profile.signup_key=""
+		profile.save()
 		if online_active:
 			online_active=false
 			mode="menu"
@@ -196,17 +280,21 @@ func _online_disconnected(code):
 			mode="menu"
 			panel="rank"
 	else:
-		online_status="Связь потеряна. Переподключение…"
+		online_status="Нет связи с сервером. Можно продолжить офлайн."
 		if online_active or panel in ["rank","online_queue"]:
+			online_status="Связь потеряна. Переподключение…"
 			online_retry=Time.get_ticks_msec()+3000
 			online_reconnecting=true
 	refresh.emit()
 
 func _online_error(code):
 	online_busy=false
+	renaming=false
+	if net.token.is_empty() and not profile.signup_key.is_empty() and code!="NAME_REQUIRED":
+		signup_retry_at=Time.get_ticks_msec()+60000
 	var labels={
 		"NAME_REQUIRED":"Выберите позывной от 2 до 24 символов. «Командир» использовать нельзя.",
-		"NAME_LOCKED":"Позывной уже сохранён. Переподключитесь.",
+		"NAME_LOCKED":"Сменить имя можно между матчами, вне очереди.",
 		"GUEST_LOGIN_FAILED_400":"Проверьте позывной. Введите от 2 до 24 видимых символов.",
 		"UPDATE_REQUIRED":"Обновите игру: версия сервера отличается.",
 		"GUEST_LOGIN_FAILED_403":"Тестовый вход на сервере пока закрыт",
@@ -264,7 +352,7 @@ func _contains_seat(indices,seat):
 func _online_state(state):
 	if state.id==online_suppressed: return
 	# Don't replace offline gameplay with an unsolicited snapshot.
-	if not online_active and mode!="menu": return
+	if not online_active and (mode!="menu" or panel not in ["rank","online_queue"]): return
 	var first=not online_active or online_id!=state.id
 	if first:
 		online_elimination_prompted=false
@@ -513,6 +601,9 @@ func online_leave_end():
 
 func tick(dt):
 	var now=Time.get_ticks_msec()
+	if active and signup_retry_at>0 and now>=signup_retry_at:
+		signup_retry_at=0
+		register_profile()
 	if active and not online_leave_pending.is_empty() and now>=online_leave_retry_at:
 		_send_online_leave()
 	if online_retry>0 and now>=online_retry and active:

@@ -13,7 +13,7 @@ class Api{
   @Get('health')health(){return {ok:true,rulesVersion:RULES_VERSION};}
   @Get('catalog')catalog(){return {version:RULES_VERSION,...C};}
   @Post('auth/guest')
-  @ApiBody({schema:{type:'object',properties:{name:{type:'string',minLength:2,maxLength:24,example:'Барс_17'}},required:['name']}})
+  @ApiBody({schema:{type:'object',properties:{name:{type:'string',minLength:2,maxLength:24,example:'Барс_17'},signupKey:{type:'string',pattern:'^[a-f0-9]{64}$',writeOnly:true}},required:['name']}})
   async guest(@Body()body:unknown,@Req()req:{ip?:string}){
     if(process.env.ALLOW_GUEST_LOGIN!=='true')throw new ForbiddenException('Guest login disabled');
     const ip=req.ip??'unknown',now=Date.now();
@@ -23,7 +23,9 @@ class Api{
     this.signupLimits.set(ip,lim);
     const name=nickname(body&&typeof body==='object'&&'name'in body?body.name:null);
     if(!name)throw new BadRequestException('Choose a nickname of 2–24 characters');
-    return this.store.guest(name);
+    const signupKey=body&&typeof body==='object'&&'signupKey'in body?body.signupKey:undefined;
+    if(signupKey!==undefined&&(typeof signupKey!=='string'||!/^[a-f0-9]{64}$/.test(signupKey)))throw new BadRequestException('Invalid signup key');
+    return this.store.guest(name,signupKey);
   }
   private async auth(header:string|undefined){
     const match=header?.match(/^Bearer ([A-Za-z0-9_-]+)$/);
@@ -50,7 +52,7 @@ async function bootstrap(){
   await store.init();
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.3').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.4').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());

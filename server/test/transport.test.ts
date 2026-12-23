@@ -23,6 +23,10 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
       const response=await fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});
       assert.equal(response.status,400);
     }
+    const register=(signupKey:string)=>fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Повтор',signupKey})});
+    assert.equal((await register('short')).status,400);
+    const replay=await Promise.all([register('a'.repeat(64)),register('a'.repeat(64))]);
+    assert.deepEqual(await replay[0].json(),await replay[1].json());
     const users=await Promise.all(Array.from({length:4},async(_,i)=>{
       const r=await fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Tester '+i})});assert.equal(r.status,201);return r.json() as Promise<{token:string;profile:{id:string}}>;
     }));
@@ -47,6 +51,8 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     const states=await Promise.all(clients.map(c=>c.wait('match')));
     assert(states.every(s=>s.id===states[0].id&&s.players.every((p:any)=>!p.bot)));
     const state=states[0],p=state.players[state.me],c=clients[0];
+    c.send({type:'set_name',name:'Поздно'});
+    assert.equal((await c.wait('error')).code,'NAME_LOCKED');
     c.send({type:'action',action:{type:'buy',slot:0,turn:state.round,revision:p.revision}});
     const updated=await c.wait('match',s=>s.players[s.me].revision>p.revision);
     assert(updated.players[updated.me].coins<p.coins);
@@ -83,7 +89,7 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
   }finally{for(const ws of sockets)ws.terminate();process.kill('SIGTERM');await once(process,'exit');}
 });
 
-test('a placeholder must be replaced exactly once on its original authenticated profile',{timeout:5000},async()=>{
+test('nickname required, editable between games on the same account, locked in queue',{timeout:5000},async()=>{
   const store=new MemoryStore(),guest=await store.guest('Командир');
   const player=store.players.get(guest.profile.id)!;
   Object.assign(player,{rating:1174,games:16,wins:4});
@@ -94,8 +100,8 @@ test('a placeholder must be replaced exactly once on its original authenticated 
   const inbox:any[]=[];
   ws.on('message',raw=>inbox.push(JSON.parse(raw.toString())));
   async function next(type:string){
-    for(let i=0;i<100&&!inbox.length;i++)await pause(10);
-    const msg=inbox.shift();assert.equal(msg?.type,type);return msg.data;
+    for(let i=0;i<100&&!inbox.some(m=>m.type===type);i++)await pause(10);
+    const index=inbox.findIndex(m=>m.type===type);assert(index>=0,'missing '+type);return inbox.splice(index,1)[0].data;
   }
   const send=(msg:object)=>ws.send(JSON.stringify(msg));
   try{
@@ -107,9 +113,11 @@ test('a placeholder must be replaced exactly once on its original authenticated 
     send({type:'set_name',name:' Байкал '});
     const renamed=await next('profile');
     assert.deepEqual(renamed,{...guest.profile,name:'Байкал',rating:1174,games:16,wins:4});
-    send({type:'set_name',name:'Другой'});assert.equal((await next('error')).code,'NAME_LOCKED');
-    assert.deepEqual(await store.authenticate(guest.token),renamed);
+    send({type:'set_name',name:'Другой'});
+    assert.deepEqual(await next('profile'),{...renamed,name:'Другой'});
+    assert.deepEqual(await store.authenticate(guest.token),{...renamed,name:'Другой'});
     assert.equal(store.players.size,1);
     send({type:'join'});assert.equal((await next('queue')).found,1);
+    send({type:'set_name',name:'Поздно'});assert.equal((await next('error')).code,'NAME_LOCKED');
   }finally{ws.terminate();lobby.close();http.close();}
 });

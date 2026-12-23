@@ -13,6 +13,9 @@ func button(g,key):
 func run():
 	var g=load("res://main.tscn").instantiate()
 	root.add_child(g)
+	g.net.configure("http://127.0.0.1:1")
+	g.name_edit.text="Offline QA"
+	g.act("nickname",0)
 	g.act("welcome_skip",0)
 	g.start(false,null,true)
 	if not check(not g.online_active and not g.offline(),"legacy local ranked mode"):return

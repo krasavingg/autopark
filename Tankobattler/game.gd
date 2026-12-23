@@ -118,6 +118,8 @@ func _ready():
 	for node in [music,fx,impact,overlay,holiday_layer,modal,frame_node,name_edit]: add_child(node)
 	name_edit.visible=false
 	name_edit.max_length=24
+	name_edit.text_submitted.connect(func(_value):
+		if name_edit.visible: act("nickname",0))
 	name_edit.position=Vector2(66,225)
 	name_edit.size=Vector2(304,46)
 	name_edit.placeholder_text="Ваш позывной"
@@ -149,7 +151,7 @@ func _ready():
 	modal.draw.connect(draw_popup)
 	refresh.connect(redraw)
 	get_viewport().size_changed.connect(resize)
-	if not profile.taught: panel="welcome"
+	init_identity()
 	resize()
 
 func resize():
@@ -209,11 +211,11 @@ func redraw():
 	OS.low_processor_usage_mode=false
 	frame_node.queue_redraw()
 	if panel not in KNOWLEDGE_SECTIONS and panel not in ["card","preview"]: library_mode=false
-	var editing=mode=="menu" and (panel=="friends" or (panel=="rank" and online_needs_name()))
+	var editing=mode=="menu" and panel in ["identify","rename"] and not online_busy
 	if not editing and name_edit.has_focus(): name_edit.release_focus()
 	name_edit.visible=editing
-	name_edit.position=modal.position+(Vector2(202,355) if panel=="rank" else Vector2(66,225))
-	name_edit.size=Vector2(494,55) if panel=="rank" else Vector2(304,46)
+	name_edit.position=modal.position+Vector2(182,374)
+	name_edit.size=Vector2(494,60)
 	queue_redraw()
 	overlay.queue_redraw()
 	holiday_layer.queue_redraw()
@@ -554,7 +556,10 @@ func inspect(key,k):
 	show_panel("card")
 
 func close():
-	if panel in ["welcome","leaving"]: return
+	if panel in ["identify","welcome","leaving"]: return
+	if panel=="rename":
+		if not online_busy: show_panel("account")
+		return
 	clear_owned_card()
 	if panel=="eliminated":
 		act("online_spectate",0)
@@ -575,6 +580,21 @@ func close():
 	redraw()
 
 func show_panel(key):
+	if panel=="identify": return
+	if key=="account":
+		if panel=="rename": online_status=""
+		panel="account"
+		reset_input()
+		connect_profile()
+		redraw()
+		return
+	if key=="rename":
+		if panel!="account" or not net.is_authorized() or online_busy: return
+		panel="rename"
+		online_status=""
+		name_edit.text=profile.me.name
+		redraw()
+		return
 	if key!="card": clear_owned_card()
 	if key=="leaderboard":
 		library_mode=false
@@ -602,7 +622,6 @@ func show_panel(key):
 				for i in shop:
 					if i>=0: feed_stock[i]-=1
 	page=0
-	if key=="friends": name_edit.text=profile.me.name
 	redraw()
 
 func request_game(args):
@@ -613,13 +632,21 @@ func request_game(args):
 	else: start.callv(args)
 
 func act(key,k):
+	if panel=="identify" and key!="nickname": return
 	msg=""
 	match key:
 		"max_channel":
 			if OS.shell_open("https://max.ru/channel_tankobattler")!=OK: notice("Не удалось открыть канал")
-		"online_login":
+		"nickname":
 			name_edit.release_focus()
-			online_login(name_edit.text)
+			submit_nickname(name_edit.text)
+		"account_retry":
+			if net.token.is_empty() and not profile.rank_cache.is_empty(): online_open_rank()
+			else: connect_profile()
+		"new_session":
+			if panel=="rank" and net.token.is_empty() and not online_busy:
+				profile.rank_cache={}
+				register_profile()
 		"online_join": online_join()
 		"online_cancel": online_cancel()
 		"online_leave": online_request_leave()
@@ -747,12 +774,6 @@ func act(key,k):
 			inspect("inspect",k[0])
 			star_rank=k[1]
 		"inspect": inspect(key,k)
-		"nickname":
-			if name_edit.text.strip_edges()!="":
-				profile.me.name=name_edit.text.strip_edges()
-				profile.save()
-				notice("Имя сохранено")
-			name_edit.release_focus()
 		"copy":
 			DisplayServer.clipboard_set(profile.code())
 			notice("Код POLIGON1 скопирован")
@@ -1370,8 +1391,16 @@ func draw_menu():
 		var crop=Vector2(width,h)/ratio
 		draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
 	draw_rect(Rect2(left,0,width,h),Color("11161630"))
-	icon("insignia",left+25,26,38,G)
-	txt("NATIVE  "+CLIENT_VERSION,left+76,44,width-94,15,W,0,true)
+	if panel=="identify": return
+	var px=left+24
+	rect(px,20,344,72,Color("141a1def"),Color("736042"),7)
+	rect(px+10,30,52,52,Color("322a20"),Color("806533"),6)
+	icon("insignia",px+16,36,40,G)
+	txt("МОЙ ПРОФИЛЬ",px+77,41,220,13,G,0,true)
+	txt(leaderboard_nick(profile.me.name,221,true),px+77,66,221,21,W,0,true)
+	txt("›",px+306,54,30,30,G,1,true)
+	hot(px,20,344,72,"panel","account")
+	txt("NATIVE  "+CLIENT_VERSION,left+346,h-46,width-370,15,W,2,true)
 	top_controls(false)
 	draw_texture_rect(art.wordmark,Rect2(33,78,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,184,556,17,G,1,true)
@@ -1639,7 +1668,11 @@ func draw_popup():
 	if panel!="":
 		buttons=[]
 		canvas.draw_rect(Rect2(-position/scale-modal.position,get_viewport_rect().size/scale),Color("030b14cd"))
-		if panel in KNOWLEDGE_SECTIONS:
+		if panel in ["identify","rename"]:
+			draw_identity()
+		elif panel=="account":
+			draw_account()
+		elif panel in KNOWLEDGE_SECTIONS:
 			draw_knowledge()
 		elif panel=="leaderboard":
 			draw_leaderboard()
@@ -1716,6 +1749,72 @@ func draw_match_menu():
 	txt("Результат повлияет на рейтинг." if online_active else "Текущая партия будет завершена.",b,y+392,416,15,R,0)
 	btn(x+24,y+453,832,78,"Вернуться в игру","close",0,true,"arrow",24)
 
+func draw_identity():
+	var first=panel=="identify"
+	var box=Rect2(-136,226,848,414)
+	rect(-136,226,848,414,P,L)
+	var art_box=Rect2(-135,227,284,412)
+	var hero=holiday.hero if holiday.enabled else art.hero
+	canvas.draw_texture_rect_region(hero,art_box,Visuals.cover(hero,art_box,.48))
+	canvas.draw_rect(art_box,Color("10191f33"))
+	canvas.draw_texture_rect(art.wordmark,Rect2(-113,256,240,34),false)
+	canvas.draw_line(Vector2(149,228),Vector2(149,638),Color("ae8c51"),2)
+	if not first and not online_busy: small("close",653,245,"close")
+	txt("ПРОФИЛЬ КОМАНДИРА",182,266,420,14,G,0,true)
+	txt("Выберите позывной" if first else "Сменить позывной",182,305,470,30,W,0,true)
+	txt("Под этим именем вас увидят друзья и соперники." if first else "Рейтинг, победы и история матчей сохранятся.",182,344,494,17,D,0)
+	if online_busy:
+		rect(182,374,494,60,BG,L)
+		txt("Загружаем профиль…" if first else "Сохраняем позывной…",182,404,494,19,T,1,true)
+		return
+	if online_status!="":
+		lines(online_status,182,460,494,16)
+	else:
+		txt("От 2 до 24 символов. Позывной можно изменить в профиле.",182,466,494,16,D,0)
+	btn(182,516,494,66,"Продолжить" if first else "Сохранить","nickname",0,true,"",22)
+	txt("Позывной сохранится на этом устройстве и на сервере." if first else "Изменение будет видно в следующих матчах.",182,608,494,15,D)
+
+func draw_account():
+	var x=-172
+	var y=174
+	var a=x+24
+	var b=202
+	var live=net.is_authorized() and online_named()
+	var stats=profile.rank_cache
+	rect(x,y,920,516,P,L)
+	wide_header(x,y,920,"Мой профиль","Гостевой аккаунт на этом устройстве","insignia")
+	var area=Rect2(a,y+100,322,390)
+	var hero=holiday.hero if holiday.enabled else art.hero
+	canvas.draw_texture_rect_region(hero,area,Visuals.cover(hero,area,.48))
+	canvas.draw_rect(area,Color("10181da0"))
+	rect(a,y+100,322,390,Z,Color("776142"))
+	icon("insignia",a+119,y+134,84,G)
+	txt(leaderboard_nick(profile.me.name,249,true),a+12,y+256,298,25,W,1,true)
+	txt("Синхронизировано" if live else ("Подключение…" if online_busy else "Нет подключения"),a+16,y+295,290,16,T if live else D)
+	if online_busy:
+		txt("Обновляем профиль…",a+18,y+423,286,17,D)
+	elif net.is_authorized():
+		btn(a+18,y+390,286,64,"Сменить позывной","panel","rename",true,"",20)
+	else:
+		var missing=net.token.is_empty() and not stats.is_empty()
+		btn(a+18,y+390,286,64,"Войти заново" if missing else "Подключиться","account_retry",0,false,"refresh",19)
+	txt("Рейтинговые матчи",b,y+119,494,21,W,0,true)
+	for j in 3:
+		var xx=b+j*168
+		rect(xx,y+148,158,105,Color("171d1f"),L)
+		txt(["Рейтинг","Матчи","Победы"][j],xx+14,y+176,130,16,D,0)
+		var stat=["rating","games","wins"][j]
+		txt(str(int(stats[stat])) if stats.has(stat) else "—",xx+14,y+218,130,32,G if j==0 else W,0,true)
+	rect(b,y+276,494,107,Color("191f21"),L)
+	icon("trophy",b+20,y+298,62,G)
+	txt("Достижения",b+101,y+312,330,21,W,0,true)
+	txt("В разработке",b+101,y+345,330,16,D,0)
+	icon("lock",b+442,y+314,30,D)
+	var note="Если удалить игру или очистить её данные, можно потерять доступ к профилю."
+	if not live: note="Для смены имени подключитесь к интернету. Данные профиля обновятся при подключении."
+	if online_status!="" and not online_busy: note=online_status
+	lines(note,b,y+419,494,16)
+
 func draw_rank_lobby():
 	var x=-172.0
 	var y=149.0
@@ -1749,11 +1848,12 @@ func draw_rank_lobby():
 		txt("4 командира",left_x+16,y+275,290,30,G,1,true)
 		txt("Один победитель",left_x+16,y+320,290,20,W,1,true)
 		lines("Соберите взвод, сохраните штаб и поднимайтесь в таблице рейтинга.",left_x+24,y+388,274,17)
-		if online_needs_name():
-			txt("Выберите позывной",right_x,y+112,494,25,W,0,true)
-			lines("Рейтинг и матчи сохранятся за вами." if net.is_authorized() else "Другие игроки увидят его в боях и топ-50.",right_x,y+145,494,17)
-			txt("От 2 до 24 символов",right_x,y+187,494,16,D,0,true)
-			btn(right_x,y+280,494,66,"Сохранить позывной","online_login",0,true,"insignia",22)
+		if net.token.is_empty() and not profile.rank_cache.is_empty() and not online_busy:
+			txt("Сессия недоступна",right_x,y+112,494,25,W,0,true)
+			lines("Старый рейтинг не перенесётся в новый профиль. Продолжить с тем же позывным?",right_x,y+164,494,17)
+			btn(right_x,y+280,494,66,"Создать новый профиль","new_session",0,true,"insignia",21)
+		elif net.is_authorized() and not online_named() and not online_busy:
+			btn(right_x,y+280,494,66,"Открыть профиль","panel","account",true,"insignia",21)
 		elif online_busy:
 			rect(right_x,y+206,494,125,Color("181e1f"),L,7)
 			icon("refresh",right_x+25,y+249,40,T)
@@ -2050,8 +2150,8 @@ func popup_body():
 			btn(62,675,246,49,"Вставить код друга","join_code")
 			btn(316,675,198,49,"Отменить","cancel")
 		"friends":
-			txt("Локальный профиль   •   Снимков: "+str(profile.me.snapshots.size()),62,199,452,15,D)
-			btn(380,225,134,46,"Сохранить","nickname")
+			txt("Снимков взвода: "+str(profile.me.snapshots.size()),62,199,452,15,D)
+			btn(62,222,452,51,leaderboard_nick(profile.me.name,300,true)+"   ›","panel","account",false,"insignia",19)
 			btn(62,288,218,49,"Копировать код","copy")
 			btn(288,288,226,49,"Вставить код друга","paste",0,true)
 			lines("Обменяйтесь кодами POLIGON1. После боя обновите код, чтобы передать новый состав.",62,365,452,15)

@@ -8,18 +8,39 @@ var sound=true
 var games=0
 var wins=0
 var taught=false
+# These are local-only. Friend codes serialize me, never the signup secret.
+var signup_key=""
+var rank_cache={}
+
+static func clean_name(raw:String)->String:
+	var edges=RegEx.create_from_string("^[\\p{Z}\\s]+|[\\p{Z}\\s]+$")
+	return edges.sub(raw,"",true)
+
+static func valid_name(nick:String)->bool:
+	nick=clean_name(nick)
+	if nick.length()<2 or nick.length()>24 or nick.to_lower()=="командир": return false
+	var invalid=RegEx.create_from_string("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]")
+	return invalid.search(nick)==null and not nick.strip_edges().is_empty()
+
 
 func _init():
 	if FileAccess.file_exists(PATH):
 		var data=FileAccess.open(PATH,FileAccess.READ).get_var()
+		if not data is Dictionary: return
 		for key in data:
 			if key!="speed": set(key,data[key])
 
 func save():
 	var data={}
-	for key in ["me","friends","music","sound","wins","games","taught"]: data[key]=get(key)
-	var f=FileAccess.open(PATH,FileAccess.WRITE)
-	if f: f.store_var(data)
+	for key in ["me","friends","music","sound","wins","games","taught","signup_key","rank_cache"]: data[key]=get(key)
+	var temp=PATH+".tmp"
+	var f=FileAccess.open(temp,FileAccess.WRITE)
+	if not f: return false
+	f.store_var(data)
+	f.flush()
+	var ok=f.get_error()==OK
+	f.close()
+	return ok and DirAccess.rename_absolute(ProjectSettings.globalize_path(temp),ProjectSettings.globalize_path(PATH))==OK
 
 func remember(board,turn):
 	var units=[]

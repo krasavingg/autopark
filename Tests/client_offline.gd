@@ -6,6 +6,10 @@ func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	await process_frame
+	assert(g.panel=="identify" and g.name_edit.visible)
+	g.net.configure("http://127.0.0.1:1")
+	g.name_edit.text="Offline QA"
+	g.act("nickname",0)
 	assert(g.panel=="welcome")
 	g.act("welcome_skip",0)
 	assert(g.profile.taught and g.panel=="")

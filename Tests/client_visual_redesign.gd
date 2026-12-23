@@ -39,6 +39,9 @@ func run():
 			frames.append(crop)
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
+	g.net.configure("http://127.0.0.1:1")
+	g.name_edit.text="Offline QA"
+	g.act("nickname",0)
 	g.act("welcome_skip",0)
 	g.start()
 	g.players[0].lv=5

@@ -96,14 +96,15 @@ export class Lobby {
       case 'set_name':{
         const name=nickname(msg.name);
         if(!name){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
-        if(peer.loading||nickname(peer.profile.name)){this.send(peer,'error',{code:'NAME_LOCKED'});return;}
+        if(peer.loading||this.queue.has(id)||(entry&&!entry.persisted)){this.send(peer,'error',{code:'NAME_LOCKED'});return;}
         peer.loading=true;
         try{
-          const updated=await this.store.claimName(id,peer.profile.name,name);
+          const updated=await this.store.rename(id,peer.profile.name,name);
           const current=this.peers.get(id);
           if(updated&&current?.profile){
-            current.profile=updated;
-            this.send(current,'profile',updated);
+            // A completed match can update the rating alongside the rename.
+            current.profile=current.profile.games>updated.games?{...current.profile,name}:updated;
+            this.send(current,'profile',current.profile);
           }else this.send(peer,'error',{code:'NAME_LOCKED'});
         }finally{peer.loading=false;}
         return;

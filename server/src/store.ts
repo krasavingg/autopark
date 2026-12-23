@@ -9,16 +9,21 @@ export interface RankedProfile extends Profile {place:number|null}
 export interface Completed {id:string;createdAt:number;finishedAt:number;rounds:number;standings:Rated[]}
 export interface Store {
   init():Promise<void>;close():Promise<void>;
-  guest(name:string):Promise<{token:string;profile:Profile}>;
-  claimName(id:string,previous:string,name:string):Promise<Profile|null>;
+  guest(name:string,signupKey?:string):Promise<{token:string;profile:Profile}>;
+  rename(id:string,previous:string,name:string):Promise<Profile|null>;
   authenticate(token:string):Promise<Profile|null>;profile(id:string):Promise<Profile|null>;
   leaderboard():Promise<Profile[]>;rank(id:string):Promise<RankedProfile|null>;history(id:string):Promise<unknown[]>;
   complete(match:Completed):Promise<void>;
 }
 export const STORE=Symbol('STORE');
 const hash=(token:string)=>createHash('sha256').update(token).digest('hex');
-const newToken=()=>randomBytes(32).toString('base64url');
-// No provider sign-in yet. A placeholder account may claim a real name once.
+// Replaying a lost signup response from the same installation must not create
+// a second player. Treat this one-time random secret just like a bearer token.
+function newToken(signupKey?:string){
+  if(signupKey===undefined)return randomBytes(32).toString('base64url');
+  if(!/^[a-f0-9]{64}$/.test(signupKey))throw Error('BAD_SIGNUP_KEY');
+  return createHash('sha256').update('tankobattler/signup/v1/').update(signupKey).digest('base64url');
+}
 export function nickname(value:unknown):string|null {
   if(typeof value!=='string')return null;
   const name=value.trim();
@@ -34,16 +39,25 @@ export class PgStore implements Store{
   constructor(url:string){this.pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});}
   async init(){await this.pool.query(await readFile(resolve(process.cwd(),'sql/001_init.sql'),'utf8'));}
   async close(){await this.pool.end();}
-  async guest(name:string){
-    const id=randomUUID(),token=newToken(),db=await this.pool.connect();
+  async guest(name:string,signupKey?:string){
+    const id=randomUUID(),token=newToken(signupKey),db=await this.pool.connect();
     try{await db.query('BEGIN');
       const p=await db.query<Profile>('INSERT INTO players(id,name) VALUES($1,$2) RETURNING '+fields,[id,name]);
       await db.query('INSERT INTO sessions(token_hash,player_id,expires_at) VALUES($1,$2,$3)',[hash(token),id,'infinity']);
       await db.query('COMMIT');return {token,profile:p.rows[0]};
-    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+    }catch(e){
+      await db.query('ROLLBACK');
+      if(signupKey&&(e as {code?:string}).code==='23505'){
+        // A concurrent request won the unique session constraint. The rollback
+        // above also undoes our INSERT into players. Reuse this connection.
+        const existing=await db.query<Profile>('SELECT p.id,p.name,p.rating,p.games,p.wins FROM sessions s JOIN players p ON p.id=s.player_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);
+        if(existing.rows[0])return {token,profile:existing.rows[0]};
+      }
+      throw e;
+    }finally{db.release();}
   }
-  async claimName(id:string,previous:string,name:string){
-    if(nickname(previous)||nickname(name)!==name)return null;
+  async rename(id:string,previous:string,name:string){
+    if(nickname(name)!==name)return null;
     const updated=await this.pool.query<Profile>('UPDATE players SET name=$3 WHERE id=$1 AND name=$2 RETURNING '+fields,[id,previous,name]);
     return updated.rows[0]??null;
   }
@@ -78,13 +92,21 @@ export class PgStore implements Store{
 export class MemoryStore implements Store{
   players=new Map<string,Profile>();sessions=new Map<string,{id:string;expires:number}>();matches=new Map<string,Completed>();
   async init(){} async close(){}
-  async guest(name:string){
-    const p={id:randomUUID(),name,rating:1000,games:0,wins:0},token=newToken();
+  async guest(name:string,signupKey?:string){
+    const p={id:randomUUID(),name,rating:1000,games:0,wins:0},token=newToken(signupKey);
+    if(signupKey){
+      const session=this.sessions.get(hash(token));
+      if(session){
+        const existing=this.players.get(session.id);
+        if(!existing||session.expires<=Date.now())throw Error('EXPIRED_SESSION');
+        return {token,profile:{...existing}};
+      }
+    }
     this.players.set(p.id,p);this.sessions.set(hash(token),{id:p.id,expires:Infinity});return {token,profile:{...p}};
   }
-  async claimName(id:string,previous:string,name:string){
+  async rename(id:string,previous:string,name:string){
     const player=this.players.get(id);
-    if(!player||player.name!==previous||nickname(previous)||nickname(name)!==name)return null;
+    if(!player||player.name!==previous||nickname(name)!==name)return null;
     player.name=name;return {...player};
   }
   async authenticate(token:string){const s=this.sessions.get(hash(token));return s&&s.expires>Date.now()?this.profile(s.id):null;}

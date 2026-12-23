@@ -16,6 +16,9 @@ func safe_buttons():
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
+	g.net.configure("http://127.0.0.1:1")
+	g.name_edit.text="Offline QA"
+	g.act("nickname",0)
 	g.act("welcome_skip",0)
 	g.net.token=""
 	for dims in [Vector2(1080,612),Vector2(1480,680)]:
@@ -23,9 +26,14 @@ func run():
 		g.close()
 		await process_frame
 		if not check(button("panel","rank") and button("new") and button("panel","library") and not button("panel","help") and safe_buttons(),"ranked CTA, one route to rules, safe main menu"):return
+		if not check(button("panel","account"),"profile shortcut"):return
+		g.show_panel("account")
+		await process_frame
+		if not check(not g.name_edit.visible and safe_buttons(),"profile card"):return
+		g.close()
 		g.show_panel("rank")
 		await process_frame
-		if not check(g.name_edit.visible and button("online_login") and safe_buttons(),"guest login"):return
+		if not check(not g.name_edit.visible and not button("online_login") and safe_buttons(),"no duplicate name prompt"):return
 		g.panel="online_queue"
 		g.online_found=2
 		g.online_deadline=Time.get_ticks_msec()+30000

@@ -17,18 +17,23 @@ func check(condition:bool,message:String):
 	return condition
 func run():
 	for i in 4:
+		# Simulate separate devices in this test's isolated user directory.
 		var g=load("res://main.tscn").instantiate()
+		g.profile.me.name="Командир"
+		g.profile.rank_cache={}
+		g.profile.signup_key=""
+		g.profile.taught=false
 		root.add_child(g)
 		g.online_session_path="user://online_qa_%d.dat"%i
 		g.net.token=""
 		g.net.failed.connect(func(code):error_text=code)
 		games.append(g)
-		if i==0:
-			if not check(g.panel=="welcome","first launch onboarding"): return
+		if not check(g.panel=="identify","first launch needs a name"):return
+		g.name_edit.text="QA Player %d"%i
+		g.act("nickname",0)
+		if not check(g.panel=="welcome","onboarding follows naming"):return
 		g.act("welcome_skip",0)
 		g.act("panel","rank")
-		g.name_edit.text="QA Player %d"%i
-		g.act("online_login",0)
 	if not check(await wait_until(func():return games.all(func(g):return g.net.is_authorized())), "login"): return
 	for g in games: g.act("online_join",0)
 	if not check(await wait_until(func():return games.all(func(g):return g.mode=="prep" and g.online_active)),"match start"):return

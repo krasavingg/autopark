@@ -16,6 +16,9 @@ func run():
 	if not check(not Winter.active_at(Winter.END_UNIX+365*86400),"not recurring in next year"):return
 	var g=load("res://main.tscn").instantiate()
 	root.add_child(g)
+	g.net.configure("http://127.0.0.1:1")
+	g.name_edit.text="Offline QA"
+	g.act("nickname",0)
 	g.act("welcome_skip",0)
 	g.sync_holiday(Winter.START_UNIX-1)
 	if not check(not g.holiday.enabled and not g.renderer.winter and not g.holiday_layer.visible and g.impact.stream.resource_path=="res://assets/audio/impact.wav","ordinary presentation before event"):return
