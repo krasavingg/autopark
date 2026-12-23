@@ -15,6 +15,7 @@ const P=Color("1b2b39")
 const L=Color("334758")
 const Z=Color.TRANSPARENT
 const RARITY=[W,Color("c2d0db"),Color("53dfad"),A,Color("c69cff"),G]
+const LEADERBOARD_PER_PAGE=5
 const TIERS=["","Обычный","Необычный","Редкий","Эпический","Легендарный"]
 var art={}
 var styles={}
@@ -1385,10 +1386,6 @@ func draw_popup():
 			txt("Листайте вверх и вниз",576-x-365,148,328,20,T,2)
 			return
 		if panel=="leaderboard":
-			rect(-192,115,960,656,P,L,18)
-			icon("trophy",-166,137,35,G)
-			txt("Топ-50 игроков",-118,155,720,28,W,0,true)
-			small("close",710,138,"close")
 			draw_leaderboard()
 			return
 		rect(32,115,512,656,P,L,18)
@@ -1639,57 +1636,111 @@ func popup_body():
 		"syn": synergy_details(0)
 		"enemy_syn": synergy_details(1)
 
+# Full-width, compact leaderboard. Keep the pager steady across multiple pages;
+# fewer than five players use a shorter, vertically centered dialog.
+func leaderboard_layout(total:int)->Dictionary:
+	var page_count=maxi(1,ceili(float(total)/LEADERBOARD_PER_PAGE))
+	var row_count=clampi(total,1,LEADERBOARD_PER_PAGE) if total>0 and not net.leaderboard_loading and not net.leaderboard_error else 2
+	var height=228+64*row_count+(62 if page_count>1 else 0)
+	return {"pages":page_count,"rows":row_count,"height":height,"top":443.0-height*.5}
+
+func leaderboard_nick(name_text:String,width:float,bold:bool)->String:
+	var font=B if bold else F
+	var name_fit=name_text
+	while name_fit.length()>1 and font.get_string_size(name_fit+("…" if name_fit!=name_text else ""),0,-1,22).x>width:
+		name_fit=name_fit.substr(0,name_fit.length()-1)
+	return name_fit+("…" if name_fit!=name_text else "")
+
 func draw_leaderboard():
 	var entries=net.leaderboard
-	txt("Рейтинговые матчи",-162,206,630,18,T,0,true)
+	var shape=leaderboard_layout(entries.size())
+	page=clampi(page,0,shape.pages-1)
+	var y=shape.top
+	var x=-162
+	var body_y=y+132
+	var body_end=body_y+shape.rows*64
+	rect(-192,y,960,shape.height,P,L,18)
+	icon("trophy",x,y+20,36,G)
+	txt("Топ-50 игроков",x+50,y+38,580,29,W,0,true)
+	small("close",710,y+19,"close")
 	if net.leaderboard_loading:
-		txt("Загружаем рейтинг…",60,382,456,24,D)
+		rect(540,y+15,158,46,Color("132331"),L,10)
+		txt("Загрузка…",540,y+38,158,17,D)
 	else:
-		btn(565,186,173,42,"Обновить","leaderboard_refresh",0,false,"refresh",16)
-		if net.leaderboard_error:
-			txt("Не удалось загрузить рейтинг",60,365,456,22,W,1,true)
-			lines("Проверьте интернет и нажмите «Обновить».",76,410,424,18)
-		elif entries.is_empty():
-			icon("trophy",255,315,66,G)
-			txt("Пока нет игроков в рейтинге",60,416,456,21,W,1,true)
-			lines("Сыграйте рейтинговый матч, чтобы попасть в таблицу.",76,455,424,18)
-		else:
-			# Two columns of five: large touch-friendly text on landscape phones.
-			for column in 2:
-				var x=-162+column*456
-				if page*10+column*5>=entries.size(): break
-				txt("Место",x+5,250,66,15,D)
-				txt("Командир",x+80,250,208,15,D,0)
-				txt("Рейтинг",x+285,250,80,15,D,2)
-				txt("Победы",x+373,250,65,15,D,2)
-				for i in range(page*10+column*5,mini(entries.size(),page*10+column*5+5)):
-					var entry=entries[i]
-					var y=268+(i%5)*69
-					var mine=entry.id==net.own_rank.get("id",online_profile.get("id",""))
-					rect(x,y,444,62,Color("224252") if mine else BG,T if mine else (L if i<3 else Z),8)
-					var rank_color=[G,Color("c7d6e5"),Color("e4a775")][i] if i<3 else D
-					rect(x+9,y+10,53,42,P)
-					txt("#%d"%(i+1),x+10,y+31,51,19,rank_color,1,true)
-					var nick=entry.name
-					var suffix=" · Вы" if mine else ""
-					var font=B if mine else F
-					while nick.length()>1 and font.get_string_size(nick+("…" if nick!=entry.name else "")+suffix,0,-1,18).x>200:
-						nick=nick.substr(0,nick.length()-1)
-					txt(nick+("…" if nick!=entry.name else "")+suffix,x+80,y+31,200,18,T if mine else W,0,mine)
-					txt(str(int(entry.rating)),x+285,y+31,80,21,G,2,true)
-					txt(str(int(entry.wins)),x+373,y+31,65,18,D,2)
-	rect(-162,626,900,64,BG,L,8)
-	var status=""
-	if net.own_rank_loading: status="Определяем ваше место…"
-	elif not net.own_rank_error.is_empty(): status=net.own_rank_error
-	elif net.own_rank.is_empty(): status="Войдите в рейтинговую игру, чтобы увидеть место"
-	elif net.own_rank.place==null: status="Сыграйте первый рейтинговый матч, чтобы получить место"
-	else: status="Ваше место: #%d  •  Рейтинг: %d"%[int(net.own_rank.place),int(net.own_rank.rating)]
-	txt(status,-146,658,868,20,T if not net.own_rank.is_empty() else D,1,true)
-	if entries.size()>10:
-		if page>0: btn(-162,701,192,50,"Назад","page",page-1,false,"",18)
-		if (page+1)*10<entries.size(): btn(546,701,192,50,"Далее","page",page+1,false,"",18)
-		txt("%d / %d"%[page+1,ceili(float(entries.size())/10)],60,726,456,19,D,1,true)
+		btn(540,y+15,158,46,"Обновить","leaderboard_refresh",0,false,"refresh",16)
+	var subtitle="Рейтинговые матчи"
+	if not net.leaderboard_loading and not net.leaderboard_error and not entries.is_empty():
+		subtitle+="   •   В таблице: %d / 50"%entries.size()
+	txt(subtitle,x,y+76,900,17,D,0)
+
+	# Every row uses the same columns, including just one player.
+	if net.leaderboard_loading or net.leaderboard_error or entries.is_empty():
+		rect(x,y+100,900,body_end-y-103,BG,L,10)
+		icon("refresh" if net.leaderboard_loading or net.leaderboard_error else "trophy",266,y+117,44,D if net.leaderboard_loading else G)
+		var heading="Загружаем рейтинг…" if net.leaderboard_loading else ("Не удалось загрузить рейтинг" if net.leaderboard_error else "Пока нет игроков в рейтинге")
+		txt(heading,x+15,y+183,870,23,W,1,true)
+		var hint="Проверьте интернет и нажмите «Обновить»." if net.leaderboard_error else ("Сыграйте рейтинговый матч, чтобы попасть в таблицу." if not net.leaderboard_loading else "")
+		txt(hint,x+15,y+219,870,17,D)
+	else:
+		rect(x,y+97,900,30,Color("142330"),Z,6)
+		txt("Место",x+8,y+112,98,15,D)
+		txt("Командир",x+124,y+112,400,15,D,0)
+		txt("Матчи",x+538,y+112,100,15,D,2)
+		txt("Победы",x+648,y+112,102,15,D,2)
+		txt("Рейтинг",x+766,y+112,116,15,G,2)
+		for i in range(page*LEADERBOARD_PER_PAGE,mini(entries.size(),(page+1)*LEADERBOARD_PER_PAGE)):
+			var entry=entries[i]
+			var row_y=body_y+(i%LEADERBOARD_PER_PAGE)*64
+			var mine=entry.id==net.own_rank.get("id",online_profile.get("id",""))
+			var medal=[G,Color("c7d6e5"),Color("e4a775")][i] if i<3 else D
+			var tint=Color("302c22") if i==0 else (Color("253443") if i==1 else Color("332b28"))
+			var row_bg=Color("1b4046") if mine else (tint if i<3 else Color("11202d"))
+			rect(x,row_y,900,58,row_bg,T if mine else (medal.darkened(.56) if i<3 else L),9)
+			if i<3:
+				rect(x+1,row_y+9,4,40,medal,Z,2)
+			rect(x+14,row_y+7,81,44,Color("0f202c"),medal.darkened(.55) if i<3 else Z,8)
+			if i<3:
+				icon("trophy",x+24,row_y+18,22,medal)
+				txt(str(i+1),x+49,row_y+29,37,23,medal,1,true)
+			else:
+				txt("#%d"%(i+1),x+18,row_y+29,73,21,D,1,true)
+			var nickname_width=300 if mine else 400
+			var nickname=leaderboard_nick(entry.name,nickname_width,mine)
+			txt(nickname,x+124,row_y+29,nickname_width,22,W,0,mine)
+			if mine:
+				var tag_x=x+124+minf(nickname_width,B.get_string_size(nickname,0,-1,22).x)+12
+				rect(tag_x,row_y+17,42,24,Color("26565b"),Z,5)
+				txt("ВЫ",tag_x,row_y+29,42,13,T,1,true)
+			txt(str(int(entry.games)),x+538,row_y+29,100,20,D,2)
+			txt(str(int(entry.wins)),x+648,row_y+29,102,20,W,2)
+			txt(str(int(entry.rating)),x+766,row_y+29,116,25,G,2,true)
+
+	# Personal rank is independent of the public top (can be outside the top-50).
+	var own=net.own_rank
+	var foot=body_end+12
+	rect(x,foot,900,64,Color("0c1a25"),L,10)
+	if not net.own_rank_loading and net.own_rank_error.is_empty() and not own.is_empty() and own.get("place")!=null:
+		icon("insignia",x+16,foot+14,36,T)
+		txt("Ваше место",x+66,foot+17,216,14,D,0)
+		txt("#%d"%int(own.place),x+66,foot+41,216,24,T,0,true)
+		canvas.draw_line(Vector2(x+302,foot+12),Vector2(x+302,foot+52),L)
+		txt("Рейтинг",x+327,foot+17,220,14,D,0)
+		txt(str(int(own.rating)),x+327,foot+41,220,24,G,0,true)
+		canvas.draw_line(Vector2(x+565,foot+12),Vector2(x+565,foot+52),L)
+		txt("Победы / матчи",x+590,foot+17,280,14,D,0)
+		txt("%d / %d"%[int(own.wins),int(own.games)],x+590,foot+41,280,24,W,0,true)
+	else:
+		var status="Войдите в рейтинговую игру, чтобы увидеть своё место"
+		if net.own_rank_loading: status="Определяем ваше место…"
+		elif not net.own_rank_error.is_empty(): status=net.own_rank_error
+		elif not own.is_empty(): status="Сыграйте первый рейтинговый матч, чтобы получить место"
+		txt(status,x+15,foot+32,870,19,D,1,true)
+
+	if shape.pages>1:
+		var nav=foot+76
+		if page>0: btn(x,nav,184,46,"Назад","page",page-1,false,"",18)
+		if page+1<shape.pages: btn(x+716,nav,184,46,"Далее","page",page+1,false,"",18)
+		txt("%d–%d из %d  ·  %d / %d"%[page*LEADERBOARD_PER_PAGE+1,mini(entries.size(),(page+1)*LEADERBOARD_PER_PAGE),entries.size(),page+1,shape.pages],x+190,nav+23,520,18,D,1,true)
 
 func draw_preview():
 	if panel!="preview": return

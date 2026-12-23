@@ -34,6 +34,14 @@ func run():
 	g.act("panel","leaderboard")
 	if not check(await wait_until(func():return not g.net.leaderboard_loading and not g.net.own_rank_loading),"authenticated requests completed"):return
 	if not check(g.net.own_rank.has("place") and g.net.own_rank.place==null,"new player is unranked"):return
+	# A one-entry list uses a compact dialog and a full-width table.
+	var sample={"id":"solo","name":"Очень длинное имя командира для проверки отображения","rating":997,"games":1,"wins":0}
+	g.net._leaderboard_result(HTTPRequest.RESULT_SUCCESS,200,[],JSON.stringify([sample]).to_utf8_buffer())
+	await process_frame
+	var solo=g.leaderboard_layout(1)
+	if not check(solo.rows==1 and solo.pages==1 and solo.height<400 and not has_button("page",1),"compact single-row layout"):return
+	if not check(g.leaderboard_nick(sample.name,300,true).ends_with("…"),"long names truncate at readable size"):return
+	g.net.leaderboard.clear()
 	# Simulate a populated response after the real HTTP smoke test.
 	var rows=[]
 	for i in 55:
@@ -42,11 +50,11 @@ func run():
 	g.net._rank_result(HTTPRequest.RESULT_SUCCESS,200,[],JSON.stringify({"id":"qa54","name":"Commander 54","rating":1946,"games":1,"wins":1,"place":55}).to_utf8_buffer())
 	await process_frame
 	if not check(g.net.leaderboard.size()==50 and g.net.own_rank.place==55,"top cap and position outside top 50"):return
-	for p in range(1,5):
+	for p in range(1,10):
 		if not check(has_button("page",p),"next page "+str(p)):return
 		g.act("page",p)
 		await process_frame
-	if not check(g.page==4 and not has_button("page",5),"last page"):return
+	if not check(g.page==9 and not has_button("page",10),"last page"):return
 	g.act("page",3)
 	await process_frame
 	if not check(g.page==3,"previous page"):return
@@ -57,7 +65,7 @@ func run():
 	if not check(g.net.leaderboard_error and has_button("leaderboard_refresh",0),"network error and retry"):return
 	g.close()
 	if not check(g.panel=="" and g.mode=="menu","back to menu"):return
-	print("PASS: public leaderboard, authenticated rank, 50-entry cap, five pages, refresh, network error and menu return")
+	print("PASS: public leaderboard, authenticated rank, 50-entry cap, ten pages, refresh, network error and menu return")
 	g.net.disconnect_session()
 	g.queue_free()
 	await process_frame
