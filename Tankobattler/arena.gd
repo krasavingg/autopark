@@ -29,8 +29,9 @@ static func project(p:Vector2,origin:Vector2,cell:Vector2)->Vector2:
 static func size_at(y:float)->float:
 	return lerpf(63.0,78.0,depth(y))
 
-static func tank(node,index:int,at:Vector2,size:float,heading:float,tint=Color.WHITE,shadow=true):
+static func tank(node,index:int,at:Vector2,size:float,heading:float,tint=Color.WHITE,shadow=true,rank=1,marks=0):
 	# A front, rear and mirrored side view keep tracks under the hull when turning.
+	size*=1.0+.085*(rank-1)
 	var yaw=wrapf(heading,-PI,PI)
 	var side=absf(sin(yaw))>.755
 	var direction=2 if side else (1 if cos(yaw)<0 else 0)
@@ -45,6 +46,46 @@ static func tank(node,index:int,at:Vector2,size:float,heading:float,tint=Color.W
 		node.draw_texture_rect_region(tex,dst,src,Color(0,0,0,.4*tint.a))
 	node.draw_set_transform(at,angle,flip)
 	node.draw_texture_rect_region(tex,dst,src,tint)
+	# Reuse the atlas alpha so the painted bands follow each hull, including side views.
+	if rank>1:
+		var accent=Color("59dfff") if rank==2 else Color("ffbd42")
+		var detail=clampf(88.0/size,.54,1.0)
+		if size>100: accent=accent.lerp(Color("c9c8b2"),.21)
+		var plate=Color("3a5159") if rank==2 else Color("6e5435")
+		var edge=Color("101e26")
+		var count=2 if rank==2 else 3
+		for j in count:
+			var a=.46+(j-(count-1)*.5)*.115
+			var origin=Vector2(a,0)
+			var length=Vector2(.073*detail,1)
+			node.draw_texture_rect_region(tex,Rect2(dst.position+origin*extent,length*extent),Rect2(src.position+origin*src.size,length*src.size),Color(accent*1.75,.78 if size>100 else 1.0))
+		# Bolted reactive side skirts. Follow the same local axis as the atlas region.
+		var k=size/100.0
+		for flank in ([-1,1] if not side else [1]):
+			var base=Vector2(-6,12) if side else Vector2(flank*25,9)
+			node.draw_set_transform(at+((base*k)*flip).rotated(angle),angle+(PI/2 if side else 0.0),Vector2.ONE*k)
+			for j in (5 if side else 4):
+				var top=(-27 if side else -20)+j*11
+				node.draw_rect(Rect2(-6,top,12,11),edge)
+				node.draw_rect(Rect2(-5,top+1,10,9),plate)
+				node.draw_rect(Rect2(-5,top+1,10,3),accent)
+				if size>90:
+					node.draw_rect(Rect2(-4,top+4,7,5),plate.lightened(.18))
+					node.draw_line(Vector2(4,top+4),Vector2(4,top+9),Color("263038"),1)
+					for px in [-3,2]:
+						node.draw_circle(Vector2(px,top+7),.9,edge)
+						node.draw_circle(Vector2(px,top+6.7),.54,Color("acbaba"))
+		node.draw_set_transform(at,angle,flip)
+		# High contrast turret flash remains legible on a 42px reserve card.
+		k*=detail
+		for n in rank-1:
+			var y=(n*9-4)*k
+			var path=PackedVector2Array([Vector2(-12*k,y),Vector2(0,y-6*k),Vector2(12*k,y)])
+			node.draw_polyline(path,edge,8*k,true)
+			node.draw_polyline(path,accent,5*k,true)
+	for j in marks:
+		var strip=Rect2(.24+j*.042,-.053,.018,.042) if side else Rect2(-.045,-.36+j*.05,.09,.028)
+		node.draw_rect(Rect2(strip.position*size,strip.size*size),Color.WHITE)
 	node.draw_set_transform(Vector2.ZERO)
 
 static func bunker(node,center:Vector2,width:float,accent:Color):

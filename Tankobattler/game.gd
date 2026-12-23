@@ -103,6 +103,11 @@ func lock_landscape():
 	if OS.get_name() in ["Android","iOS"] and DisplayServer.screen_get_orientation()!=DisplayServer.SCREEN_LANDSCAPE:
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_LANDSCAPE)
 
+func _exit_tree():
+	for player in [radio,music,fx,impact]:
+		player.stop()
+		player.stream=null
+
 func _ready():
 	init_online()
 	for k in ["hero","terrain"]: art[k]=load("res://assets/art/"+k+".webp")
@@ -115,7 +120,7 @@ func _ready():
 	glow.fill_from=Vector2(.5,.5)
 	glow.fill_to=Vector2(1,.5)
 	frame_node.draw.connect(draw_preview)
-	for node in [music,fx,impact,overlay,holiday_layer,modal,frame_node,name_edit]: add_child(node)
+	for node in [music,fx,impact,radio,overlay,holiday_layer,modal,frame_node,name_edit]: add_child(node)
 	name_edit.visible=false
 	name_edit.max_length=24
 	name_edit.text_submitted.connect(func(_value):
@@ -253,6 +258,7 @@ func _notification(what):
 	# Real Android pause/resume is distinct from keyboard/window focus changes.
 	if what==NOTIFICATION_APPLICATION_PAUSED:
 		app_suspended=true
+		radio.stop()
 		active=false
 		reset_input()
 		save()
@@ -298,6 +304,7 @@ func _process(dt):
 		holiday_layer.queue_redraw()
 	tick(minf(dt,.15))
 	crew_update()
+	update_course(dt)
 	if active and mode in ["prep","battle"] and panel=="" and (tutorial or upgrade_time.any(func(v):return v>0) or ui_time>0):
 		ui_time=ui_time+dt if tutorial or upgrade_time.any(func(v):return v>0) else 0.0
 		overlay.queue_redraw()
@@ -351,6 +358,11 @@ func _unhandled_input(e):
 		elif mode=="prep": act("toggle",0)
 	if e is InputEventMouseMotion and press.size():
 		pointer=to_local(e.position)
+		if panel=="course" and press[1]=="career_carry":
+			carrying=true
+			course_pointer=pointer-modal.position
+			modal.queue_redraw()
+			return
 		if pressed_shop!="" or press[1] in SHOP_KEYS:
 			var inside=press[0].has_point(pointer)
 			pressed_shop=press[1] if inside else ""
@@ -393,6 +405,14 @@ func _unhandled_input(e):
 		var item=press
 		press=[]
 		pressed_shop=""
+		if item[1]=="career_carry" and panel=="course":
+			carrying=false
+			for cell in 15:
+				if course_box(cell).has_point(pos-modal.position):
+					act("career_answer",cell)
+					return
+			modal.queue_redraw()
+			return
 		if item[1] in SHOP_KEYS:
 			queue_redraw()
 			if panel=="" and mode=="prep" and opened and view==0 and item[0].has_point(pos):
@@ -420,6 +440,7 @@ func _unhandled_input(e):
 		if item[0].has_point(pos): act(item[1],item[2])
 
 func reset_input():
+	carrying=false
 	held=0.0
 	drag_started=false
 	lift=0.0
@@ -515,14 +536,14 @@ func draw_drag():
 		canvas.draw_circle(pointer,11,Color(BG,.78))
 		canvas.draw_arc(pointer,10,0,TAU,24,T if can_drop(drag_slot,dest) else G,2,true)
 		canvas.draw_texture_rect(glow,Rect2(pos-Vector2(64,64),Vector2(128,128)),false,T)
-		Arena.tank(canvas,unit.i,pos,57+22*lift,.09)
+		draw_armour(unit.i,pos,57+22*lift,.09,unit.star,0)
 		stars(unit.star,pos.x+34,pos.y-36)
 	for f in flights:
 		var t=clampf(flight_time/TRAVEL,0,1)
 		var eased=1-pow(1-t,3)
 		var pos=f.from.lerp(resting(f.dest),eased)-Vector2(0,12*sin(PI*t))
 		var size=lerpf(f.size,49.0 if f.dest>=15 else minf(79,row*.87),eased)
-		Arena.tank(canvas,f.unit.i,pos,size*.85,.09*(1-eased))
+		draw_armour(f.unit.i,pos,size*.85,.09*(1-eased),f.unit.star,0)
 		if t>.4:
 			canvas.draw_arc(resting(f.dest),18+22*t,0,TAU,28,Color(T,1-t),2,true)
 
@@ -569,6 +590,10 @@ func inspect(key,k):
 
 func close():
 	if panel in ["identify","welcome","leaving","orders"]: return
+	if panel=="course":
+		exercise=null
+		carrying=false
+		radio.stop()
 	if panel=="course" and not profile.taught:
 		show_panel("welcome")
 		return
@@ -702,7 +727,7 @@ func act(key,k):
 		"leaderboard_refresh":
 			page=0
 			net.load_leaderboard()
-		"welcome_teach": request_game([true])
+		"welcome_teach": act("career_course",0)
 		"welcome_skip":
 			profile.taught=true
 			profile.save()
@@ -764,8 +789,8 @@ func act(key,k):
 				mode="menu"
 				panel=""
 		"resume": resume()
-		"new": request_game([not profile.taught])
-		"teach": request_game([true])
+		"new": request_game([false])
+		"teach": act("career_course",0)
 		"confirm":
 			if pending_queue:
 				pending_queue=false
@@ -1256,7 +1281,7 @@ func draw_wide_prep_screen(pair,p):
 		var u=p.slots[15+j]
 		rect(r.position.x,r.position.y,r.size.x,r.size.y,P,G if selected==15+j else (RARITY[C.roster[u.i].cost] if u else L),6)
 		if u and not hidden_slot(15+j):
-			Arena.tank(canvas,u.i,Vector2(r.get_center().x,r.position.y+26),42,.16)
+			draw_armour(u.i,Vector2(r.get_center().x,r.position.y+26),42,.16,u.star,pair[0])
 			stars(u.star,r.end.x-11,r.position.y+10)
 			txt(C.roster[u.i].name,r.position.x+2,r.end.y-10,r.size.x-4,10)
 		else: txt("+",r.position.x,r.get_center().y,r.size.x,17,L)
@@ -1306,7 +1331,7 @@ func draw_combat_screen(pair,p):
 		var cw=step-6
 		rect(xx,y+9,cw,66,Color("222728"),Color("4a5354"),6)
 		var wide=cw>=105
-		Arena.tank(canvas,u.i,Vector2(xx+cw*(.28 if wide else .45),y+36),49 if wide else 42,.25)
+		draw_armour(u.i,Vector2(xx+cw*(.28 if wide else .45),y+36),49 if wide else 42,.25,u.star,pair[0])
 		stars(u.star,xx+cw-11,y+20)
 		txt(C.roster[u.i].name,xx+4,y+62,cw-8,13,W,2 if wide else 1,true)
 		hot(xx,y+9,cw,66,"squad_card",[u.i,u.star])
@@ -1398,7 +1423,7 @@ func side_info(pair,p):
 		for k in team.size():
 			var u=team[k]
 			var x=28+k*65
-			Arena.tank(canvas,u.i,Vector2(x+31,y+38),45,.25)
+			draw_armour(u.i,Vector2(x+31,y+38),45,.25,u.star,id)
 			txt(C.roster[u.i].name,x,y+67,63,12,W)
 			stars(u.star,x+52,y+20)
 			hot(x,y+11,64,68,"inspect",u.i)
@@ -1449,8 +1474,7 @@ func draw_menu():
 	btn(44,444,238,56,"Друзья   "+str(profile.friends.size()),"panel","friends",false,"friends",18)
 	btn(294,444,238,56,"Топ-50 игроков","panel","leaderboard",false,"trophy",18)
 	btn(44,512,488,56,"База знаний","panel","library",false,"book",20)
-	btn(44,580,238,56,"Обучение","teach",0,false,"school",18)
-	btn(294,580,238,56,"Курс бойца","career_course",0,false,"level",18)
+	btn(44,580,488,56,"Курс молодого бойца","career_course",0,false,"school",19)
 	btn(px,104,344,52,"Ангар   ·   "+career.rank_name(),"career_tab",0,false,"box",16)
 	btn(left+24,h-70,minf(310,width-48),48,"Канал игры в MAX","max_channel",0,false,"link",17)
 
@@ -1469,14 +1493,14 @@ func machine(u,x,y,angle,moving=false):
 		canvas.draw_rect(Rect2(x-bw*.5,yy+6,bw*clampf(u.rage/100.0,0,1),2),G)
 		stars(u.star,x-bw*.5+7+(u.star-1)*13,yy-10)
 		return
-	var prep_size=minf(68.0,row*.92)
+	var prep_size=minf(76.0,row*1.04)
 	var offset=minf(45.0,cell_w*.5-10)
-	draw_armour(u.i,Vector2(x,y-4),prep_size*.87,angle,u.star,pairs[view][int(angle!=0)])
+	draw_armour(u.i,Vector2(x,y-6),prep_size*.87,angle,u.star,pairs[view][int(angle!=0)])
 	for j in (3 if d.spirit else 2):
 		Syn.draw_symbol(canvas,[d.nation,d.role,"spirit"][j],x-offset-7,y-row*.42+j*15,14,G if j==2 else W)
 	for j in u.star:
 		icon("star",x+offset-8,y-row*.42+j*15,15,G)
-	var label_y=y+row*.5-18
+	var label_y=y+row*.5-16
 	rect(x-37,label_y,74,16,Color("101415dc"),Z,4)
 	txt(d.name,x-36,label_y+8,72,12,W,1,true)
 
@@ -1553,7 +1577,7 @@ func draw_bottom(p):
 		var u=p.slots[15+j]
 		rect(x,h-155,65,60,P if u else Color("1b2022"),G if selected==15+j else (RARITY[C.roster[u.i].cost] if u else L))
 		if u and not hidden_slot(15+j):
-			Arena.tank(canvas,u.i,Vector2(x+32,h-130),42,.1)
+			draw_armour(u.i,Vector2(x+32,h-130),42,.1,u.star,0)
 			stars(u.star,x+56,h-146)
 			txt(C.roster[u.i].name,x+2,h-103,61,11)
 			var d=C.roster[u.i]
@@ -2114,7 +2138,7 @@ func draw_knowledge_vehicle(preview):
 		txt(C.NATIONS[d.nation].name,lx+54,y+124,170,17,W,0,true)
 		icon("coin",lx+251,y+110,22,G)
 		txt(str(d.cost),lx+279,y+121,29,18,G,1,true)
-		Arena.tank(canvas,info,Vector2(lx+161,y+282),226,PI+.32)
+		draw_armour(info,Vector2(lx+161,y+282),226,PI+.32,star_rank,0)
 		unit_symbols(d,lx+23,y+416,25,5)
 		txt(C.ROLES[d.role].name,lx+131,y+431,176,19,W,2,true)
 		txt(TIERS[d.cost],lx+12,y+463,298,16,col,1,true)
@@ -2142,9 +2166,8 @@ func popup_body():
 			icon("insignia",236,205,104,G)
 			txt("КОМАНДИР, К БОЮ!",60,344,456,26,W,1,true)
 			lines("Научитесь покупать и расставлять технику, собирать синергии и вести взвод в бой. Обучение займёт несколько минут.",62,405,452,18)
-			btn(62,534,452,54,"Курс бойца  ·  5 задач","career_course",0,false,"level",17)
-			btn(62,602,452,68,"Пройти обучение","welcome_teach",0,true,"school",21)
-			btn(62,683,452,54,"Пропустить обучение","welcome_skip",0,false,"cross",17)
+			btn(62,555,452,68,"Курс молодого бойца","career_course",0,true,"school",20)
+			btn(62,645,452,54,"Пропустить","welcome_skip",0,false,"cross",17)
 		"local_leave_confirm":
 			txt("Покинуть матч?",60,248,456,28,G,1,true)
 			lines("Текущая партия и её сохранение будут удалены. Вы вернётесь в главное меню. Серверный рейтинг не изменится.",60,319,456,18)
@@ -2229,7 +2252,7 @@ func popup_body():
 			var d=C.roster[info]
 			var mult=[0,1.0,1.65,2.65][star_rank]
 			rect(60,193,456,145,BG,L)
-			Arena.tank(canvas,info,Vector2(138,264),112,PI+.32)
+			draw_armour(info,Vector2(138,264),112,PI+.32,star_rank,0)
 			txt(d.name,213,225,290,25,RARITY[d.cost],0,true)
 			Syn.draw_symbol(canvas,d.nation,213,247,22,W)
 			txt(C.NATIONS[d.nation].name,240,258,110,15,W,0)
@@ -2522,22 +2545,30 @@ const BUILDS=[
 	["Мобильная группа","Разведка и основные танки",[1,10,13,0,5]],
 	["Долгая оборона","Ремонт по центру, броня по флангам",[4,7,16,9,12]],
 	["Общевойсковой взвод","Школа СССР / РФ и разные роли",[0,1,2,3,4,5]]]
-const LESSONS=[
-	["Первый приказ","Купите Т-55, затем отправьте машину из резерва в первый ряд."],
-	["Усиление взвода","Купите третью БМП-1. Три одинаковые машины объединятся в одну."],
-	["Броневой кулак","Добавьте к Т-55 другую модель той же школы для бонуса прочности."],
-	["Последний рубеж","Поставьте тяжёлую машину перед ИСУ-152, чтобы прикрыть её."],
-	["Военная экономика","Сохраните 8 монет для процента, затем потратьте 3 монеты на опыт."]]
 var drill={}
 var drill_stage=0
 var section=0
 var lesson=0
 var feedback=""
 var tank_idx=0
-var paint_angle=0.0
-var next_voice_check=0
-var voice_id=""
+var paint_angle=PI/2
+var radio=AudioStreamPlayer.new()
+var radio_next={}
 var last_call=0
+var friendly_losses=0
+const CALLS={
+	"start":[preload("res://assets/crew/start0.ogg"),preload("res://assets/crew/start1.ogg"),preload("res://assets/crew/start2.ogg")],
+	"check":[preload("res://assets/crew/check0.ogg"),preload("res://assets/crew/check1.ogg")],
+	"lost":[preload("res://assets/crew/lost0.ogg"),preload("res://assets/crew/lost1.ogg")],
+	"kill":[preload("res://assets/crew/kill0.ogg"),preload("res://assets/crew/kill1.ogg"),preload("res://assets/crew/kill2.ogg")],
+	"buy":[preload("res://assets/crew/buy0.ogg"),preload("res://assets/crew/buy1.ogg")],
+	"merge":[preload("res://assets/crew/merge0.ogg"),preload("res://assets/crew/merge1.ogg")],
+	"critical":[preload("res://assets/crew/critical0.ogg")],
+	"win":[preload("res://assets/crew/win0.ogg"),preload("res://assets/crew/win1.ogg")],
+	"defeat":[preload("res://assets/crew/defeat0.ogg")],
+	"course":[preload("res://assets/crew/course0.ogg")],
+	"finish":[preload("res://assets/crew/finish0.ogg")],
+}
 var crew_state=""
 var last_roster=""
 var last_kills=0
@@ -2546,7 +2577,10 @@ var last_help=0
 func dispatch_career(key,k):
 	match key:
 		"career_tab":
-			if panel!="career": tank_idx=career.d.favorite
+			if panel!="career":
+				tank_idx=career.d.favorite
+				preview_rank=1
+				paint_angle=PI/2
 			section=k
 			career.reset_periods()
 			show_panel("career")
@@ -2555,21 +2589,32 @@ func dispatch_career(key,k):
 			begin_drill(0)
 			show_panel("course")
 		"career_answer": practice(k)
+		"career_skip":
+			profile.taught=true
+			profile.save()
+			close()
 		"career_order":
 			if online_active:
 				if online_can_edit() and k in choices: net.action("doctrine",{"slot":k})
 			else: select_order(k)
 		"career_option":
 			career.d[k]=not career.d[k]
-			if k=="voice" and not career.d.voice and voice_id!="": DisplayServer.tts_stop()
+			if k=="voice":
+				if career.d.voice: crew_line("check")
+				else: radio.stop()
+		"career_check":
+			career.d.voice=true
+			crew_line("check")
 		"career_build": career.d.build=k if career.d.build!=k else -1
-		"career_tank":
-			tank_idx=posmod(tank_idx+k,18)
+		"career_rank": preview_rank=k
+		"career_select":
+			tank_idx=k
 			career.d.favorite=tank_idx
 		"career_rotate": paint_angle+=PI/2
 		"career_paint":
 			var m=career.model(tank_idx)
 			var options=career.paints(tank_idx)
+			if options.size()==1: notice("Первый окрас — за курс молодого бойца")
 			m.paint=options[(options.find(m.paint)+1)%options.size()]
 		"career_pin":
 			if k in career.d.pins: career.d.pins.erase(k)
@@ -2579,6 +2624,9 @@ func dispatch_career(key,k):
 	career.save()
 
 func draw_extension():
+	if panel=="career" and section==0:
+		draw_hangar()
+		return
 	var x=-240
 	rect(x,122,1056,640,P,L,9)
 	if panel=="report":
@@ -2599,38 +2647,12 @@ func draw_extension():
 		txt("Уже действуют  ·  "+order_names(),x+28,682,1000,18,D)
 		return
 	if panel=="course":
-		wide_header(x,122,1056,"Курс молодого бойца","Тренажёр решений   /   Можно закрыть в любой момент","school")
-		if lesson==5:
-			icon("trophy",232,266,112,G)
-			txt("Медаль «Курсант» и учебный камуфляж открыты",x+36,432,984,24,T)
-			btn(88,536,400,66,"Перейти в ангар","career_tab",0,true)
-			return
-		var q=LESSONS[lesson]
-		txt("%d / 5     %s"%[lesson+1,q[0]],x+38,248,980,24,G,0,true)
-		txt(q[1],x+38,296,980,18,W,0)
-		for n in 3:
-			var cell=[2,7,15][n]
-			var xx=x+42+n*330
-			rect(xx,337,310,138,BG,L)
-			txt(["Передовая","Вторая линия","Резерв"][n],xx,360,310,16,D)
-			var u=drill.slots[cell]
-			if u:
-				Arena.tank(canvas,u.i,Vector2(xx+155,411),60,.14)
-				txt(C.roster[u.i].name+"  "+"★".repeat(u.star),xx,454,310,16,G)
-		var actions=[["Купить Т-55"],["Купить БМП-1","Купить M48"],["Т-55","БМП-1","M48"],["M113","Т-72","БМП-1"],["Купить опыт","Завершить раунд"]][lesson]
-		if drill_stage==1: actions=["На передовую"] if lesson==0 else ["Купить 2 опыта за 3 монеты"]
-		if drill_stage==2: actions=["Далее" if lesson<4 else "Получить награду"]
-		var width=982.0/actions.size()
-		for n in actions.size(): btn(x+40+n*width,496,width-10,56,actions[n],"career_answer",n,n==0 and actions.size()==1,"",18)
-		txt("Монеты %d    /    Уровень %d    /    Опыт %d"%[drill.coins,drill.lv,drill.xp],x+36,581,984,16,G)
-		txt(feedback,x+36,620,984,17,T)
-		btn(113,657,350,54,"Пропустить","close")
+		draw_course()
 		return
 	wide_header(x,122,1056,career.rank_name(),"Опыт %d   /   Раундов %d   /   Прогресс на этом устройстве"%[career.d.xp,career.d.rounds],"insignia")
 	for n in 5:
 		btn(x+20+n*204,216,198,50,["Ангар","Медали","Задания","Сборки","Сезон"][n],"career_tab",n,section==n,"",17)
 	match section:
-		0: draw_hangar()
 		1:
 			txt("Нажмите на полученную медаль, чтобы закрепить её в профиле  ·  до трёх",x+27,296,1000,16,D,0)
 			for j in career.MEDALS.size():
@@ -2680,24 +2702,85 @@ func draw_extension():
 func order_names():
 	return "  ·  ".join(orders[0].map(func(id):return Doctrine.ITEMS[id][0])) if orders[0].size() else "нет"
 
+var preview_rank=1
+func hangar_bay(area):
+	# Floodlit maintenance bay with floor markings and recessed overhead doors.
+	var x=area.position.x
+	var y=area.position.y
+	var w=area.size.x
+	var floor_y=area.end.y-86
+	rect(x,y,w,area.size.y,Color("121b21"),L,5)
+	for j in 16:
+		canvas.draw_line(Vector2(x+6,y+9+j*13),Vector2(x+w-6,y+9+j*13),Color("202e35"),2)
+	for j in 5:
+		var col=x+15+j*(w-30)/4.0
+		canvas.draw_rect(Rect2(col-5,y+4,10,floor_y-y),Color("0f181e"))
+		canvas.draw_rect(Rect2(col-3,y+4,2,floor_y-y),Color("445057"))
+		if j%2:
+			var points=PackedVector2Array([Vector2(col-44,y+9),Vector2(col+44,y+9),Vector2(col+140,floor_y+26),Vector2(col-140,floor_y+26)])
+			canvas.draw_colored_polygon(points,Color("98cdf209"))
+			canvas.draw_texture_rect(glow,Rect2(col-138,y-4,276,175),false,Color("b6eaff36"))
+			canvas.draw_rect(Rect2(col-42,y+9,84,3),Color("cff4ff"))
+	canvas.draw_rect(Rect2(x+1,floor_y,w-2,85),Color("2b363b"))
+	for j in 4:
+		canvas.draw_line(Vector2(x+1,floor_y+j*j*8),Vector2(x+w-1,floor_y+j*j*8),Color("1a262b"),2)
+	for j in range(-3,4):
+		canvas.draw_line(Vector2(x+w*.5+j*61,floor_y),Vector2(x+w*.5+j*105,area.end.y-1),Color("172126"),1.5)
+	for j in 20:
+		var start=Vector2(x+14+j*(w-25)/20.0,area.end.y-12)
+		canvas.draw_line(start,start+Vector2(10,-6),Color("b99150"),4)
+	canvas.draw_texture_rect(glow,Rect2(x+40,floor_y-65,w-80,136),false,Color("080d12cc"))
+
 func draw_hangar():
 	var m=career.model(tank_idx)
+	var d=C.roster[tank_idx]
 	var lv=career.level(tank_idx)
-	rect(-217,287,468,444,BG,L)
-	txt("%02d / 18    %s"%[tank_idx+1,C.roster[tank_idx].name],-211,332,456,25,G,1,true)
-	draw_armour(tank_idx,Vector2(17,492),216,paint_angle,1,0)
-	hot(-210,360,450,256,"career_rotate")
-	btn(-202,636,70,62,"‹","career_tank",-1)
-	btn(-122,636,278,62,career.PAINT[m.paint],"career_paint",0,false,"refresh")
-	btn(166,636,70,62,"›","career_tank",1)
-	txt("Мастерство  %d / 30"%lv,284,320,490,24,W,0,true)
-	bar(284,352,490,1.0 if lv==30 else (m.xp%50)/50.0,G)
-	for j in 6:
-		var y=396+j*41
-		txt(["Раунды","Победы в раундах","Уничтожено","Урон","Ремонт","Лучший ранг"][j],284,y,305,18,D,0)
-		txt([m.rounds,m.wins,m.kills,m.damage,m.repair,m.max_star][j],593,y,180,19,W,2,true)
-	txt("Отметки  5 / 15 / 25     ·     Окраска  10 / 30",284,652,500,16,T,0)
-	txt("Коснитесь машины для поворота",284,698,500,16,D,0)
+	var x=-245.0
+	var y=119.0
+	rect(x,y,1066,646,Color("10181d"),L,8)
+	icon("insignia",x+16,130,36,G)
+	txt("АНГАР",x+62,148,146,23,W,0,true)
+	for j in 4:
+		btn(x+206+j*151,128,142,41,["Медали","Задания","Сборки","Сезон"][j],"career_tab",j+1,false,"",16)
+	btn(574,128,168,41,"Проверка связи","career_check",0,false,"headphones",14)
+	small("close",755,127,"close")
+	hangar_bay(Rect2(-230,183,654,320))
+	icon(d.nation,-210,203,36)
+	txt(d.name,-163,219,284,29,W,0,true)
+	txt(C.ROLES[d.role].name+"   /   "+TIERS[d.cost],-207,259,330,16,G,0,true)
+	for j in 3:
+		btn(200+j*71,202,65,39,"★".repeat(j+1),"career_rank",j+1,preview_rank==j+1,"",16)
+	var side=absf(sin(paint_angle))>.75
+	draw_armour(tank_idx,Vector2(94,369),336 if side else 185,paint_angle,preview_rank,0)
+	hot(-223,278,626,170,"career_rotate")
+	btn(262,444,144,41,"Ракурс","career_rotate",0,false,"refresh",15)
+	rect(438,183,368,320,Color("1c272d"),L,6)
+	txt("МАСТЕРСТВО",457,211,210,16,D,0,true)
+	txt("%d / 30"%lv,666,211,120,21,G,2,true)
+	bar(458,235,328,1.0 if lv==30 else (m.xp%50)/50.0,G)
+	txt("Максимальный уровень" if lv==30 else "До уровня %d ещё %d опыта"%[lv+1,50-m.xp%50],458,259,325,14,D,0)
+	for j in 4:
+		var xx=457+j%2*171
+		var yy=300+j/2*60
+		txt(["Раунды","Победы","Уничтожено","Ремонт"][j],xx,yy,150,14,D,0)
+		txt(str([m.rounds,m.wins,m.kills,m.repair][j]),xx,yy+24,150,21,W,0,true)
+	txt("Урон  %d    /    Лучший ранг  %d"%[m.damage,m.max_star],457,414,326,15,A,0)
+	btn(455,439,334,49,"Окрас  ·  "+career.PAINT[m.paint],"career_paint",0,false,"refresh",17)
+	for j in 3:
+		var nation=["ru","us","cn"][j]
+		btn(-230+j*189,519,180,47,C.NATIONS[nation].name,"career_select",j*6,tank_idx/6==j,nation,17)
+	txt("Просмотр ранга не меняет характеристики в бою",346,543,452,15,D,2)
+	for n in 6:
+		var idx=tank_idx/6*6+n
+		var xx=-230+n*174
+		var chosen=idx==tank_idx
+		rect(xx,580,166,166,Color("373124") if chosen else Color("1e2a30"),G if chosen else L,6)
+		if chosen: canvas.draw_rect(Rect2(xx+3,581,160,3),G)
+		Syn.draw_symbol(canvas,C.roster[idx].role,xx+9,591,22,A)
+		txt("Ур. "+str(career.level(idx)),xx+56,601,97,15,G if chosen else D,2,true)
+		draw_armour(idx,Vector2(xx+83,656),113,PI/2,1,0)
+		txt(C.roster[idx].name,xx+5,722,156,18,W,1,true)
+		hot(xx,580,166,166,"career_select",idx)
 
 func draw_report():
 	wide_header(-240,122,1056,"Отчёт   /   Раунд %d"%career.number,"Лучшая машина взвода — "+career.best+"   ·   Вклад в урон, защиту, ремонт и уничтожения","trophy")
@@ -2763,7 +2846,7 @@ func draw_prediction():
 func draw_armour(i,pos,size,angle,rank,seat):
 	var tint=Color.WHITE
 	var marks=0
-	if seat!=0 and online_active and players[seat].get("styles",[]).size()==18:
+	if seat>0 and online_active and players[seat].get("styles",[]).size()==18:
 		var code=clampi(int(players[seat].styles[i]),0,19)
 		tint=career.COLORS[code/4]
 		marks=code%4
@@ -2772,17 +2855,7 @@ func draw_armour(i,pos,size,angle,rank,seat):
 		tint=career.COLORS[m.paint]
 		var lv=career.level(i)
 		marks=int(lv>=5)+int(lv>=15)+int(lv>=25)
-	Arena.tank(canvas,i,pos,size,angle,tint)
-	canvas.draw_set_transform(pos,angle,Vector2.ONE*size)
-	if rank>=2:
-		for sign_x in [-1,1]:
-			for j in 3:
-				canvas.draw_rect(Rect2(sign_x*.25-.039,-.16+j*.115,.078,.094),Color("899597") if rank==2 else G)
-	if rank==3:
-		canvas.draw_polyline(PackedVector2Array([Vector2(-.13,.09),Vector2(0,.16),Vector2(.13,.09)]),G,.034,true)
-	for j in marks:
-		canvas.draw_rect(Rect2(-.045,-.36+j*.05,.09,.028),W)
-	canvas.draw_set_transform(Vector2.ZERO)
+	Arena.tank(canvas,i,pos,size,angle,tint,true,rank,marks)
 
 func draw_damage(pos,size,hp):
 	if hp>37: return
@@ -2795,30 +2868,41 @@ func draw_damage(pos,size,hp):
 		if hp<=12: Visuals.effect(canvas,1,p,size*(.31 if hp else .74),.78)
 	if hp==0: canvas.draw_circle(pos,size*.24,Color("100f11a0"))
 
-func crew_line(text):
-	if not profile.sound or not career.d.voice or not active or Time.get_ticks_msec()<last_call: return
-	if voice_id=="" and Time.get_ticks_msec()>=next_voice_check and DisplayServer.has_feature(DisplayServer.FEATURE_TEXT_TO_SPEECH):
-		next_voice_check=Time.get_ticks_msec()+10000
-		var voices=DisplayServer.tts_get_voices_for_language("ru")
-		if voices.size(): voice_id=voices[0]
-	if voice_id!="":
-		DisplayServer.tts_speak(text,voice_id,78,.94,1.04,0,true)
-		last_call=Time.get_ticks_msec()+4200
+func crew_line(event):
+	if not career.d.voice or not active: return
+	var now=Time.get_ticks_msec()
+	if event not in ["check","merge","critical","win","defeat","finish","course"] and (radio.playing or now<last_call): return
+	var clips=CALLS[event]
+	var n=radio_next.get(event,0)
+	radio_next[event]=(n+1)%clips.size()
+	radio.stream=clips[n]
+	radio.volume_db=-2.0
+	radio.pitch_scale=.94
+	radio.play()
+	last_call=now+int(radio.stream.get_length()*1000)+900
 
 func crew_update():
-	if not active or mode=="menu" or players.is_empty(): return
+	if mode=="menu":
+		if crew_state!="": radio.stop()
+		crew_state=""
+		return
+	if not active or players.is_empty(): return
 	var stamp="%s/%d"%[mode,turn]
 	var p=players[0]
 	if crew_state!=stamp:
 		crew_state=stamp
 		last_roster=""
 		last_kills=0
-		if mode=="battle": crew_line("Есть контакт!" if turn%2 else "Противник обнаружен!")
-		elif mode=="end": crew_line("Победа! Задача выполнена." if p.hp>0 else "Штаб потерян.")
-		elif mode=="prep" and p.hp<=12: crew_line("Командир, штаб под угрозой!")
-	if mode=="battle" and view==0 and fields.size() and not fields[0] is Dictionary:
+		friendly_losses=0
+		if mode=="battle" and not (online_active and online_bye) and p.hp>0: crew_line("start")
+		elif mode=="end": crew_line("win" if p.hp>0 else "defeat")
+		elif mode=="prep" and p.hp>0 and p.hp<=12: crew_line("critical")
+	if mode=="battle" and p.hp>0 and view==0 and not (online_active and online_bye) and fields.size() and not fields[0] is Dictionary:
 		var losses=fields[0].units.filter(func(u):return u.hp<=0 and not u.aux and u.side==1).size()
-		if losses>last_kills: crew_line("Цель уничтожена!" if losses%2 else "Есть попадание!")
+		var ours=fields[0].units.filter(func(u):return u.hp<=0 and not u.aux and u.side==0).size()
+		if losses>last_kills: crew_line("kill")
+		elif ours>friendly_losses: crew_line("lost")
+		friendly_losses=ours
 		last_kills=losses
 	if mode!="prep" or panel!="" or tutorial or view or p.hp<=0: return
 	var value=0
@@ -2830,7 +2914,7 @@ func crew_update():
 	var stamp_roster="%d/%d"%[value,amount]
 	if stamp_roster!=last_roster and last_roster!="":
 		var prev=last_roster.split("/")
-		if value>int(prev[0]): crew_line("Модернизация завершена!" if amount<=int(prev[1]) else "Машина готова к бою!")
+		if value>int(prev[0]): crew_line("merge" if amount<=int(prev[1]) else "buy")
 	last_roster=stamp_roster
 	if not career.d.tips or msg!="" or Time.get_ticks_msec()<last_help: return
 	last_help=Time.get_ticks_msec()+750
@@ -2847,69 +2931,205 @@ func crew_update():
 		notice(tips[n])
 		break
 
-# The course operates on a scratch board, never touching a saved game or its pool.
+# Isolated course. Uses real shop merging, XP, synergy thresholds and battle simulation.
+const TRAINING=[
+	["Разверните взвод","Купите Т-55 внизу. Он появится в резерве.","Выставьте Т-55 на подсвеченную клетку. Перетащите его или нажмите на клетку."],
+	["Усильте Т-55","Купите ещё два Т-55. Три одинаковые машины объединятся прямо на поле.","Осталась одна копия. После покупки сравните броню и звёзды на башне."],
+	["Соберите синергию","Купите БМП-1. Она одной школы с Т-55.","Выставьте БМП-1 на фланг. Две разные модели СССР / РФ получат +18% прочности."],
+	["Расширьте взвод","Оставьте восемь монет до конца раунда. За них начисляется одна дополнительная монета.","Получили 5 монет, ещё 1 за запас и 1 опыт. Купите 2 опыта, чтобы открыть третье место."],
+	["Прикройте отряд","Купите тяжёлый Т-72. Поставим его перед Т-55, чтобы принять первый удар.","Перенесите Т-72 в передний ряд. В бою он сможет включить щит."]]
+const PROOF=["Т-55 на поле. Из резерва машины не стреляют.","Второй ранг! Урон и прочность выросли на 65%.","Бонус школы активен. Копии одной модели не считаются.","Теперь в строю может быть три машины.","Взвод готов. Наблюдайте за работой щита и огнём второй линии."]
+var exercise=null
+var training_time=0.0
+var course_pointer=Vector2.ZERO
+var carrying=false
+
 func begin_drill(index):
 	lesson=index
 	drill_stage=0
 	feedback=""
-	if lesson==5:
-		career.grant(0)
-		profile.taught=true
-		profile.save()
-		return
-	drill={"coins":10,"lv":2,"xp":0,"slots":[]}
-	drill.slots.resize(23)
-	if lesson==1:
-		drill.slots[2]={"i":1,"star":1}
-		drill.slots[15]={"i":1,"star":1}
-	if lesson==2: drill.slots[2]={"i":0,"star":1}
-	if lesson==3: drill.slots[7]={"i":2,"star":1}
+	carrying=false
+	if index==0:
+		exercise=null
+		drill={"coins":12,"lv":2,"xp":0,"slots":[],"stock":[0,0,0,1,3]}
+		drill.slots.resize(23)
+		crew_line("course")
 
-func practice(k):
-	if lesson>=5: return
+func drill_target():
+	return [7,-1,3,-1,2][lesson]
+
+func course_box(k):
+	return Rect2(-209+(k%5)*124,399+(k/5)*72,119,67)
+
+func course_point(p):
+	return Vector2(-149.5+p.x*124,216.5+p.y*72)
+
+func practice(action):
+	if lesson>=5 or exercise!=null: return
 	if drill_stage==2:
-		begin_drill(lesson+1)
+		if action!="next": return
+		if lesson<4:
+			begin_drill(lesson+1)
+		else:
+			exercise=Fight.new()
+			exercise.add_side(drill.slots,0)
+			exercise.add_side([null,{"i":6,"star":1},null,{"i":6,"star":1}],1)
+			training_time=0.0
+			crew_line("start")
 		return
-	match lesson:
-		0:
-			if drill_stage==0:
-				buy(drill,0)
-				drill_stage=1
-				feedback="Машина куплена. Из резерва она не стреляет."
-				return
-			drill.slots[2]=drill.slots[15]
-			drill.slots[15]=null
-			feedback="Теперь Т-55 будет участвовать в бою."
-		1:
-			if k!=0:
-				feedback="Для объединения нужна та же модель и тот же ранг."
-				return
-			buy(drill,1)
-			feedback="БМП-1 достигла второго ранга."
-		2:
-			drill.slots[7]={"i":[0,1,6][k],"star":1}
-			if not Syn.entries(drill.slots).any(func(e):return e.id=="ru" and e.level>0):
-				feedback="Нужны разные модели СССР / РФ. Попробуйте ещё раз."
-				return
-			feedback="Бонус СССР / РФ действует на обе машины."
-		3:
-			var i=[7,3,1][k]
-			drill.slots[2]={"i":i,"star":1}
-			if C.roster[i].role!="heavy":
-				feedback="Выберите Т-72. Его щит помогает выдержать первые попадания."
-				return
-			feedback="Т-72 принимает первый удар, а ИСУ-152 ведёт огонь из тыла."
-		4:
-			if drill_stage==0:
-				if k==0:
-					feedback="Останется 7 монет, процент сгорит. Сначала завершите раунд."
-					return
-				drill.coins+=5+mini(3,drill.coins/8)
-				xp(drill,1)
-				drill_stage=1
-				feedback="Доход +5, за накопления +1. Теперь купите опыт."
-				return
+	if lesson==3:
+		if action=="save" and drill_stage==0:
+			drill.coins+=5+mini(3,drill.coins/8)
+			xp(drill,1)
+			drill_stage=1
+		elif action=="xp" and drill_stage==1:
 			drill.coins-=3
 			xp(drill,2)
-			feedback="На третьем уровне можно выставить три машины."
-	drill_stage=2
+			drill_stage=2
+		return
+	if action is String and action.begins_with("buy"):
+		var idx=int(action.substr(3))
+		if idx<0 or idx>=5 or drill.stock[idx]<0 or drill.slots[15] and lesson!=1: return
+		var model=drill.stock[idx]
+		if model!=[0,0,1,-1,3][lesson]:
+			feedback="Нужна другая модель. Ищите золотую рамку."
+			return
+		if not buy(drill,model): return
+		feedback=""
+		drill.stock[idx]=-1
+		drill_stage=1
+		if lesson==1 and drill.slots[7].star==2:
+			drill_stage=2
+			crew_line("merge")
+		else: crew_line("buy")
+	elif action is int and drill.slots[15] and lesson!=1:
+		if action!=drill_target():
+			feedback="Нужна клетка с золотой рамкой."
+			return
+		drill.slots[action]=drill.slots[15]
+		drill.slots[15]=null
+		drill_stage=2
+		feedback=""
+
+func update_course(dt):
+	if panel!="course" or not active or exercise==null or lesson>=5: return
+	training_time+=minf(.15,dt)*1.65
+	exercise.age_fx(dt*1.65)
+	while training_time>=.1 and exercise.result==null:
+		training_time-=.1
+		exercise.step()
+		exercise.capture()
+		if exercise.shots.size() and not fx.playing: play_fx(preload("res://assets/audio/cannon.wav"))
+	if exercise.result!=null and training_time>.95:
+		if exercise.result>0:
+			lesson=5
+			profile.taught=true
+			profile.save()
+			career.grant(0)
+			career.save()
+			crew_line("finish")
+		else:
+			exercise=null
+			feedback="Повторите бой. Расстановка сохранена."
+	modal.queue_redraw()
+
+func draw_course():
+	rect(-245,119,1066,646,BG,L)
+	icon("school",-222,135,38,G)
+	txt("Курс молодого бойца",-170,153,480,25,W,0,true)
+	if lesson==5:
+		small("close",750,133,"close")
+		icon("trophy",238,222,100,G)
+		txt("Зачёт, командир!",-205,377,986,34,W,1,true)
+		txt("Открыты медаль «Курсант» и учебный камуфляж для всей техники.",-205,437,986,19,T)
+		draw_armour(0,Vector2(288,537),134,PI/2,2,0)
+		btn(-79,650,350,64,"Открыть ангар","career_tab",0,false,"box",19)
+		btn(297,650,350,64,"В главное меню","close",0,true,"arrow",19)
+		return
+	btn(624,131,175,44,"Пропустить","career_skip")
+	btn(415,131,195,44,"Экипаж   "+("Вкл" if career.d.voice else "Выкл"),"career_option","voice",false,"headphones",15)
+	var zone=Rect2(-214,182,625,435)
+	var tex=Arena.WINTER if holiday.enabled else Arena.SUMMER
+	canvas.draw_texture_rect_region(tex,zone,Visuals.cover(tex,zone),Color(.72,.75,.77))
+	canvas.draw_rect(zone,Color("101a2844"))
+	var target=drill_target()
+	var pending=drill.slots[15]!=null and lesson!=1
+	for n in 30:
+		var k=n-15
+		var tile=Rect2(-209+(n%5)*124,183+(n/5)*72,119,67)
+		var enemy=n<15
+		var aim=pending and k==target
+		canvas.draw_rect(tile,Color(G,.35) if aim else Color(R if enemy else T,.09))
+		canvas.draw_rect(tile,G if aim else Color(W,.26),false,3 if aim else 1)
+		if exercise!=null: continue
+		if enemy:
+			if n in [11,13]: draw_armour(6,tile.get_center(),61,PI,1,-1)
+			continue
+		var u=drill.slots[k]
+		if u:
+			draw_armour(u.i,tile.get_center(),59,0,u.star,0)
+			stars(u.star,tile.end.x-14,tile.position.y+13)
+		elif pending:
+			if aim: txt("СЮДА",tile.position.x,tile.get_center().y,119,17,G,1,true)
+			hot(tile.position.x,tile.position.y,119,67,"career_answer",k)
+	if exercise!=null:
+		renderer.bind(canvas,glow)
+		for u in exercise.units:
+			var at=course_point(u.p)
+			if u.hp<=0:
+				Visuals.effect(canvas,2,at,68,.72)
+				continue
+			draw_armour(u.i,at,58,u.angle,u.star,0 if not u.side else -1)
+			bar(at.x-28,at.y-31,56,u.hp/u.maxhp,T if not u.side else R)
+			if u.shield>0: canvas.draw_arc(at,31,0,TAU,24,A,2)
+		for e in exercise.traces:
+			if e.has("flight"): renderer.shell(course_point(e.from),course_point(e.to),e.age/e.flight,e.arc)
+	var step=TRAINING[lesson]
+	var done=drill_stage==2
+	var bx=438
+	for j in 5: rect(bx+j*73,201,65,5,T if j<lesson else (G if j==lesson else L),Z,2)
+	txt("ЗАДАНИЕ %d / 5"%[lesson+1],bx,239,346,15,G,0,true)
+	txt("Учебный бой" if exercise else step[0],bx,274,358,24,W,0,true)
+	lines(PROOF[lesson] if done else step[drill_stage+1],bx,317,348,17)
+	if feedback!="": lines(feedback,bx,427,352,15)
+	elif not exercise:
+		var preview=[0,0,1,1,3][lesson]
+		var desc=C.roster[preview]
+		if lesson!=3:
+			rect(bx,412,353,66,Color("1e292e"),L)
+			draw_armour(preview,Vector2(bx+54,444),72,PI/2,2 if lesson==1 and done else 1,0)
+			txt(desc.name,bx+112,432,213,18,W,0,true)
+			txt(C.ROLES[desc.role].name,bx+112,457,215,15,D,0)
+		else:
+			txt("8 монет   +1      16   +2      24   +3",bx,446,350,17,G)
+	if lesson>=2 and Syn.entries(drill.slots).any(func(e):return e.id=="ru" and e.level>0):
+		txt("СССР / РФ    +18% прочности",bx,495,350,17,T,0,true)
+	icon("coin",bx,525,24,G)
+	txt("%d     Взвод %d/%d    Опыт %d/%d"%[drill.coins,count_field(drill),drill.lv,drill.xp,C.XP_REQ[str(drill.lv)]],bx+32,537,319,17,W,0,true)
+	txt("МАГАЗИН",-210,645,165,14,D,0,true)
+	txt("РЕЗЕРВ",295,645,118,14,D)
+	for j in 5:
+		var i=drill.stock[j]
+		var xx=-210+j*98
+		var lit=i>=0 and not done and not pending and i==[0,0,1,-1,3][lesson]
+		rect(xx,661,91,87,P,G if lit else L,6)
+		if i<0:
+			icon("check",xx+30,687,30,T)
+			continue
+		Arena.tank(canvas,i,Vector2(xx+39,695),48,.18)
+		txt(C.roster[i].name,xx,733,90,14,W)
+		txt(str(C.roster[i].cost),xx+65,677,24,15,G)
+		if not done and not pending: hot(xx,661,91,87,"career_answer","buy"+str(j))
+	rect(294,661,116,87,P,G if pending else L,6)
+	if drill.slots[15]:
+		if not carrying: draw_armour(drill.slots[15].i,Vector2(352,704),65,0,1,0)
+		if pending: hot(294,661,116,87,"career_carry")
+	if exercise:
+		txt("Идёт бой",bx,690,354,22,T)
+	elif done:
+		btn(bx,652,354,83,"В бой" if lesson==4 else "Далее","career_answer","next",true,"arrow",22)
+	elif lesson==3:
+		btn(bx,652,354,83,"Завершить раунд" if not drill_stage else "Купить опыт   ·   3","career_answer","save" if not drill_stage else "xp",true,"coin",19)
+	else:
+		txt("Поставьте машину на поле" if pending else "Выберите машину в магазине",bx,690,354,17,G)
+	if carrying and pending: draw_armour(drill.slots[15].i,course_pointer,79,.12,1,0)

@@ -8,13 +8,28 @@ func run():
 	g.name_edit.text="Кадет"
 	g.act("nickname",0)
 	g.act("welcome_skip",0)
+	await process_frame
+	assert(not g.buttons.any(func(b):return b[1]=="teach"))
+	assert(g.buttons.any(func(b):return b[1]=="career_course"))
+	g.act("career_check",0)
+	assert(g.radio.playing and g.radio.stream.get_length()>0)
+	g.act("career_option","voice")
+	assert(not g.radio.playing)
 	g.act("career_course",0)
+	var steps=[["buy1",7],["buy2","buy0"],["buy3",3],["save","xp"],["buy4",2]]
 	for j in 5:
-		await process_frame
-		g.act("career_answer",[0,0,1,1,1][j])
-		if g.drill_stage==1: g.act("career_answer",0)
+		for action in steps[j]:
+			await process_frame
+			assert(g.buttons.any(func(b):return b[1]=="career_answer" and b[2]==action))
+			g.act("career_answer",action)
 		assert(g.drill_stage==2)
-		g.act("career_answer",0)
+		g.act("career_answer","next")
+	assert(g.drill.slots[7].star==2 and g.drill.lv==3 and g.drill.coins==8)
+	for i in 350:
+		g.update_course(.1)
+		if i%15==0: await process_frame
+		if g.lesson==5: break
+	assert(g.lesson==5 and g.exercise.result>0)
 	assert(0 in g.career.d.medals)
 	for tab in 5:
 		g.act("career_tab",tab)
