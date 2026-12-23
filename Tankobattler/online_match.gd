@@ -211,7 +211,11 @@ func online_join():
 		online_open_rank()
 		return
 	if not online_named() or online_busy: return
-	if net.join_queue():
+	var styles=[]
+	for i in 18:
+		var lv=career.level(i)
+		styles.append(career.model(i).paint*4+int(lv>=5)+int(lv>=15)+int(lv>=25))
+	if net.join_queue(styles):
 		online_found=1
 		online_deadline=Time.get_ticks_msec()+30000
 		online_status=""
@@ -365,7 +369,11 @@ func _online_state(state):
 	var new_round=first or previous_turn!=int(state.round)
 	var mode_changed=first or previous_phase!=state.phase
 	online_active=true
+	if first: career.clear_report()
 	online_id=state.id
+	trial=false
+	choices=state.get("choices",[]).map(func(n):return int(n))
+	orders=[state.get("orders",[]).map(func(n):return int(n)),[],[],[]]
 	tutorial=false
 	ranked=true
 	rival=null
@@ -478,12 +486,14 @@ func _online_state(state):
 		var own=players[0]
 		var delta=0
 		var participated=false
-		if state.results is Dictionary:
+		if state.results is Dictionary and int(state.results.get("round",turn))==turn:
 			for i in state.results.pairs.size():
 				var raw=state.results.pairs[i]
 				if _contains_seat(raw,state.me):
 					delta=int(state.results.deltas[i])*(1 if int(raw[0])==int(state.me) else -1)
 					participated=true
+					if state.get("report") is Array:
+						career.record(state.report,int(raw[1])==int(state.me),turn,delta,own.hp,mode=="end" and own.hp>0,online_id+"/"+str(turn))
 		last_damage=delta
 		var interest=mini(3,maxi(0,own.coins-own.income)/8) if own.income>0 else 0
 		report=[own.income,interest,maxi(0,own.income-5-interest),own.xpGain]
@@ -494,6 +504,8 @@ func _online_state(state):
 			finish_text="Место %d из 4"%online_place
 		# Keep the battle timer display valid even after reconnecting straight to results.
 		view=clampi(view,0,pairs.size()-1)
+	if mode=="prep" and panel=="" and not choices.is_empty() and not players[0].ready: panel="orders"
+	if panel=="orders" and choices.is_empty(): panel=""
 	# Keep the decision modal across round transitions; only show elimination
 	# once, even if another pair is still fighting or the player reconnects.
 	if not online_leave_pending.is_empty():

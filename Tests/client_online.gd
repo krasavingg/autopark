@@ -99,6 +99,7 @@ func run():
 	for g in games:
 		if not check(g.finish_text in ["Победа","Поражение","Ничья"],"participant result, not a bye"):return
 		if not check(g.report.size()==4 and g.players[0].coins>=0,"server result applied"):return
+		if not check(g.career.number==1 and g.career.rows.size()==2 and g.career.d.rounds==1,"personal report and progress"):return
 	print("PASS: first launch, four native scenes, real room, purchase, move, ready, battle, watch, lifecycle, reconnect, round result")
 	for g in games:
 		g.net.disconnect_session()

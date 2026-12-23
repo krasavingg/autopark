@@ -118,7 +118,10 @@ export class Lobby {
           if(!profile||this.peers.get(id)!==peer||peer.ws.readyState!==WebSocket.OPEN||generation!==peer.joinGeneration)return;
           if(!nickname(profile.name)){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
           this.memberships.delete(id);peer.watch=undefined;peer.profile=profile;
-          this.queue.join({...profile,bot:false},Date.now());this.sync(peer);
+          // Cosmetic only. Fixed model order, no user-supplied combat attributes.
+          const styles=Array.isArray(msg.styles)&&msg.styles.length===18
+            ? msg.styles.map((v:unknown)=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<20?v:0):undefined;
+          this.queue.join({...profile,bot:false,styles},Date.now());this.sync(peer);
           this.tick(Date.now());
         }finally{peer.loading=false;}
         return;

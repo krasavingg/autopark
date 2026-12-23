@@ -1,7 +1,7 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {Battle} from './battle';
 import {C, Card, COPIES, RNG, RULES_VERSION, SHOP_ODDS, Slot, STAR, XP_REQ, clamp} from './catalog';
-export interface Identity {id:string;name:string;rating:number;bot:boolean}
+export interface Identity {id:string;name:string;rating:number;bot:boolean;styles?:number[]}
 export interface Player extends Identity {
   hp:number;coins:number;lv:number;xp:number;slots:Slot[];shop:number[];frozen:boolean;streak:number;ready:boolean;revision:number;
   eliminatedRound:number|null;eliminationOrder:number;income:number;xpGain:number;roundDamage:number;
@@ -27,12 +27,21 @@ export function botsFor(players:Identity[]):Identity[]{
 }
 export class Match {
   readonly id=randomUUID();readonly createdAt:number;readonly players:Player[];
+  // One shuffled deck for all seats, isolated from the economy and combat RNG.
+  private deck=Array.from({length:9},(_,i)=>i);
+  private orders:number[][]=[[],[],[],[]];
+  private offers:number[][]=[[],[],[],[]];
   private rng:RNG;turn=1;phase:Phase='prep';deadline=0;
   pairs:Pair[]=[];battles:Battle[]=[];strikeUntil:number[]=[];bye:number[]=[];
   private scouting:Slot[][]=[];private lastStep=0;private endAt=0;private eliminationSeq=0;
   lastResult:{round:number;pairs:Pair[];deltas:number[]} | null=null;
   constructor(identities:Identity[],now:number,seed=randomBytes(4).readUInt32LE()){
     if(identities.length!==4||new Set(identities.map(x=>x.id)).size!==4)throw Error('Four distinct seats required');
+    const draft=new RNG(seed^0x1588);
+    for(let i=8;i>0;i--){
+      const j=draft.int(i+1);
+      [this.deck[i],this.deck[j]]=[this.deck[j],this.deck[i]];
+    }
     this.createdAt=now;this.rng=new RNG(seed);
     this.players=identities.map(p=>({...p,hp:50,coins:7,lv:2,xp:0,slots:EMPTY(),shop:[],frozen:false,streak:0,ready:false,revision:0,eliminatedRound:null,eliminationOrder:0,income:0,xpGain:0,roundDamage:0}));
     this.prepare(now);
@@ -111,6 +120,8 @@ export class Match {
     this.phase='prep';this.deadline=now+Math.min(60,27+this.turn*3)*1000;
     this.battles=[];this.strikeUntil=[];this.scouting=this.players.map(p=>structuredClone(p.slots));
     for(const p of this.players){p.ready=p.hp<=0;p.revision++;p.roundDamage=0;p.income=0;p.xpGain=0;if(!p.frozen||p.hp<=0)p.shop=[];}
+    const stage=[4,9,15].indexOf(this.turn);
+    this.offers=this.players.map(p=>stage<0||p.hp<=0?[]:this.deck.slice(stage*3,stage*3+3));
     // Rotate shop dealing order so the same player does not always reserve first.
     for(let step=0;step<4;step++){
       const i=(step+this.turn-1)%4,p=this.players[i];
@@ -157,6 +168,13 @@ export class Match {
     if(this.phase!=='prep'||now>=this.deadline||p.hp<=0||p.ready)throw Error('PHASE_LOCKED');
     if(a.turn!==this.turn||a.revision!==p.revision)throw Error('STALE_STATE');
     switch(a.type){
+      case 'doctrine':{
+        const seat=this.players.indexOf(p);
+        if(!validIndex(a.slot,9)||!this.offers[seat].includes(a.slot))throw Error('BAD_SLOT');
+        this.orders[seat].push(a.slot);
+        this.offers[seat]=[];
+        break;
+      }
       case 'buy':if(!validIndex(a.slot,5))throw Error('BAD_SLOT');this.buy(p,a.slot);break;
       case 'sell':if(!validIndex(a.slot,23)||!p.slots[a.slot])throw Error('BAD_SLOT');p.coins+=price(p.slots[a.slot]!);p.slots[a.slot]=null;break;
       case 'move':{
@@ -176,7 +194,17 @@ export class Match {
   private launch(now:number){
     for(const p of this.players){if(p.hp>0&&!p.ready&&fieldCount(p)===0)this.autofill(p);p.ready=true;}
     this.phase='battle';this.deadline=0;this.lastStep=now;
-    this.battles=this.pairs.map(([a,b])=>new Battle(new RNG(this.rng.int(2**32)),this.players[a].slots,this.players[b].slots));
+    // Same default for bots, disconnected players and older APKs.
+    this.offers.forEach((choices,i)=>{
+      if(choices.length&&this.players[i].hp>0)this.orders[i].push(choices[0]);
+    });
+    this.offers=[[],[],[],[]];
+    this.battles=this.pairs.map(([a,b])=>{
+      const fight=new Battle(new RNG(this.rng.int(2**32)),this.players[a].slots,this.players[b].slots);
+      fight.doctrines(0,this.orders[a]);
+      fight.doctrines(1,this.orders[b]);
+      return fight;
+    });
     this.strikeUntil=this.battles.map(()=>0);
   }
   private reward(p:Player,delta:number,bye=false){
@@ -234,12 +262,14 @@ export class Match {
     const selected=validIndex(watch,this.pairs.length)?watch:Math.max(0,ownPair);
     const b=this.battles[selected];
     return {id:this.id,rulesVersion:RULES_VERSION,phase:this.phase,round:this.turn,serverTime:now,deadline:this.deadline,me,bye:this.bye,pairs:this.pairs,
-      players:this.players.map((p,i)=>({id:p.id,name:p.name,bot:p.bot,rating:p.rating,hp:p.hp,lv:p.lv,ready:p.ready,eliminatedRound:p.eliminatedRound,
+      players:this.players.map((p,i)=>({id:p.id,name:p.name,bot:p.bot,rating:p.rating,styles:p.styles,hp:p.hp,lv:p.lv,ready:p.ready,eliminatedRound:p.eliminatedRound,
         slots:i===me? p.slots : this.phase==='prep'?this.scouting[i].slice(0,15):p.slots.slice(0,15),
         ...(i===me?{coins:p.coins,xp:p.xp,shop:p.shop,frozen:p.frozen,revision:p.revision,streak:p.streak,income:p.income,xpGain:p.xpGain,roundDamage:p.roundDamage}:{})})),
+      choices:this.offers[me].slice(),orders:this.orders[me].slice(),
       stock:this.phase==='prep'?this.stock():null,watch:selected,
       battleStatuses:this.battles.map((fight,i)=>({result:fight.result,strikeStartAt:fight.result===null?0:this.strikeUntil[i]-(fight.result===0?0:3150),strikeUntil:this.strikeUntil[i]})),
       battle:b?{...b.snapshot(includeFx),strikeStartAt:b.result===null?0:this.strikeUntil[selected]-(b.result===0?0:3150),strikeUntil:this.strikeUntil[selected],pair:this.pairs[selected]}:null,
+      report:(this.phase==='result'||this.phase==='end')&&this.lastResult?.round===this.turn&&ownPair>=0 ? this.battles[ownPair]?.report():undefined,
       results:this.lastResult,placements:this.phase==='end'?this.placements():null};
   }
   get finishedAt(){return this.endAt;}

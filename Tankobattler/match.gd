@@ -31,6 +31,31 @@ var advances=[]
 var guide=0
 var result_wait=0.0
 var menu_open=false
+const Doctrine=preload("res://doctrines.gd")
+var career=preload("res://career.gd").new()
+var operation=""
+var trial=false
+var orders=[[],[],[],[]]
+var choices=[]
+
+func offer_orders():
+	if not trial or turn not in [4,9,15]: return
+	var pool=range(Doctrine.ITEMS.size())
+	pool.shuffle()
+	choices=pool.filter(func(i):return i not in orders[0]).slice(0,3)
+	panel="orders"
+
+func select_order(i):
+	if not trial or panel!="orders" or i not in choices: return
+	orders[0].append(i)
+	for side in range(1,4):
+		var valid=choices.filter(func(j):return j not in orders[side])
+		orders[side].append(valid.pick_random())
+	choices=[]
+	panel=""
+	save()
+	refresh.emit()
+
 
 func offline():
 	return not ranked and not rival
@@ -136,12 +161,17 @@ signal refresh
 func save():
 	if mode not in ["prep","result"]: return
 	var data={}
-	for key in ["scouting","guide","players","shop","frozen","turn","pairs","clock","history","tutorial","rival","ranked","names","opened","mode","last_damage","report","finish_text"]: data[key]=get(key)
+	for key in ["operation","trial","orders","choices","scouting","guide","players","shop","frozen","turn","pairs","clock","history","tutorial","rival","ranked","names","opened","mode","last_damage","report","finish_text"]: data[key]=get(key)
 	var file=FileAccess.open(SAVE,FileAccess.WRITE)
 	if file: file.store_var(data)
 	latest_save=ceili(clock)
 
 func resume():
+	career.clear_report()
+	trial=false
+	orders=[[],[],[],[]]
+	choices=[]
+	operation=str(Time.get_unix_time_from_system())
 	scouting=[]
 	upgrade_time=[]
 	advances=[]
@@ -161,6 +191,7 @@ func resume():
 	selected=-1
 	view=0
 	panel=""
+	if mode=="prep" and not choices.is_empty(): panel="orders"
 	if mode=="result":
 		panel="result"
 		fields=[]
@@ -173,6 +204,11 @@ func resume():
 	refresh.emit()
 
 func start(teach=false,friend=null,rating=false,local_seats=[]):
+	career.clear_report()
+	operation=str(Time.get_unix_time_from_system())+"-"+str(Time.get_ticks_usec())
+	trial=not teach and not friend and not rating
+	orders=[[],[],[],[]]
+	choices=[]
 	tutorial=teach
 	menu_open=false
 	guide=0
@@ -352,6 +388,7 @@ func prepare():
 		for pair in pairs:
 			if players[pair[0]].hp<=0: pair.reverse()
 	report_upgrades()
+	offer_orders()
 	save()
 	refresh.emit()
 
@@ -388,6 +425,8 @@ func launch(auto=false):
 		var sim=Fight.new()
 		sim.add_side(players[pair[0]].slots,0)
 		sim.add_side(players[pair[1]].slots,1)
+		if trial:
+			for side in 2: Doctrine.apply(sim,side,orders[pair[side]])
 		fields.append(sim)
 		strikes.append(-1.0)
 		strike_delays.append(0.0)
@@ -425,6 +464,7 @@ func finish():
 			profile.save()
 		if FileAccess.file_exists(SAVE): DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
 	last_damage=fields[0].result
+	career.record(fields[0].units,false,turn,last_damage,players[0].hp,won,operation+"/"+str(turn))
 	save()
 	if mode=="end": menu_open=false
 	panel=("local_leave_confirm" if panel=="local_leave_confirm" else "options") if menu_open else "result"

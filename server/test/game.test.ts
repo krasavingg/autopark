@@ -141,3 +141,39 @@ test('a lone human can surrender to bots, and an unobserved bot-only remainder c
   assert.equal(m.phase,'end');assert.equal(m.placements()[0].place,4);
   assert(rate(m.placements())[0].delta<0);
 });
+
+test('draft is shared, private choices lock once; defaults, reconnect and report work',()=>{
+  const m=new Match(four(),0,991);
+  let now=0;
+  const seen=new Set<number>();
+  for(let round=1;round<=15;round++){
+    assert.equal(m.phase,'prep');
+    const p=m.players[0],q=m.players[1];
+    const state=m.view(p.id,now);
+    const options=state.choices;
+    assert.equal(options.length,[4,9,15].includes(round)?3:0);
+    assert.deepEqual(options,m.view(q.id,now).choices);
+    const choose=(slot:number)=>m.action(p.id,{turn:m.turn,revision:p.revision,type:'doctrine',slot},now);
+    if(options.length){
+      for(const id of options){assert.ok(!seen.has(id));seen.add(id);}
+      assert.throws(()=>choose(99),/BAD_SLOT/);
+      choose(options[1]);
+      assert.throws(()=>choose(options[2]),/BAD_SLOT/);
+      assert.deepEqual(m.view(p.id,now).choices,[]);
+      assert.equal(m.view(p.id,now).orders.at(-1),options[1]);
+      assert.deepEqual(m.view(q.id,now).choices,options);
+    }else assert.throws(()=>choose(0),/BAD_SLOT/);
+    for(const player of m.players)player.slots=slot(0);
+    m.tick(now=m.deadline);
+    if(options.length)assert.equal(m.view(q.id,now).orders.at(-1),options[0]);
+    for(let j=0;j<100&&String(m.phase)==='battle';j++)m.tick(now+=500);
+    const result=m.view(p.id,now,1);
+    assert.equal(result.report?.length,2);
+    assert.ok(result.report!.some(r=>r.fired>0));
+    const [a,b]=result.report!;
+    assert.equal(a.dealt,b.taken);
+    assert.equal(a.taken,b.dealt);
+    m.tick(now=m.deadline);
+  }
+  assert.equal(seen.size,9);
+});

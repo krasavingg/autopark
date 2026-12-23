@@ -222,8 +222,8 @@ func resume_session() -> void:
 	else:
 		connect_session(token)
 
-func join_queue() -> bool:
-	return _authorized and _send({"type":"join"})
+func join_queue(styles: Array = []) -> bool:
+	return _authorized and _send({"type":"join","styles":styles})
 
 func cancel_queue() -> bool:
 	return _authorized and _send({"type":"cancel"})

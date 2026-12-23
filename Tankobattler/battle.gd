@@ -55,7 +55,7 @@ func add_side(board,side):
 func dict_unit(card,d,pos,side,hp,mult,n,r,team):
 	return {"i":card.i,"star":card.star,"side":side,"p":pos,"hp":hp,"maxhp":hp,
 		"dmg":d.damage*mult*(1+n if d.nation=="us" else 1)*(1+r if d.role=="main" else 1),
-		"armor":d.armor+(r if d.role=="heavy" else 0),"cd":randf_range(.22,.6),"healcd":1.0,"dealt":0.0,"aim":pos,"old":pos,"angle":PI if side else 0.0,"old_angle":PI if side else 0.0,"target_uid":-1,"avoid":0.0,"cast_at":-2.0,"uid":units.size(),"heal":mult*(23+4*d.cost)*(1+r),
+		"armor":d.armor+(r if d.role=="heavy" else 0),"cd":randf_range(.22,.6),"healcd":1.0,"taken":0.0,"blocked":0.0,"kills":0,"repaired":0.0,"fired":0,"death":-1.0,"dealt":0.0,"aim":pos,"old":pos,"angle":PI if side else 0.0,"old_angle":PI if side else 0.0,"target_uid":-1,"avoid":0.0,"cast_at":-2.0,"uid":units.size(),"heal":mult*(23+4*d.cost)*(1+r),
 		"reload":d.reload/(1+(n if d.nation=="cn" else 0)+(r if d.role=="recon" else 0)),
 		"role_bonus":r,"rage":15.0,"gain":1+bonus(team,"spirit","spirit",C.SPIRITS.spirit) if d.spirit else 1,
 		"stun":0,"slow":0,"buff":0,"mark":0,"breach":0,"guard":0,"shield":0.0,"until":0,"aux":false,"parent_uid":-1,"expires":100}
@@ -66,9 +66,15 @@ func hit(a,b,factor):
 	var damage = a.dmg*factor*(1-armor)*(1.25 if b.mark>time else 1)
 	var absorbed = minf(b.shield,damage)
 	b.shield -= absorbed
-	a.dealt+=minf(b.hp,damage-absorbed)
+	var lost=minf(b.hp,damage-absorbed)
+	a.dealt+=lost
+	b.taken+=lost
+	b.blocked+=absorbed
 	b.hp = maxf(0,b.hp-damage+absorbed)
-	if b.hp<=0: b.down_at=time
+	if b.hp<=0:
+		b.down_at=time
+		b.death=time
+		if not b.aux: a.kills+=1
 	b.rage += (4+30*(damage-absorbed)/b.maxhp)*b.gain
 	if casting!=null: casting.targets.append(b.p)
 
@@ -77,7 +83,8 @@ func shield(u,f):
 	u.shield=maxf(u.shield,u.maxhp*f)
 	u.until=time+4
 
-func heal(u,v):
+func heal(a,u,v):
+	a.repaired+=minf(v,u.maxhp-u.hp)
 	if casting!=null: casting.targets.append(u.p)
 	u.hp=minf(u.maxhp,u.hp+v)
 
@@ -119,6 +126,7 @@ func cast(a,b,foes,allies,wounded):
 					casting.targets.append(v.p)
 					casting=null
 					v.expires=time+7
+					a.repaired+=v.maxhp-v.hp
 					v.hp=v.maxhp
 					return true
 			var bot=a.duplicate()
@@ -130,6 +138,7 @@ func cast(a,b,foes,allies,wounded):
 			bot.heal=42*[0,1,1.65,2.65][a.star]
 			bot.healcd=.25
 			bot.dealt=0
+			for key in ["taken","blocked","kills","repaired","fired"]: bot[key]=0
 			bot.hp=bot.maxhp
 			bot.p.x+=.38 if a.p.x<2 else -.38
 			bot.old=bot.p
@@ -145,13 +154,13 @@ func cast(a,b,foes,allies,wounded):
 			hit(a,b,1.8)
 			b.breach=time+4
 		"m113","wz":
-			for v in wounded.slice(0,1 if id=="m113" else 2): heal(v,v.maxhp*(.3 if id=="m113" else .25))
+			for v in wounded.slice(0,1 if id=="m113" else 2): heal(a,v,v.maxhp*(.3 if id=="m113" else .25))
 		"type59":
 			hit(a,b,1.3)
 			b.stun=time+1.5
 		"type63","type96":
 			a.buff=time+4
-			if id=="type96": heal(a,a.maxhp*.22)
+			if id=="type96": heal(a,a,a.maxhp*.22)
 		"type99":
 			hit(a,b,2.1)
 			foes.sort_custom(func(x,y):return x.p.distance_to(b.p)<y.p.distance_to(b.p))
@@ -203,7 +212,7 @@ func step():
 		if d.role=="support" and a.healcd<=0:
 			for v in wounded:
 				if v!=a:
-					heal(v,a.heal)
+					heal(a,v,a.heal)
 					a.healcd=1.05 if a.aux else 1.35
 					break
 		if a.aux: continue
@@ -225,6 +234,7 @@ func step():
 			a.p=(a.p+delta).clamp(Vector2(-.2,-.2),Vector2(4.2,5.2))
 		elif a.cd<=0:
 			a.cd=a.reload
+			a.fired+=1
 			shots.append([a.p,b.p,a.side,d.role=="artillery"])
 			hit(a,b,randf_range(.91,1.09))
 			a.rage+=18*a.gain
