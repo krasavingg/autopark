@@ -1,5 +1,6 @@
 extends SceneTree
 # Regression coverage for the textured HUD and both preparation geometries.
+const Arena=preload("res://arena.gd")
 const Visuals=preload("res://visual_theme.gd")
 var g
 func _initialize(): call_deferred("run")
@@ -29,6 +30,13 @@ func run():
 		var r=Visuals.vehicle_region(i)
 		if not check(Rect2(Vector2.ZERO,Visuals.VEHICLES.get_size()).encloses(r) and not areas.has(r),"unique vehicle atlas cell"): return
 		areas.append(r)
+	for direction in 3:
+		var atlas=[Arena.REAR,Arena.FRONT,Arena.FLANK][direction]
+		var frames=[]
+		for i in 18:
+			var crop=Arena.region(i,direction)
+			if not check(Rect2(Vector2.ZERO,atlas.get_size()).encloses(crop) and not frames.any(func(other):return other.intersects(crop)),"54 distinct directional crops within textures"):return
+			frames.append(crop)
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.act("welcome_skip",0)
@@ -40,11 +48,16 @@ func run():
 		g.fit(Rect2(Vector2.ZERO,dims))
 		g.act("store_open",0)
 		await process_frame
-		var narrow=g.cell_w
-		if not check(button("store_close") and not g.wide_prep(),"open shop"):return
+		var fixed=g.slot_rect(0)
+		if not check(button("store_close") and g.wide_prep() and g.supply_visible(),"supply panel on the expanded field"):return
+		for action in ["roll","xp","freeze","buy","battle"]:
+			if not check(button(action),"shop action "+action):return
+		for b in g.buttons:
+			if b[1] in ["buy","roll","xp","freeze","store_close"] and b[0].position.y<g.h-97:
+				if not check(b[0].end.y<=fixed.position.y,"shop never covers deployment"):return
 		g.act("store_close",0)
 		await process_frame
-		if not check(g.wide_prep() and g.cell_w>narrow and button("store_open") and button("battle"),"expanded preparation and action buttons"):return
+		if not check(g.wide_prep() and g.slot_rect(0)==fixed and not g.supply_visible() and button("store_open") and button("battle"),"expanded preparation and action buttons"):return
 		for i in 23:
 			var r=g.slot_rect(i)
 			if not check(g.slot_at(r.get_center())==i and button("slot",i),"visible slot hitbox "+str(i)):return
@@ -62,7 +75,15 @@ func run():
 	g.launch(true)
 	await process_frame
 	if not check(g.combat_layout() and g.hq_point(true).y<g.hq_point(false).y and button("watch",0) and button("watch",1),"wide battle, both HQ and spectator controls"):return
-	print("PASS: 36 textured icons, 18 vehicle cells, shop and wide preparation at two aspect ratios, 23 hitboxes, drag both ways, HUD and HQ")
+	for dims in [Vector2(1080,612),Vector2(1480,680)]:
+		g.fit(Rect2(Vector2.ZERO,dims))
+		await process_frame
+		for y in [-.2,0.0,2.0,5.0,5.2]:
+			for x in [-.2,0.0,2.0,4.0,4.2]:
+				var p=g.point(Vector2(x,y))
+				if not check(p.x>g.left+48 and p.x<405-48 and p.y>g.hq_point(true).y+80 and p.y<g.hq_point(false).y-84,"HUD safe projected centers"):return
+		if not check(button("squad_card") and not button("buy"),"squad cards, no battle purchases"):return
+	print("PASS: 54 vehicle views, projected field, supply overlay, 36 textured icons, 18 vehicle cells, shop and wide preparation at two aspect ratios, 23 hitboxes, drag both ways, HUD and HQ")
 	g.queue_free()
 	await process_frame
 	quit(0)

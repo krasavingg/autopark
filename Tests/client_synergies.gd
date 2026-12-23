@@ -58,7 +58,8 @@ func run():
 	g.redraw()
 	await process_frame
 	if not check(g.synergy_side(1).known and entry(g.synergy_side(1).entries,"ru").count==2 and entry(g.synergy_side(1).entries,"us").count==0,"enemy based on scouting rather than hidden current board"):return
-	tap(Vector2(190,158))
+	var enemy_button=g.buttons.filter(func(b):return b[1]=="panel" and b[2]=="enemy_syn")[0]
+	tap(enemy_button[0].get_center())
 	await process_frame
 	if not check(g.panel=="enemy_syn" and button("panel","enemy") and button("panel","syn"),"enemy detail and composition accessible by tap"):return
 	g.close()

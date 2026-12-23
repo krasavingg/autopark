@@ -63,8 +63,16 @@ func shell(src,dst,t,artillery=false,heavy=false):
 	var dir=src.direction_to(dst)
 	var start=src+dir*minf(32,src.distance_to(dst)*.33)
 	var col=fire if heavy else gold
-	var lift=48.0 if artillery else (27.0 if heavy else 0.0)
+	var lift=minf(77.0,src.distance_to(dst)*.27) if artillery else (29.0 if heavy else 0.0)
 	if winter:
+		if t<1.0:
+			for j in range(1,7 if artillery else 4):
+				var trail_t=maxf(0,t-j*.045)
+				var trail=start.lerp(dst,trail_t)+Vector2.UP*4*lift*trail_t*(1-trail_t)
+				Visuals.effect(layer,2,trail,9+j*2,.4*(1.0-j/7.0),j*.6,Color("d2e8fa"))
+		else:
+			var age=clampf(t-1.0,0.0,1.0)
+			Visuals.effect(layer,2,dst+Vector2.UP*age*10,(75 if artillery or heavy else 49)*(1+age),.78*(1-age),dst.x*.02,Color("ebf6ff"))
 		Winter.snowball(layer,start,dst,t,lift,1.45 if heavy else 1.0)
 		return
 	if t<1:
@@ -90,7 +98,7 @@ func shell(src,dst,t,artillery=false,heavy=false):
 		line(back+n*.8,pos+n*.8,fire,1.8)
 		return
 	var u=clampf(t-1,0,1)
-	var radius=63 if heavy or artillery else 39
+	var radius=78 if heavy or artillery else 49
 	glow(dst,radius*1.2,fire,1-u)
 	Visuals.effect(layer,1,dst,radius*(.85+1.25*sqrt(u)),(1-u)*.98,dst.x*.012)
 	Visuals.effect(layer,2,dst+Vector2(0,-u*16),radius*(.75+u*1.65),.62*(1-u),dst.y*.014)
