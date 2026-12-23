@@ -1,0 +1,73 @@
+import {randomUUID,randomBytes,createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {Pool} from 'pg';
+import {Rated} from './game/rating';
+import {RULES_VERSION} from './game/catalog';
+export interface Profile {id:string;name:string;rating:number;games:number;wins:number}
+export interface Completed {id:string;createdAt:number;finishedAt:number;rounds:number;standings:Rated[]}
+export interface Store {
+  init():Promise<void>;close():Promise<void>;
+  guest(name:string):Promise<{token:string;profile:Profile}>;
+  authenticate(token:string):Promise<Profile|null>;profile(id:string):Promise<Profile|null>;
+  leaderboard():Promise<Profile[]>;history(id:string):Promise<unknown[]>;
+  complete(match:Completed):Promise<void>;
+}
+export const STORE=Symbol('STORE');
+const hash=(token:string)=>createHash('sha256').update(token).digest('hex');
+const newToken=()=>randomBytes(32).toString('base64url');
+const expiry=()=>new Date(Date.now()+30*86400_000);
+const validToken=(token:string)=>/^[a-zA-Z0-9_-]{43}$/.test(token);
+const fields='id,name,rating,games,wins';
+export class PgStore implements Store{
+  private pool:Pool;
+  constructor(url:string){this.pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});}
+  async init(){await this.pool.query(await readFile(resolve(process.cwd(),'sql/001_init.sql'),'utf8'));}
+  async close(){await this.pool.end();}
+  async guest(name:string){
+    const id=randomUUID(),token=newToken(),db=await this.pool.connect();
+    try{await db.query('BEGIN');
+      const p=await db.query<Profile>('INSERT INTO players(id,name) VALUES($1,$2) RETURNING '+fields,[id,name]);
+      await db.query('INSERT INTO sessions(token_hash,player_id,expires_at) VALUES($1,$2,$3)',[hash(token),id,expiry()]);
+      await db.query('COMMIT');return {token,profile:p.rows[0]};
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+  async authenticate(token:string){
+    if(!validToken(token))return null;
+    const p=await this.pool.query<Profile>('SELECT p.id,p.name,p.rating,p.games,p.wins FROM sessions s JOIN players p ON p.id=s.player_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);
+    return p.rows[0]??null;
+  }
+  async profile(id:string){const p=await this.pool.query<Profile>('SELECT '+fields+' FROM players WHERE id=$1',[id]);return p.rows[0]??null;}
+  async leaderboard(){return (await this.pool.query<Profile>('SELECT '+fields+' FROM players WHERE games>0 ORDER BY rating DESC,id LIMIT 100')).rows;}
+  async history(id:string){
+    return (await this.pool.query('SELECT m.id,m.finished_at,m.rounds,mp.place,mp.rating_delta,m.standings FROM match_players mp JOIN matches m ON m.id=mp.match_id WHERE mp.player_id=$1 ORDER BY m.finished_at DESC LIMIT 20',[id])).rows;
+  }
+  async complete(m:Completed){
+    const db=await this.pool.connect();
+    try{await db.query('BEGIN');
+      const inserted=await db.query('INSERT INTO matches(id,rules_version,created_at,finished_at,rounds,standings) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id',[m.id,RULES_VERSION,new Date(m.createdAt),new Date(m.finishedAt),m.rounds,JSON.stringify(m.standings)]);
+      if(inserted.rowCount)for(const p of m.standings.filter(p=>!p.bot).sort((a,b)=>a.id.localeCompare(b.id))){
+        await db.query('INSERT INTO match_players(match_id,player_id,place,rating_delta) VALUES($1,$2,$3,$4)',[m.id,p.id,p.place,p.delta]);
+        await db.query('UPDATE players SET rating=GREATEST(0,rating+$2),games=games+1,wins=wins+$3 WHERE id=$1',[p.id,p.delta,Number(p.place===1)]);
+      }
+      await db.query('COMMIT');
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+}
+/** Explicitly selected by tests; never a silent database fallback. */
+export class MemoryStore implements Store{
+  players=new Map<string,Profile>();sessions=new Map<string,{id:string;expires:number}>();matches=new Map<string,Completed>();
+  async init(){} async close(){}
+  async guest(name:string){
+    const p={id:randomUUID(),name,rating:1000,games:0,wins:0},token=newToken();
+    this.players.set(p.id,p);this.sessions.set(hash(token),{id:p.id,expires:+expiry()});return {token,profile:{...p}};
+  }
+  async authenticate(token:string){const s=this.sessions.get(hash(token));return s&&s.expires>Date.now()?this.profile(s.id):null;}
+  async profile(id:string){const p=this.players.get(id);return p?{...p}:null;}
+  async leaderboard(){return [...this.players.values()].filter(p=>p.games>0).sort((a,b)=>b.rating-a.rating).slice(0,100).map(p=>({...p}));}
+  async history(id:string){return [...this.matches.values()].filter(m=>m.standings.some(p=>p.id===id)).reverse().slice(0,20);}
+  async complete(m:Completed){
+    if(this.matches.has(m.id))return;this.matches.set(m.id,m);
+    for(const r of m.standings.filter(p=>!p.bot)){const p=this.players.get(r.id);if(p){p.rating=Math.max(0,p.rating+r.delta);p.games++;p.wins+=Number(r.place===1);}}
+  }
+}

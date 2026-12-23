@@ -1,0 +1,43 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tankobattler
+      POSTGRES_USER: tankobattler
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a random URL-safe password in .env}
+    command: ["postgres", "-c", "max_connections=30", "-c", "shared_buffers=128MB"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tankobattler -d tankobattler"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  api:
+    build: .
+    restart: unless-stopped
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://tankobattler:${POSTGRES_PASSWORD:?set password}@db:5432/tankobattler
+      ALLOW_GUEST_LOGIN: ${ALLOW_GUEST_LOGIN:-false}
+      ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
+      NODE_OPTIONS: --max-old-space-size=512
+      TRUST_PROXY: "1"
+    ports:
+      - "127.0.0.1:${SERVER_PORT:-3000}:3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  pgdata:

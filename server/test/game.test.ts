@@ -1,0 +1,86 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {Queue} from '../src/game/queue';
+import {Match,Identity,botsFor} from '../src/game/match';
+import {Battle} from '../src/game/battle';
+import {C,RNG,Slot,RULES_VERSION} from '../src/game/catalog';
+import {rate} from '../src/game/rating';
+import {MemoryStore} from '../src/store';
+const human=(n:number,rating=1000):Identity=>({id:'player-'+n,name:'Player '+n,rating,bot:false});
+const four=()=>Array.from({length:4},(_,i)=>human(i));
+const slot=(i:number,star=1):Slot[]=>[{i,star},...Array<Slot>(22).fill(null)];
+test('queue immediately starts with four humans; no duplicate seats',()=>{
+  const q=new Queue();for(const p of four())q.join(p,0);q.join(human(0),100);
+  const groups=q.drain(100);assert.equal(groups.length,1);assert.equal(groups[0].length,4);
+  assert(groups[0].every(p=>!p.bot));assert.equal(q.drain(30000).length,0);
+});
+test('queue fills exactly at 30 seconds; cancellation and rating expansion',()=>{
+  const q=new Queue();q.join(human(0),0);q.join(human(1,1300),1);q.join(human(2),2);q.cancel('player-2');
+  assert.equal(q.status('player-0',100)?.found,1);assert.equal(q.status('player-0',20000)?.found,2);
+  assert.equal(q.drain(29999).length,0);const [group]=q.drain(30000);
+  assert.equal(group.filter(p=>p.bot).length,2);assert.equal(group.filter(p=>!p.bot).length,2);
+});
+test('server validates purchase, moves, stale actions, and only starts when ready',()=>{
+  const m=new Match(four(),1000,1234),p=m.players[0];
+  const cmd=(type:string,data:object={})=>({...data,type,turn:m.turn,revision:p.revision});
+  const coins=p.coins,i=p.shop[0];m.action(p.id,cmd('buy',{slot:0}),1001);
+  assert.equal(p.coins,coins-C.roster[i].cost);assert.equal(p.shop[0],-1);
+  assert.throws(()=>m.action(p.id,cmd('buy',{slot:0}),1001),/NOT_AVAILABLE/);
+  assert.throws(()=>m.action(p.id,{type:'xp',turn:1,revision:p.revision-1},1001),/STALE_STATE/);
+  assert.throws(()=>m.action(p.id,cmd('move',{from:15,to:99}),1001),/BAD_SLOT/);
+  m.action(p.id,cmd('move',{from:15,to:0}),1001);m.action(p.id,cmd('ready'),1001);
+  assert.equal(m.phase,'prep');assert.throws(()=>m.action(p.id,cmd('roll'),1001),/PHASE_LOCKED/);
+  const view=m.view(p.id,1001);assert.equal(view.rulesVersion,RULES_VERSION);
+  assert(view.players.slice(1).every(q=>!('coins'in q)&&!('shop'in q)));
+  m.tick(m.deadline);assert.equal(m.phase,'battle');assert.equal(m.battles.length,2);
+});
+test('shared stock includes offers and copies; freeze and automatic placement',()=>{
+  const m=new Match(four(),0,17),p=m.players[0],stock=m.stock(),i=p.shop[0];
+  m.action(p.id,{type:'buy',slot:0,turn:1,revision:p.revision},1);
+  assert.equal(m.stock()[i],stock[i]); // offer reservation converts into owned copy
+  m.action(p.id,{type:'freeze',turn:1,revision:p.revision},2);
+  const shop=[...p.shop];m.tick(m.deadline);
+  assert.equal(p.slots.slice(0,15).filter(Boolean).length,1);
+  for(let n=30100;n<80000;n+=100){m.tick(n);if(m.phase==='prep'&&m.turn===2)break;}
+  if(m.players[0].hp>0&&m.turn===2)assert.deepEqual(p.shop,shop);
+});
+test('battle is deterministic, bounded, and supports all 18 abilities',()=>{
+  for(let i=0;i<C.roster.length;i++){
+    const cast=new Battle(new RNG(7),slot(i),slot(0));
+    cast.units[0].rage=100;cast.units[0].hp*=.5;cast.units[1].p={x:cast.units[0].p.x,y:cast.units[0].p.y-1};
+    cast.step();assert(cast.casts.some(e=>e.id===C.roster[i].id),'ability '+C.roster[i].id);
+    const a=new Battle(new RNG(7),slot(i),slot(0)),b=new Battle(new RNG(7),slot(i),slot(0));
+    for(let n=0;n<350;n++){a.step();b.step();}
+    assert.notEqual(a.result,null);assert.deepEqual(a.snapshot(),b.snapshot());
+    for(const u of a.units)assert(Number.isFinite(u.hp)&&u.hp>=0);
+  }
+  const empty=new Battle(new RNG(7),Array(23).fill(null),Array(23).fill(null));empty.step();assert.equal(empty.result,0);
+});
+test('one-human match with bots reaches end; placements and capped rating',()=>{
+  const player=human(0),m=new Match([player,...botsFor([player])],0,123);
+  let now=0;
+  // No client decisions: timeouts run every round and only bot opponents purchase.
+  for(let n=0;n<100000&&m.phase!=='end';n++){now+=100;m.tick(now);}
+  assert.equal(m.phase,'end');const standings=rate(m.placements());
+  assert.equal(standings.length,4);assert(Math.abs(standings[0].delta)<=2);assert(standings.slice(1).every(p=>p.delta===0));
+  assert(m.turn<=100);
+});
+test('four-human rating and persistence are idempotent',async()=>{
+  const store=new MemoryStore();const players=await Promise.all(four().map(p=>store.guest(p.name)));
+  const standings=rate(players.map((p,i)=>({...p.profile,bot:false,place:i+1,hp:50-i})));
+  assert.equal(standings.reduce((sum,p)=>sum+p.delta,0),0);
+  const now=Date.now(),m={id:'match',rounds:9,createdAt:now,finishedAt:now+1000,standings};
+  await store.complete(m);await store.complete(m);
+  const p=await store.authenticate(players[0].token);
+  assert.equal(p?.games,1);assert.equal(p?.rating,1000+standings[0].delta);
+  assert.equal((await store.history(players[0].profile.id)).length,1);
+});
+
+test('simultaneous elimination shares a place; bot fill does not fake humans',()=>{
+  const m=new Match(four(),0,1);
+  m.players[0].hp=0;m.players[0].eliminatedRound=7;
+  m.players[1].hp=0;m.players[1].eliminatedRound=7;
+  m.players[2].hp=0;m.players[2].eliminatedRound=8;
+  assert.deepEqual(m.placements().map(p=>p.place),[3,3,2,1]);
+  assert(botsFor([human(0)]).every(p=>p.bot&&p.id.startsWith('bot-')));
+});
