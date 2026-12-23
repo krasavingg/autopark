@@ -5,12 +5,13 @@ import {Pool} from 'pg';
 import {Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 export interface Profile {id:string;name:string;rating:number;games:number;wins:number}
+export interface RankedProfile extends Profile {place:number|null}
 export interface Completed {id:string;createdAt:number;finishedAt:number;rounds:number;standings:Rated[]}
 export interface Store {
   init():Promise<void>;close():Promise<void>;
   guest(name:string):Promise<{token:string;profile:Profile}>;
   authenticate(token:string):Promise<Profile|null>;profile(id:string):Promise<Profile|null>;
-  leaderboard():Promise<Profile[]>;history(id:string):Promise<unknown[]>;
+  leaderboard():Promise<Profile[]>;rank(id:string):Promise<RankedProfile|null>;history(id:string):Promise<unknown[]>;
   complete(match:Completed):Promise<void>;
 }
 export const STORE=Symbol('STORE');
@@ -19,6 +20,8 @@ const newToken=()=>randomBytes(32).toString('base64url');
 const expiry=()=>new Date(Date.now()+30*86400_000);
 const validToken=(token:string)=>/^[a-zA-Z0-9_-]{43}$/.test(token);
 const fields='id,name,rating,games,wins';
+const LEADERBOARD_LIMIT=50;
+const compareRanking=(a:Profile,b:Profile)=>b.rating-a.rating||(a.id<b.id?-1:a.id>b.id?1:0);
 export class PgStore implements Store{
   private pool:Pool;
   constructor(url:string){this.pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});}
@@ -38,7 +41,12 @@ export class PgStore implements Store{
     return p.rows[0]??null;
   }
   async profile(id:string){const p=await this.pool.query<Profile>('SELECT '+fields+' FROM players WHERE id=$1',[id]);return p.rows[0]??null;}
-  async leaderboard(){return (await this.pool.query<Profile>('SELECT '+fields+' FROM players WHERE games>0 ORDER BY rating DESC,id LIMIT 100')).rows;}
+  async leaderboard(){return (await this.pool.query<Profile>('SELECT '+fields+' FROM players WHERE games>0 ORDER BY rating DESC,id LIMIT $1',[LEADERBOARD_LIMIT])).rows;}
+  async rank(id:string){
+    const p=await this.pool.query<RankedProfile>(
+      'SELECT p.id,p.name,p.rating,p.games,p.wins, CASE WHEN p.games>0 THEN (SELECT count(*)::int+1 FROM players r WHERE r.games>0 AND (r.rating>p.rating OR (r.rating=p.rating AND r.id<p.id))) ELSE NULL END AS place FROM players p WHERE p.id=$1',[id]);
+    return p.rows[0]??null;
+  }
   async history(id:string){
     return (await this.pool.query('SELECT m.id,m.finished_at,m.rounds,mp.place,mp.rating_delta,m.standings FROM match_players mp JOIN matches m ON m.id=mp.match_id WHERE mp.player_id=$1 ORDER BY m.finished_at DESC LIMIT 20',[id])).rows;
   }
@@ -64,7 +72,12 @@ export class MemoryStore implements Store{
   }
   async authenticate(token:string){const s=this.sessions.get(hash(token));return s&&s.expires>Date.now()?this.profile(s.id):null;}
   async profile(id:string){const p=this.players.get(id);return p?{...p}:null;}
-  async leaderboard(){return [...this.players.values()].filter(p=>p.games>0).sort((a,b)=>b.rating-a.rating).slice(0,100).map(p=>({...p}));}
+  async leaderboard(){return [...this.players.values()].filter(p=>p.games>0).sort(compareRanking).slice(0,LEADERBOARD_LIMIT).map(p=>({...p}));}
+  async rank(id:string){
+    const p=this.players.get(id);if(!p)return null;
+    const place=p.games>0?1+[...this.players.values()].filter(r=>r.games>0&&compareRanking(r,p)<0).length:null;
+    return {...p,place};
+  }
   async history(id:string){return [...this.matches.values()].filter(m=>m.standings.some(p=>p.id===id)).reverse().slice(0,20);}
   async complete(m:Completed){
     if(this.matches.has(m.id))return;this.matches.set(m.id,m);

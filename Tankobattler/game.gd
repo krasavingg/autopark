@@ -505,6 +505,14 @@ func close():
 	redraw()
 
 func show_panel(key):
+	if key=="leaderboard":
+		library_mode=false
+		panel=key
+		page=0
+		reset_input()
+		net.load_leaderboard()
+		redraw()
+		return
 	if key=="rank":
 		name_edit.text=profile.me.name
 		online_open_rank()
@@ -545,6 +553,9 @@ func act(key,k):
 		"online_join": online_join()
 		"online_cancel": online_cancel()
 		"online_retry": online_open_rank()
+		"leaderboard_refresh":
+			page=0
+			net.load_leaderboard()
 		"welcome_teach": request_game([true])
 		"welcome_skip":
 			profile.taught=true
@@ -901,7 +912,7 @@ func draw_menu():
 	draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
 	draw_rect(Rect2(left,0,width,h),Color("08152230"))
 	icon("insignia",left+25,26,38,G)
-	txt("NATIVE  0.2.5",left+76,44,width-94,15,W,0,true)
+	txt("NATIVE  0.2.6",left+76,44,width-94,15,W,0,true)
 	top_controls(false)
 	draw_texture_rect(art.wordmark,Rect2(33,88,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,194,556,17,G,1,true)
@@ -909,7 +920,8 @@ func draw_menu():
 	if FileAccess.file_exists(SAVE): btn(44,y-72,488,62,"Продолжить","resume",0,true,"cross",21)
 	btn(44,y,488,62,"Оффлайн режим","new",0,not FileAccess.file_exists(SAVE),"insignia",21)
 	btn(44,y+73,488,56,"Рейтинговая игра","panel","rank",false,"trophy",18)
-	btn(44,y+139,488,56,"Друзья   "+str(profile.friends.size()),"panel","friends",false,"friends",18)
+	btn(44,y+139,238,56,"Друзья   "+str(profile.friends.size()),"panel","friends",false,"friends",18)
+	btn(294,y+139,238,56,"Топ-50 игроков","panel","leaderboard",false,"trophy",18)
 	btn(44,y+204,488,55,"База знаний","panel","library",false,"book",18)
 	btn(44,y+268,238,53,"Обучение","teach",0,false,"school")
 	btn(294,y+268,238,53,"Как играть","panel","help",false,"help")
@@ -1166,6 +1178,13 @@ func draw_popup():
 			txt("Техника и способности",x+302,148,438,27,W,0,true)
 			txt("Листайте вверх и вниз",576-x-365,148,328,20,T,2)
 			return
+		if panel=="leaderboard":
+			rect(-192,115,960,656,P,L,18)
+			icon("trophy",-166,137,35,G)
+			txt("Топ-50 игроков",-118,155,720,28,W,0,true)
+			small("close",710,138,"close")
+			draw_leaderboard()
+			return
 		rect(32,115,512,656,P,L,18)
 		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
 		txt(titles.get(panel,""),58,158,330 if library_mode else 395,25,W,0,true)
@@ -1363,6 +1382,58 @@ func popup_body():
 					for i in d.threshold.size(): steps.append("%d → %d%%"%[d.threshold[i],roundi(d.values[i]*100)])
 					txt("     ".join(steps),60,y+22,454,13,D,0)
 					y+=57
+
+func draw_leaderboard():
+	var entries=net.leaderboard
+	txt("Рейтинговые матчи",-162,206,630,18,T,0,true)
+	if net.leaderboard_loading:
+		txt("Загружаем рейтинг…",60,382,456,24,D)
+	else:
+		btn(565,186,173,42,"Обновить","leaderboard_refresh",0,false,"refresh",16)
+		if net.leaderboard_error:
+			txt("Не удалось загрузить рейтинг",60,365,456,22,W,1,true)
+			lines("Проверьте интернет и нажмите «Обновить».",76,410,424,18)
+		elif entries.is_empty():
+			icon("trophy",255,315,66,G)
+			txt("Пока нет игроков в рейтинге",60,416,456,21,W,1,true)
+			lines("Сыграйте рейтинговый матч, чтобы попасть в таблицу.",76,455,424,18)
+		else:
+			# Two columns of five: large touch-friendly text on landscape phones.
+			for column in 2:
+				var x=-162+column*456
+				if page*10+column*5>=entries.size(): break
+				txt("Место",x+5,250,66,15,D)
+				txt("Командир",x+80,250,208,15,D,0)
+				txt("Рейтинг",x+285,250,80,15,D,2)
+				txt("Победы",x+373,250,65,15,D,2)
+				for i in range(page*10+column*5,mini(entries.size(),page*10+column*5+5)):
+					var entry=entries[i]
+					var y=268+(i%5)*69
+					var mine=entry.id==net.own_rank.get("id",online_profile.get("id",""))
+					rect(x,y,444,62,Color("224252") if mine else BG,T if mine else (L if i<3 else Z),8)
+					var rank_color=[G,Color("c7d6e5"),Color("e4a775")][i] if i<3 else D
+					rect(x+9,y+10,53,42,P)
+					txt("#%d"%(i+1),x+10,y+31,51,19,rank_color,1,true)
+					var nick=entry.name
+					var suffix=" · Вы" if mine else ""
+					var font=B if mine else F
+					while nick.length()>1 and font.get_string_size(nick+("…" if nick!=entry.name else "")+suffix,0,-1,18).x>200:
+						nick=nick.substr(0,nick.length()-1)
+					txt(nick+("…" if nick!=entry.name else "")+suffix,x+80,y+31,200,18,T if mine else W,0,mine)
+					txt(str(int(entry.rating)),x+285,y+31,80,21,G,2,true)
+					txt(str(int(entry.wins)),x+373,y+31,65,18,D,2)
+	rect(-162,626,900,64,BG,L,8)
+	var status=""
+	if net.own_rank_loading: status="Определяем ваше место…"
+	elif not net.own_rank_error.is_empty(): status=net.own_rank_error
+	elif net.own_rank.is_empty(): status="Войдите в рейтинговую игру, чтобы увидеть место"
+	elif net.own_rank.place==null: status="Сыграйте первый рейтинговый матч, чтобы получить место"
+	else: status="Ваше место: #%d  •  Рейтинг: %d"%[int(net.own_rank.place),int(net.own_rank.rating)]
+	txt(status,-146,658,868,20,T if not net.own_rank.is_empty() else D,1,true)
+	if entries.size()>10:
+		if page>0: btn(-162,701,192,50,"Назад","page",page-1,false,"",18)
+		if (page+1)*10<entries.size(): btn(546,701,192,50,"Далее","page",page+1,false,"",18)
+		txt("%d / %d"%[page+1,ceili(float(entries.size())/10)],60,726,456,19,D,1,true)
 
 func draw_preview():
 	if panel!="preview": return

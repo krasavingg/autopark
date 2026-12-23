@@ -36,6 +36,8 @@ func init_online():
 	net.match_changed.connect(_online_state)
 	net.rating_changed.connect(_online_rating)
 	net.profile_changed.connect(func(p):online_profile=p;refresh.emit())
+	net.leaderboard_changed.connect(func():
+		if panel=="leaderboard": refresh.emit())
 	net.failed.connect(_online_error)
 	net.disconnected.connect(_online_disconnected)
 	if FileAccess.file_exists(online_session_path):

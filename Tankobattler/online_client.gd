@@ -7,6 +7,7 @@ signal rating_changed(result: Dictionary)
 signal profile_changed(profile: Dictionary)
 signal failed(code: String)
 signal disconnected(code: int)
+signal leaderboard_changed
 
 const RULES_VERSION := "native-0.2.5-online-0.2"
 var api_url := ""
@@ -16,6 +17,14 @@ var match_state: Dictionary = {}
 var queue_state: Variant = null
 var _peer := WebSocketPeer.new()
 var _http := HTTPRequest.new()
+var _leaderboard_http := HTTPRequest.new()
+var _rank_http := HTTPRequest.new()
+var leaderboard: Array = []
+var leaderboard_loading := false
+var leaderboard_error := false
+var own_rank: Dictionary = {}
+var own_rank_loading := false
+var own_rank_error := ""
 var _running := false
 var _authorized := false
 var _auth_sent := false
@@ -28,6 +37,64 @@ func _ready() -> void:
 	add_child(_http)
 	_http.timeout = 10
 	_http.request_completed.connect(_guest_result)
+	for request in [_leaderboard_http, _rank_http]:
+		add_child(request)
+		request.timeout = 10
+		request.body_size_limit = 128 * 1024
+		request.max_redirects = 0
+	_leaderboard_http.request_completed.connect(_leaderboard_result)
+	_rank_http.request_completed.connect(_rank_result)
+
+func load_leaderboard() -> void:
+	# Separate HTTP requests: viewing the public leaderboard never starts a match
+	# or interferes with guest login / the WebSocket connection.
+	_leaderboard_http.cancel_request()
+	_rank_http.cancel_request()
+	leaderboard = []
+	own_rank = {}
+	leaderboard_loading = true
+	leaderboard_error = false
+	own_rank_loading = not token.is_empty()
+	own_rank_error = ""
+	if _leaderboard_http.request(api_url + "/leaderboard") != OK:
+		leaderboard_loading = false
+		leaderboard_error = true
+	if own_rank_loading:
+		if _rank_http.request(api_url + "/me/rank", ["Authorization: Bearer " + token]) != OK:
+			own_rank_loading = false
+			own_rank_error = "Не удалось получить ваше место"
+	leaderboard_changed.emit()
+
+func _is_rank_profile(value: Variant) -> bool:
+	if not value is Dictionary or not value.get("id") is String or not value.get("name") is String:
+		return false
+	for key in ["rating", "games", "wins"]:
+		var n: Variant = value.get(key)
+		if typeof(n) not in [TYPE_INT, TYPE_FLOAT] or n < 0:
+			return false
+	return true
+
+func _leaderboard_result(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	leaderboard_loading = false
+	var data: Variant = JSON.parse_string(body.get_string_from_utf8()) if result == HTTPRequest.RESULT_SUCCESS and code == 200 else null
+	leaderboard_error = not data is Array
+	if not leaderboard_error:
+		for entry in data.slice(0, 50):
+			if not _is_rank_profile(entry):
+				leaderboard_error = true
+				leaderboard.clear()
+				break
+			leaderboard.append(entry)
+	leaderboard_changed.emit()
+
+func _rank_result(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+	own_rank_loading = false
+	var data: Variant = JSON.parse_string(body.get_string_from_utf8()) if result == HTTPRequest.RESULT_SUCCESS and code == 200 else null
+	if _is_rank_profile(data) and data.has("place") and (data.place == null or (typeof(data.place) in [TYPE_INT, TYPE_FLOAT] and data.place >= 1)):
+		own_rank = data
+	else:
+		own_rank_error = "Войдите снова в рейтинговую игру" if code == 401 else "Не удалось получить ваше место"
+	leaderboard_changed.emit()
 
 func configure(url: String) -> void:
 	api_url = url.trim_suffix("/")
