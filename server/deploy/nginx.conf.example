@@ -1,0 +1,25 @@
+# Merge into an existing HTTPS server block. Replace domain, certificate paths
+# and upstream port. Keep the API bound to loopback; never expose PostgreSQL.
+# Set a real certificate before allowing credentials through this endpoint.
+map $http_upgrade $tank_connection_upgrade {
+    default upgrade;
+    '' close;
+}
+server {
+    listen 443 ssl;
+    server_name game-api.example.invalid;
+    ssl_certificate /etc/letsencrypt/live/game-api.example.invalid/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/game-api.example.invalid/privkey.pem;
+    client_max_body_size 32k;
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $tank_connection_upgrade;
+        proxy_read_timeout 75s;
+        proxy_send_timeout 75s;
+    }
+}

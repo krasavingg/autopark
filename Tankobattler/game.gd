@@ -1,4 +1,4 @@
-extends "res://match.gd"
+extends "res://online_match.gd"
 const B=preload("res://assets/OpenSans-Bold.ttf")
 const F=preload("res://assets/OpenSans-Semibold.ttf")
 const W=Color("f2f7fa")
@@ -88,6 +88,7 @@ var frames=[]
 var star_shape=PackedVector2Array()
 var preview_age=0.0
 var frame_node=Node2D.new()
+var app_suspended=false
 
 func _enter_tree():
 	lock_landscape()
@@ -97,6 +98,7 @@ func lock_landscape():
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_LANDSCAPE)
 
 func _ready():
+	init_online()
 	for k in ["hero","terrain","sprites","hq-art"]: art[k]=load("res://assets/art/"+k+".webp")
 	for k in ["wordmark","insignia","coin","sound","music","menu","help","level","timer","shield","cross","refresh","lock","down","close","school","book","friends","trophy","link","arrow","box"]:
 		art[k]=load("res://assets/icons/"+k+".svg")
@@ -133,6 +135,7 @@ func _ready():
 	modal.draw.connect(draw_popup)
 	refresh.connect(redraw)
 	get_viewport().size_changed.connect(resize)
+	if not profile.taught: panel="welcome"
 	resize()
 
 func resize():
@@ -167,34 +170,64 @@ func fit(safe):
 	redraw()
 
 func redraw():
-	OS.low_processor_usage_mode=mode!="battle" and panel not in ["preview","catalog"]
+	OS.low_processor_usage_mode=false
 	frame_node.queue_redraw()
 	feed.visible=panel=="catalog"
 	if feed.visible:
 		feed.queue_redraw()
 		demos.queue_redraw()
-	name_edit.visible=panel=="friends" and mode=="menu"
+	var editing=mode=="menu" and (panel=="friends" or (panel=="rank" and not net.is_authorized() and not online_busy))
+	if not editing and name_edit.has_focus(): name_edit.release_focus()
+	name_edit.visible=editing
+	name_edit.position=modal.position+Vector2(66,330 if panel=="rank" else 225)
+	name_edit.size=Vector2(444 if panel=="rank" else 304,46)
 	queue_redraw()
 	overlay.queue_redraw()
 	modal.queue_redraw()
 
 func _notification(what):
-	if what in [NOTIFICATION_APPLICATION_PAUSED,NOTIFICATION_APPLICATION_FOCUS_OUT]:
+	# Real Android pause/resume is distinct from keyboard/window focus changes.
+	if what==NOTIFICATION_APPLICATION_PAUSED:
+		app_suspended=true
 		active=false
 		reset_input()
 		save()
 		music.stream_paused=true
-	if what in [NOTIFICATION_APPLICATION_RESUMED,NOTIFICATION_APPLICATION_FOCUS_IN]:
-		active=true
-		music.stream_paused=false
+	elif what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		reset_input()
+		if OS.get_name()!="Android" and OS.get_name()!="iOS":
+			active=false
+			save()
+		music.stream_paused=true
+	elif what in [NOTIFICATION_APPLICATION_RESUMED,NOTIFICATION_APPLICATION_FOCUS_IN]:
+		if what==NOTIFICATION_APPLICATION_RESUMED: app_suspended=false
+		if not app_suspended:
+			active=true
+			reset_input()
+			if name_edit.has_focus(): name_edit.release_focus()
+			music.stream_paused=false
+			OS.low_processor_usage_mode=false
+			if online_active and net.is_authorized(): net.sync_state()
+			redraw()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: save()
 	if what==NOTIFICATION_WM_GO_BACK_REQUEST:
 		if panel!="": close()
 		elif mode in ["prep","battle"]: act("options",0)
 		elif mode=="menu": get_tree().quit()
 
+func _input(event):
+	# A real new user input is also evidence that the activity is foregrounded.
+	# This handles Android launchers which deliver mouse/touch before focus-in.
+	if not active and (event is InputEventScreenTouch or event is InputEventMouseButton or event is InputEventKey) and event.is_pressed():
+		app_suspended=false
+		active=true
+		reset_input()
+		music.stream_paused=false
+		OS.low_processor_usage_mode=false
+		redraw()
+
 func _process(dt):
-	tick(dt)
+	tick(minf(dt,.15))
 	if active and mode in ["prep","battle"] and panel=="" and (tutorial or upgrade_time.any(func(v):return v>0) or ui_time>0):
 		ui_time=ui_time+dt if tutorial or upgrade_time.any(func(v):return v>0) else 0.0
 		overlay.queue_redraw()
@@ -223,7 +256,7 @@ func _process(dt):
 		preview_age=fmod(preview_age+dt,1.8)
 		frame_node.queue_redraw()
 	if mode=="battle" and active and not paused():
-		if strikes[view]!=0 or fields[view].traces.size(): overlay.queue_redraw()
+		if view<fields.size(): overlay.queue_redraw()
 		var status=int(fields[view].time)
 		if status!=last_status:
 			last_status=status
@@ -341,6 +374,9 @@ func _unhandled_input(e):
 		if item[0].has_point(pos): act(item[1],item[2])
 
 func reset_input():
+	held=0.0
+	drag_started=false
+	lift=0.0
 	swiping=false
 	glide=0
 	press=[]
@@ -368,7 +404,7 @@ func slot_at(pos):
 	return -1
 
 func can_drop(src,dst):
-	if dst<0 or dst==src: return false
+	if dst<0 or dst==src or (online_active and not online_can_edit()): return false
 	var p=players[0]
 	if tutorial: return src>=15 and dst<15 and not p.slots[dst]
 	return not (src>=15 and dst<15 and not p.slots[dst] and count_field(p)>=p.lv)
@@ -390,6 +426,13 @@ func drop_tank(pos):
 	var src=drag_slot
 	var dst=slot_at(pos)
 	var moving=players[0].slots[src]
+	if online_active:
+		drag_slot=-1
+		if can_drop(src,dst):
+			selected=src
+			act("slot",dst)
+		redraw()
+		return
 	var landing=src
 	drag_slot=-1
 	flights=[]
@@ -444,6 +487,10 @@ func inspect(key,k):
 	show_panel("card")
 
 func close():
+	if panel=="welcome": return
+	if panel=="online_queue":
+		online_cancel()
+		return
 	if library_mode and panel!="library":
 		if panel=="preview": show_panel("card")
 		elif panel=="card":
@@ -458,6 +505,10 @@ func close():
 	redraw()
 
 func show_panel(key):
+	if key=="rank":
+		name_edit.text=profile.me.name
+		online_open_rank()
+		return
 	if key=="library": library_mode=true
 	press=[]
 	preview_age=0
@@ -467,10 +518,11 @@ func show_panel(key):
 	if key=="catalog":
 		offset_y=0
 		feed_stock=[]
-		if mode=="battle":
+		if mode!="menu":
 			feed_stock=stock_left()
-			for i in shop:
-				if i>=0: feed_stock[i]-=1
+			if not online_active:
+				for i in shop:
+					if i>=0: feed_stock[i]-=1
 	page=0
 	if key=="friends": name_edit.text=profile.me.name
 	redraw()
@@ -485,6 +537,20 @@ func request_game(args):
 func act(key,k):
 	msg=""
 	match key:
+		"max_channel":
+			if OS.shell_open("https://max.ru/channel_tankobattler")!=OK: notice("Не удалось открыть канал")
+		"online_login":
+			name_edit.release_focus()
+			online_login(name_edit.text)
+		"online_join": online_join()
+		"online_cancel": online_cancel()
+		"online_retry": online_open_rank()
+		"welcome_teach": request_game([true])
+		"welcome_skip":
+			profile.taught=true
+			profile.save()
+			panel=""
+		"noop": pass
 		"music":
 			profile.music=not profile.music
 			if profile.music: music.play()
@@ -511,10 +577,13 @@ func act(key,k):
 			menu_open=true
 			show_panel("options")
 		"menu":
-			menu_open=false
-			save()
-			mode="menu"
-			panel=""
+			if online_active:
+				if mode=="end": online_leave_end()
+			else:
+				menu_open=false
+				save()
+				mode="menu"
+				panel=""
 		"resume": resume()
 		"new": request_game([not profile.taught])
 		"teach": request_game([true])
@@ -562,12 +631,15 @@ func act(key,k):
 			else: notice("У друга ещё нет взводов")
 		"ranked": request_game([false,profile.ranked(),true])
 		"watch":
-			view=k
-			selected=-1
-			opened=false
-			panel=""
+			if online_active: online_watch(k)
+			else:
+				view=k
+				selected=-1
+				opened=false
+				panel=""
 		"battle":
-			if tutorial and count_field(players[0])<2:
+			if online_active: online_ready()
+			elif tutorial and count_field(players[0])<2:
 				notice("Выставьте две машины или пропустите обучение")
 			else:
 				if tutorial:
@@ -576,14 +648,18 @@ func act(key,k):
 					tutorial=false
 				launch()
 		"next":
-			turn+=1
-			prepare()
+			if not online_active:
+				turn+=1
+				prepare()
 		_:
 			if mode=="prep" and view==0: prep_action(key,k)
 	if mode=="prep" and key in ["slot","buy","sell","xp","roll","freeze","toggle","store_open","store_close","done"]: save()
 	redraw()
 
 func prep_action(key,k):
+	if online_active:
+		online_prep_action(key,k)
+		return
 	var p=players[0]
 	if tutorial and key=="slot" and k>=15 and p.slots[k]:
 		selected=k
@@ -735,7 +811,7 @@ func _draw():
 			if v: bonus_list.append([d.get("short",d.name)+" +%d%%"%roundi(v*100),d.text])
 	icon("insignia",14,15,32,G)
 	txt("Раунд "+str(turn),53,22,222,19,W,0,true)
-	txt(("Подбор · офлайн" if ranked else "PvE · 4 участника") if not rival else ("Рейтинг" if ranked else "Дуэль"),53,40,200,12,D,0)
+	txt(("Рейтинг · сервер" if net.is_authorized() else "Нет связи · переподключение") if online_active else (("Подбор · офлайн" if ranked else "PvE · 4 участника") if not rival else ("Рейтинг" if ranked else "Дуэль")),53,40,200,12,T if online_active and net.is_authorized() else D,0)
 	top_controls(true)
 	var limit=C.XP_REQ.get(str(p.lv),1)
 	var prep=mode=="prep"
@@ -779,10 +855,10 @@ func _draw():
 		draw_rect(Rect2(x,y,cell_w,row),tint)
 		draw_rect(Rect2(x,y,cell_w,row),G if sel else Color("c2ddff32"),false,2 if sel else 1)
 		if prep:
-			var u=seen(pair[1 if foe else 0])[k]
+			var u=null if online_active and foe and pair[0]==pair[1] else seen(pair[1 if foe else 0])[k]
 			if u and (foe or not hidden_slot(k)): machine(u,x+cell_w*.5,y+row*.5,PI if foe else 0.0)
 			else: txt("+",x,y+row*.5,cell_w,19,Color("ffffff55"))
-			if not foe and not view: hot(x,y,cell_w,row,"slot",k)
+			if not foe and not view and (not online_active or online_can_edit()): hot(x,y,cell_w,row,"slot",k)
 			elif u: hot(x,y,cell_w,row,"inspect",u.i)
 	draw_line(Vector2(field_x,h*.5),Vector2(-8,h*.5),Color("ffcc7580"),2)
 	if prep:
@@ -790,7 +866,7 @@ func _draw():
 		rect(field_x+6,grid_y+4,200,23,Color("081522cd"))
 		txt(label,field_x+8,grid_y+15,196,13,D)
 	commanders(grid_y,row*6)
-	if opened and prep and view==0:
+	if opened and prep and view==0 and (not online_active or players[0].hp>0):
 		store_panel(178)
 	else:
 		side_info(pair,p)
@@ -804,7 +880,7 @@ func side_info(pair,p):
 		var id=pair[1-j]
 		var y=229+j*95
 		txt(names[id]+("   /   прошлый раунд" if mode=="prep" and id and turn>1 else ""),28,y,510,15,R if not j else T,0,true)
-		var team=seen(id).slice(0,15).filter(func(u):return u!=null)
+		var team=[] if online_active and j==0 and pair[0]==pair[1] else seen(id).slice(0,15).filter(func(u):return u!=null)
 		for k in team.size():
 			var u=team[k]
 			var x=28+k*65
@@ -825,7 +901,7 @@ func draw_menu():
 	draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
 	draw_rect(Rect2(left,0,width,h),Color("08152230"))
 	icon("insignia",left+25,26,38,G)
-	txt("NATIVE  0.2.4",left+76,44,width-94,15,W,0,true)
+	txt("NATIVE  0.2.5",left+76,44,width-94,15,W,0,true)
 	top_controls(false)
 	draw_texture_rect(art.wordmark,Rect2(33,88,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,194,556,17,G,1,true)
@@ -837,12 +913,17 @@ func draw_menu():
 	btn(44,y+204,488,55,"База знаний","panel","library",false,"book",18)
 	btn(44,y+268,238,53,"Обучение","teach",0,false,"school")
 	btn(294,y+268,238,53,"Как играть","panel","help",false,"help")
+	btn(left+24,h-70,minf(310,width-48),48,"Канал игры в MAX","max_channel",0,false,"link",17)
 
 func hq(id,y,foe):
 	var c=R if foe else T
 	var hp=players[id].hp
 	var x=left+8
 	var width=-left-16
+	if online_active and foe and pairs[view][0]==pairs[view][1]:
+		rect(x,y,width,54,P,L)
+		txt("Пропуск раунда" if online_bye else "Нет соперника",x+8,y+27,width-16,18,D)
+		return
 	draw_texture_rect_region(art.terrain,Rect2(x,y,width,54),Rect2(0,200 if foe else 530,700,54))
 	draw_rect(Rect2(x,y,width,54),Color("501821d9") if foe else Color("063539dd"))
 	icon("shield",x+13,y+15,24,c)
@@ -869,7 +950,11 @@ func commanders(y,ht):
 	var x=left+8
 	var w=field_x-x-7
 	for i in names.size():
-		var j=0 if i in pairs[0] else 1
+		var j=-1
+		for p in pairs.size():
+			if i in pairs[p]:
+				j=p
+				break
 		var yy=y+i*step
 		var c=[T,R,Color("c29bff"),A][i]
 		var hp=players[i].hp
@@ -880,12 +965,14 @@ func commanders(y,ht):
 		var label="Ур. %d   ·   %d/50"%[players[i].lv,hp] if known else "%d / 50"%hp
 		txt(label,x+5,yy+48,w-10,16,c,1,true)
 		bar(x+9,yy+64,w-18,hp/50.0,c)
-		if j>=pairs.size():
-			txt("Выбыл",x+4,yy+103,w-8,14,R)
+		if j<0 or (pairs[j][0]==pairs[j][1]):
+			txt("Выбыл" if hp==0 else "Пропуск",x+4,yy+103,w-8,14,R if hp==0 else D)
+			if j>=0: hot(x,yy,w,step,"watch",j)
 			continue
 		var partner=pairs[j][1] if i==pairs[j][0] else pairs[j][0]
 		txt("vs "+names[partner],x+5,yy+87,w-10,13,D)
 		var status="Подготовка" if mode=="prep" else ("Завершён" if strikes[j]==0 else "Бой")
+		if online_active and mode=="prep" and players[i].ready: status="Готов"
 		txt(status if hp else "Выбыл",x+3,yy+114,w-6,14,G if watching else D)
 		hot(x,yy,w,step,"watch",j)
 
@@ -920,7 +1007,7 @@ func store_panel(top):
 		txt(d.name,x+3,cy+ht-46,97,16,W,1,true)
 		txt(C.ROLES[d.role].name+(" ϟ" if d.spirit else ""),x+3,cy+ht-28,97,13,D)
 		txt(TIERS[d.cost],x+3,cy+ht-13,97,11,col,1,true)
-		hot(x,cy,103,ht,"buy",k)
+		if not online_active or online_can_edit(): hot(x,cy,103,ht,"buy",k)
 	for j in 3: shop_action(j,20+j*181,end-86)
 
 func shop_action(j,x,y):
@@ -936,7 +1023,7 @@ func shop_action(j,x,y):
 	var fill=Color("16415a") if fixed else Color("1c3143")
 	var stroke=accent if fixed else Color("446074")
 	# The hit area stays fixed during the press animation.
-	hot(x,y-3,175,84,key)
+	if not online_active or online_can_edit(): hot(x,y-3,175,84,key)
 	rect(x+inset,y+inset,175-2*inset,78-inset,fill.lerp(accent,.24*strength),stroke.lerp(accent,strength),11)
 	var center=Vector2(x+26+inset,cy)
 	var rotation=TAU*(1-t) if t>0 and j==0 and pulse_ok else 0.0
@@ -970,12 +1057,13 @@ func draw_bottom(p):
 			txt(C.roster[u.i].name,x+2,h-103,61,11)
 			if C.roster[u.i].spirit: txt("ϟ",x+3,h-144,10,14,G)
 		else: txt("+",x,h-125,65,17,L)
-		if mode=="prep" and not view: hot(x,h-155,65,60,"slot",15+j)
+		if mode=="prep" and not view and (not online_active or online_can_edit()): hot(x,h-155,65,60,"slot",15+j)
 	if mode=="battle":
 		txt(fields[view].last_skill,12,h-81,552,14,G)
 		var status="Идёт бой"
-		if strikes[view]>0: status="Обстрел штаба"
+		if strikes[view]>0: status="Обстрел штаба" if fields[view].traces.is_empty() else "Последние попадания"
 		elif strikes[view]==0: status="Бой завершён"
+		elif view<strike_delays.size() and strike_delays[view]>0: status="Последние попадания"
 		rect(12,h-66,552,55,P,L,11)
 		txt(status,24,h-39,227,17,T,0,true)
 		if fields.size()==2:
@@ -987,8 +1075,13 @@ func draw_bottom(p):
 	elif view:
 		btn(12,h-66,552,55,"Вернуться на своё поле","watch",0,true)
 	elif mode=="prep":
+		if online_active and (players[0].ready or players[0].hp<=0 or not net.is_authorized()):
+			var label="Связь потеряна · переподключение" if not net.is_authorized() else ("Штаб разрушен · наблюдение" if players[0].hp<=0 else "Вы готовы · ожидаем остальных")
+			rect(12,h-66,552,55,P,L,11)
+			txt(label,24,h-39,528,17,T,1,true)
+			return
 		var hint="Выберите машину и укажите клетку на поле"
-		if selected>=0 and not tutorial:
+		if selected>=0 and p.slots[selected] and not tutorial:
 			var u=p.slots[selected]
 			btn(12,h-96,332,29,C.ABILITIES[C.roster[u.i].id].name,"inspect",u.i,false,"",13)
 			btn(352,h-96,212,29,"Продать за "+str(price(u)),"sell",0,false,"",13)
@@ -999,7 +1092,7 @@ func draw_bottom(p):
 			txt("Обучение",422,h-80,140,13,G)
 		txt(hint,12,h-81,407 if tutorial else 552,13,T if tutorial else D)
 		btn(12,h-66,240,55,"Закрыть магазин" if opened else "Открыть магазин","store_close" if opened else "store_open",0,false,"down" if opened else "box",17)
-		btn(261,h-66,303,55,"В бой","battle",0,true,"cross",18)
+		btn(261,h-66,303,55,"Готов" if online_active else "В бой","battle",0,true,"cross",18)
 
 func point(p):
 	return Vector2(field_x+(p.x+.5)*cell_w,grid_y+(p.y+.5)*row)
@@ -1012,13 +1105,20 @@ func draw_motion():
 	if mode!="battle": return
 	canvas=overlay
 	var sim=fields[view]
-	var t=clampf(elapsed*10,0,1)
+	# A finished simulation must not repeatedly interpolate the last movement step.
+	var t=1.0 if sim.result!=null else clampf(elapsed*10,0,1)
 	for u in sim.units:
-		if u.hp<=0 and (sim.time-u.get("down_at",-1.0)>.24 or sim.result!=null and strikes[view]<2.91): continue
+		if u.hp<=0 and (sim.time-u.get("down_at",-1.0)>.24 or sim.result!=null and sim.traces.is_empty()): continue
 		var pos=point(u.old.lerp(u.p,t))
-		machine(u,pos.x,pos.y,u.angle,true)
+		var angle=lerp_angle(u.get("old_angle",u.angle),u.angle,t)
+		if sim.result!=null and sim.result!=0 and u.side==int(sim.result<0) and u.hp>0 and not u.aux:
+			var target=Vector2(left*.5,h-33 if u.side else 33)
+			var wait= strike_delays[view] if view<strike_delays.size() else 0.0
+			var progress=1.0 if strikes[view]>=0 else clampf(1.0-wait/.25,0.0,1.0)
+			angle=lerp_angle(angle,pos.direction_to(target).angle()+PI/2,progress)
+		machine(u,pos.x,pos.y,angle,true)
 		if u.shield>0: canvas.draw_arc(pos,32,0,TAU,24,A,2)
-		if u.stun>sim.time: stars(3,pos.x+10,pos.y-22)
+		if u.get("stun",0.0)>sim.time: stars(3,pos.x+10,pos.y-22)
 	renderer.bind(canvas,glow)
 	for e in sim.traces:
 		if e.has("flight"):
@@ -1027,7 +1127,7 @@ func draw_motion():
 		else:
 			var targets=e.targets.map(func(v):return point(v))
 			renderer.skill(e.id,point(e.from),targets,e.age/e.life,point(e.caster.p),e.caster.angle)
-	if sim.result!=null and strikes[view]>0:
+	if sim.result!=null and strikes[view]>0 and sim.traces.is_empty():
 		var side=int(sim.result<0)
 		var target=Vector2(left*.5,33 if not side else h-33)
 		var phase=fmod(3.15-strikes[view],1.05)
@@ -1067,10 +1167,10 @@ func draw_popup():
 			txt("Листайте вверх и вниз",576-x-365,148,328,20,T,2)
 			return
 		rect(32,115,512,656,P,L,18)
-		var titles={"library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
+		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
 		txt(titles.get(panel,""),58,158,330 if library_mode else 395,25,W,0,true)
 		if library_mode: btn(394,121,140,64,"Назад","close",0,false,"close",18)
-		elif panel!="result": small("close",480,138,"close")
+		elif panel not in ["result","welcome"]: small("close",480,138,"close")
 		popup_body()
 	if msg!="":
 		rect(48,122,480,53,BG,G)
@@ -1078,6 +1178,12 @@ func draw_popup():
 
 func popup_body():
 	match panel:
+		"welcome":
+			icon("insignia",236,205,104,G)
+			txt("КОМАНДИР, К БОЮ!",60,344,456,26,W,1,true)
+			lines("Научитесь покупать и расставлять технику, собирать синергии и вести взвод в бой. Обучение займёт несколько минут.",62,405,452,18)
+			btn(62,602,452,68,"Пройти обучение","welcome_teach",0,true,"school",21)
+			btn(62,683,452,54,"Пропустить обучение","welcome_skip",0,false,"cross",17)
 		"library":
 			lines("Листайте карточки техники, сравнивайте ранги и смотрите способности в действии.",60,220,456,17)
 			btn(60,284,456,86,"Техника и способности   •   18","panel","catalog",true,"box",18)
@@ -1124,10 +1230,18 @@ func popup_body():
 				rect(60+232*i,306,222,114,BG,L)
 				txt("+"+str(report[0 if not i else 3]),60+232*i,346,222,32,A if i else G,1,true)
 				txt("Опыт" if i else "Монеты",60+232*i,391,222)
-			txt("База   5      Накопления   +%d      Бонусы   +%d"%[report[1],report[2]],60,461,456,16,D)
+			txt(("База   %d      Накопления   +%d      Бонусы   +%d")%[5 if not online_active or report[0]>0 else 0,report[1],report[2]],60,461,456,16,D)
 			txt("Серия  %d"%players[0].streak,60,505,456,17)
-			if not offline() and mode=="result": txt("Следующий раунд начнётся автоматически",60,583,456,16,T)
-			btn(60,653,456,65,"В меню" if mode=="end" else "Далее","menu" if mode=="end" else "next",0,true)
+			if online_active:
+				if mode=="end":
+					txt("Рейтинг: сохраняется…" if online_rating==null else "Рейтинг: %+d"%online_rating,60,583,456,23,G,1,true)
+					btn(60,653,456,65,"В меню" if online_rating!=null else "Ожидаем сервер","menu" if online_rating!=null else "noop",0,online_rating!=null)
+				else:
+					txt("Следующий раунд через %d с"%ceili(result_wait),60,583,456,18,T)
+					btn(60,653,456,65,"Ожидание следующего раунда","noop")
+			else:
+				if not offline() and mode=="result": txt("Следующий раунд начнётся автоматически",60,583,456,16,T)
+				btn(60,653,456,65,"В меню" if mode=="end" else "Далее","menu" if mode=="end" else "next",0,true)
 		"help":
 			var y=211
 			for paragraph in ["Покупайте технику и ставьте её на три нижних ряда. Три одинаковые машины одного ранга объединяются. Удерживайте карточку для просмотра характеристик.","Разные модели одной школы или роли усиливают друг друга. Ярость растёт в бою. На отметке 100 срабатывает способность.","Каждые 8 монет приносят ещё одну, максимум 3 за раунд. Заморозка сохраняет магазин. Урон штабу равен сумме звёзд выживших.","Нажмите на командира для просмотра его поля. Для победы сохраните свой штаб последним."]:
@@ -1135,14 +1249,34 @@ func popup_body():
 			lines("Во время подготовки разведка показывает расстановку прошлого раунда. В бою виден текущий состав.",60,600,456,15)
 			btn(60,691,455,68,"К разделам" if library_mode else "Справочник","panel","library" if library_mode else "catalog")
 		"rank":
-			txt("ЛОКАЛЬНЫЙ РЕЙТИНГ",62,240,452,15,D)
-			txt(profile.me.rating,62,307,452,49,G,1,true)
-			txt("%d партий    •    %d побед"%[profile.games,profile.wins],62,365,452)
-			lines("Офлайн · 4 места. Подбираем сохранённые взводы друзей по рейтингу. Через 2 минуты оставшиеся места займут боты. Рейтинг за такую партию не меняется.",62,414,452)
-			btn(62,551,452,61,"Начать подбор","queue",0,true,"cross",18)
-			if profile.ranked():
-				btn(62,629,452,49,"Локальная дуэль за рейтинг","ranked")
-			btn(62,693,452,45,"Друзья и коды","panel","friends")
+			txt("ОНЛАЙН · 4 УЧАСТНИКА",62,214,452,16,T,1,true)
+			if net.is_authorized():
+				txt(online_profile.get("name","Командир"),62,262,452,21,W,1,true)
+				txt(online_profile.get("rating",1000),62,323,452,49,G,1,true)
+				txt("%d партий    •    %d побед"%[online_profile.get("games",0),online_profile.get("wins",0)],62,378,452)
+				lines("До 30 секунд на поиск. Свободные места займут боты. Все покупки, бои и рейтинг рассчитываются сервером.",62,431,452)
+				btn(62,596,452,61,"Начать подбор","online_join",0,true,"cross",18)
+			else:
+				txt("Вход в рейтинговую игру",62,265,452,24,W,1,true)
+				if online_busy:
+					txt("Подключаемся…",62,354,452,18,T)
+				else:
+					btn(62,398,452,59,"Войти как гость (тест)","online_login",0,true,"insignia",18)
+					if not net.token.is_empty(): btn(62,470,452,47,"Повторить подключение","online_retry")
+				lines("Офлайн-игра остаётся доступной без регистрации. VK ID появится после тестирования.",62,566,452,16)
+			if online_status!="": lines(online_status,62,687,452,15)
+		"online_queue":
+			txt("СЕРВЕРНЫЙ ПОДБОР",60,210,456,14,D)
+			txt("%02d с"%maxi(0,ceili((online_deadline-Time.get_ticks_msec())/1000.0)),60,264,456,43,G,1,true)
+			bar(66,307,444,maxf(0.0,(online_deadline-Time.get_ticks_msec())/30000.0),T)
+			for i in 4:
+				var y=338+i*57
+				var found=i<online_found
+				rect(62,y,452,49,BG,L)
+				txt("Вы" if i==0 else ("Игрок найден" if found else "Поиск игрока…"),78,y+24,320,17,W if found else D,0,true)
+				txt("Готов" if found else "Ожидание",387,y+24,111,14,T if found else D,2)
+			lines("Оставшиеся места займут боты после 30 секунд.",62,594,452,15)
+			btn(62,687,452,52,"Отменить поиск","online_cancel")
 		"queue":
 			txt("ОФЛАЙН    /    СНИМКИ ВЗВОДОВ",60,210,456,14,D)
 			txt("%02d:%02d"%[remaining/60,remaining%60],60,259,456,39,G,1,true)
@@ -1202,7 +1336,7 @@ func popup_body():
 			lines("Шансы зависят от уровня. Если модели закончились, магазин перераспределит их шанс.",65,518,446)
 			btn(60,666,456,56,"Все способности","panel","catalog",true)
 		"enemy":
-			var team=seen(pairs[view][1]).slice(0,15).filter(func(u):return u!=null)
+			var team=[] if online_active and pairs[view][0]==pairs[view][1] else seen(pairs[view][1]).slice(0,15).filter(func(u):return u!=null)
 			if mode=="prep":
 				txt("Раунд "+str(turn-1) if team.size() else "Состав пока неизвестен",60,716,456,17,D)
 			for j in team.size():
