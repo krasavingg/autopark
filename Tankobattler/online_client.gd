@@ -3,6 +3,7 @@ extends Node
 signal authenticated(profile: Dictionary)
 signal queue_changed(queue: Variant)
 signal match_changed(state: Dictionary)
+signal match_left(match_id: String)
 signal rating_changed(result: Dictionary)
 signal profile_changed(profile: Dictionary)
 signal failed(code: String)
@@ -177,6 +178,12 @@ func _handle(message: Dictionary) -> void:
 				if data.phase!="prep" or int(data.round)!=_pending_turn or int(own.revision)>_pending_revision:
 					_action_pending=false
 			match_changed.emit(match_state)
+		"match_left":
+			if data is Dictionary and data.get("matchId") is String:
+				if match_state.get("id","")==data.matchId:
+					match_state={}
+					_action_pending=false
+				match_left.emit(data.matchId)
 		"rating": rating_changed.emit(data)
 		"profile":
 			profile = data
@@ -197,6 +204,9 @@ func cancel_queue() -> bool:
 
 func sync_state() -> bool:
 	return _authorized and _send({"type":"sync"})
+
+func leave_match(match_id: String) -> bool:
+	return _authorized and _send({"type":"leave","matchId":match_id})
 
 func watch_field(index: int) -> bool:
 	return _authorized and _send({"type":"watch", "field":index})

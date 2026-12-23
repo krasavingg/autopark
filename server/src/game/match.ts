@@ -4,7 +4,7 @@ import {C, Card, COPIES, RNG, RULES_VERSION, SHOP_ODDS, Slot, STAR, XP_REQ, clam
 export interface Identity {id:string;name:string;rating:number;bot:boolean}
 export interface Player extends Identity {
   hp:number;coins:number;lv:number;xp:number;slots:Slot[];shop:number[];frozen:boolean;streak:number;ready:boolean;revision:number;
-  eliminatedRound:number|null;income:number;xpGain:number;roundDamage:number;
+  eliminatedRound:number|null;eliminationOrder:number;income:number;xpGain:number;roundDamage:number;
 }
 export interface Action {type:string;turn:number;revision:number;slot?:number;from?:number;to?:number}
 type Pair=[number,number];
@@ -29,12 +29,12 @@ export class Match {
   readonly id=randomUUID();readonly createdAt:number;readonly players:Player[];
   private rng:RNG;turn=1;phase:Phase='prep';deadline=0;
   pairs:Pair[]=[];battles:Battle[]=[];strikeUntil:number[]=[];bye:number[]=[];
-  private scouting:Slot[][]=[];private lastStep=0;private endAt=0;
+  private scouting:Slot[][]=[];private lastStep=0;private endAt=0;private eliminationSeq=0;
   lastResult:{round:number;pairs:Pair[];deltas:number[]} | null=null;
   constructor(identities:Identity[],now:number,seed=randomBytes(4).readUInt32LE()){
     if(identities.length!==4||new Set(identities.map(x=>x.id)).size!==4)throw Error('Four distinct seats required');
     this.createdAt=now;this.rng=new RNG(seed);
-    this.players=identities.map(p=>({...p,hp:50,coins:7,lv:2,xp:0,slots:EMPTY(),shop:[],frozen:false,streak:0,ready:false,revision:0,eliminatedRound:null,income:0,xpGain:0,roundDamage:0}));
+    this.players=identities.map(p=>({...p,hp:50,coins:7,lv:2,xp:0,slots:EMPTY(),shop:[],frozen:false,streak:0,ready:false,revision:0,eliminatedRound:null,eliminationOrder:0,income:0,xpGain:0,roundDamage:0}));
     this.prepare(now);
   }
   stock(){
@@ -110,7 +110,6 @@ export class Match {
   private prepare(now:number){
     this.phase='prep';this.deadline=now+Math.min(60,27+this.turn*3)*1000;
     this.battles=[];this.strikeUntil=[];this.scouting=this.players.map(p=>structuredClone(p.slots));
-    const live=this.players.flatMap((p,i)=>p.hp>0?[i]:[]);
     for(const p of this.players){p.ready=p.hp<=0;p.revision++;p.roundDamage=0;p.income=0;p.xpGain=0;if(!p.frozen||p.hp<=0)p.shop=[];}
     // Rotate shop dealing order so the same player does not always reserve first.
     for(let step=0;step<4;step++){
@@ -120,6 +119,10 @@ export class Match {
       p.frozen=false;
       if(p.bot)this.bot(p,i);
     }
+    this.pairSurvivors();
+  }
+  private pairSurvivors(){
+    const live=this.players.flatMap((p,i)=>p.hp>0?[i]:[]);
     this.bye=[];
     if(live.length===4)this.pairs=ROTATION[(this.turn-1)%3].map(p=>[...p] as Pair);
     else if(live.length===3){
@@ -127,6 +130,27 @@ export class Match {
       const bye=live[(this.turn-1)%3];this.bye=[bye];this.pairs=[live.filter(i=>i!==bye) as Pair];
     }else this.pairs=live.length===2?[live as Pair]:[];
   }
+  /** Leaving is an authoritative elimination, not a disconnect. The committed
+   * battle (if any) can still resolve for the other players in that round. */
+  surrender(playerId:string,now:number){
+    const p=this.players.find(p=>p.id===playerId&&!p.bot);
+    if(!p)throw Error('NOT_MEMBER');
+    if(this.phase==='end'||p.hp<=0)return;
+    p.hp=0;p.eliminatedRound=this.turn;p.eliminationOrder=++this.eliminationSeq;p.ready=true;p.shop=[];p.frozen=false;
+    p.income=0;p.xpGain=0;p.roundDamage=0;p.revision++;
+    if(this.players.filter(q=>q.hp>0).length<=1){this.end(now);return;}
+    if(this.phase==='prep'){
+      // Re-pair only. Do not reset the remaining players' shops, XP or timer.
+      this.pairSurvivors();
+      if(this.players.every(q=>q.ready))this.launch(now);
+    }
+  }
+  /** No spectator or human combatant remains. Resolve the bot-only remainder
+   * by the existing HQ-HP tie breaker rather than consuming server time. */
+  finishUnobserved(now:number){
+    if(this.phase!=='end'&&this.players.every(p=>p.bot||p.hp<=0))this.end(now);
+  }
+  private end(now:number){this.phase='end';this.endAt=now;this.deadline=0;}
   action(playerId:string,a:Action,now:number){
     const p=this.players.find(p=>p.id===playerId&&!p.bot);
     if(!p)throw Error('NOT_MEMBER');
@@ -162,20 +186,20 @@ export class Match {
     p.xpGain=Number(p.lv<8);this.experience(p,1);
   }
   private settle(now:number){
-    const deltas=this.battles.map(b=>b.result!);
+    const deltas=this.battles.map(b=>b.result!),eliminationOrder=++this.eliminationSeq;
     this.lastResult={round:this.turn,pairs:this.pairs,deltas};
     for(let i=0;i<this.pairs.length;i++){
       const [a,b]=this.pairs[i],delta=deltas[i];
       for(const [seat,score] of [[a,delta],[b,-delta]]){
-        const p=this.players[seat];p.roundDamage=Math.max(0,-score);p.hp=Math.max(0,p.hp-p.roundDamage);
-        if(p.hp===0){p.eliminatedRound=this.turn;p.shop=[];p.frozen=false;}
+        const p=this.players[seat];if(p.hp<=0)continue;p.roundDamage=Math.max(0,-score);p.hp=Math.max(0,p.hp-p.roundDamage);
+        if(p.hp===0){p.eliminatedRound=this.turn;p.eliminationOrder=eliminationOrder;p.shop=[];p.frozen=false;}
         else this.reward(p,score);
       }
     }
-    for(const seat of this.bye)this.reward(this.players[seat],0,true);
+    for(const seat of this.bye)if(this.players[seat].hp>0)this.reward(this.players[seat],0,true);
     const live=this.players.filter(p=>p.hp>0);
     // Guard against endless all-draw matches. Ties at turn cap are resolved by HQ HP.
-    if(live.length<=1||this.turn>=100){this.phase='end';this.endAt=now;this.deadline=0;return;}
+    if(live.length<=1||this.turn>=100){this.end(now);return;}
     this.phase='result';this.deadline=now+4000;
   }
   tick(now:number):boolean{
@@ -195,9 +219,13 @@ export class Match {
     return changed;
   }
   placements(){
-    // Same-round eliminations share place; surviving players are ordered by HQ HP.
-    const score=(p:Player)=>p.hp>0?1000+p.hp:p.eliminatedRound??0;
-    return this.players.map(p=>({id:p.id,name:p.name,bot:p.bot,rating:p.rating,place:1+this.players.filter(q=>score(q)>score(p)).length,hp:p.hp}));
+    // Simultaneous combat eliminations share a place. Earlier surrender
+    // events are ordered before later eliminations, even in the same round.
+    const compare=(a:Player,b:Player)=>{
+      if(a.hp>0||b.hp>0)return a.hp-b.hp;
+      return (a.eliminatedRound??0)-(b.eliminatedRound??0)||a.eliminationOrder-b.eliminationOrder;
+    };
+    return this.players.map(p=>({id:p.id,name:p.name,bot:p.bot,rating:p.rating,place:1+this.players.filter(q=>compare(q,p)>0).length,hp:p.hp}));
   }
   view(id:string,now:number,watch?:number,includeFx=true){
     const me=this.players.findIndex(p=>p.id===id&&!p.bot);

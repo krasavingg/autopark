@@ -20,6 +20,9 @@ var online_global=[]
 var online_bye=false
 var online_stock=[]
 var online_suppressed=""
+var online_leave_pending=""
+var online_leave_retry_at=0
+var online_elimination_prompted=false
 var online_strike_start=[]
 var online_strike_end=[]
 var online_reconnecting=false
@@ -34,6 +37,7 @@ func init_online():
 	net.authenticated.connect(_online_authenticated)
 	net.queue_changed.connect(_online_queue)
 	net.match_changed.connect(_online_state)
+	net.match_left.connect(_online_left)
 	net.rating_changed.connect(_online_rating)
 	net.profile_changed.connect(func(p):online_profile=p;refresh.emit())
 	net.leaderboard_changed.connect(func():
@@ -103,6 +107,8 @@ func _online_authenticated(p):
 	# App-private file, no token in logs or in the old local profile.
 	var file=FileAccess.open(online_session_path,FileAccess.WRITE)
 	if file: file.store_string(net.token)
+	if not online_leave_pending.is_empty():
+		_send_online_leave()
 	refresh.emit()
 
 func _online_queue(q):
@@ -117,6 +123,7 @@ func _online_queue(q):
 func _online_disconnected(code):
 	online_busy=false
 	if code==4003:
+		online_leave_pending=""
 		net.token=""
 		online_profile={}
 		online_retry=0
@@ -128,6 +135,7 @@ func _online_disconnected(code):
 			mode="menu"
 			panel="rank"
 	elif code==4000:
+		online_leave_pending=""
 		online_status="Аккаунт открыт на другом устройстве"
 		online_retry=0
 		online_reconnecting=false
@@ -160,6 +168,12 @@ func _online_error(code):
 		"BAD_SLOT":"Неверная клетка",
 		"SERVER_ERROR":"Ошибка сервера. Попробуйте ещё раз."
 	}
+	if not online_leave_pending.is_empty() and code in ["UNKNOWN_MESSAGE","BAD_MATCH_ID","UPDATE_REQUIRED"]:
+		online_leave_pending=""
+		panel="eliminated" if online_active and players[0].hp<=0 else ("result" if mode=="end" else "leave_confirm")
+		notice("Сервер не поддерживает выход. Попробуйте позже.")
+		refresh.emit()
+		return
 	var message=labels.get(code,"Не удалось выполнить действие: "+code)
 	if code=="UPDATE_REQUIRED": online_retry=0;online_reconnecting=false
 	elif code=="WS_CONNECT_FAILED" and (online_active or panel=="rank") and not net.token.is_empty():
@@ -178,7 +192,7 @@ func _online_rating(data):
 	refresh.emit()
 
 func online_can_edit():
-	return online_active and mode=="prep" and not players.is_empty() and players[0].hp>0 and not players[0].ready and view==0 and net.is_authorized() and clock>0.0
+	return online_active and online_leave_pending.is_empty() and mode=="prep" and not players.is_empty() and players[0].hp>0 and not players[0].ready and view==0 and net.is_authorized() and clock>0.0
 
 func _slots(raw):
 	var slots=[]
@@ -188,11 +202,16 @@ func _slots(raw):
 	return slots
 
 func _online_state(state):
-	if state.id==online_suppressed and state.phase=="end": return
+	if state.id==online_suppressed: return
 	# Don't replace offline gameplay with an unsolicited snapshot.
 	if not online_active and mode!="menu": return
 	var first=not online_active or online_id!=state.id
+	if first:
+		online_elimination_prompted=false
+		online_leave_pending=""
+		online_leave_retry_at=0
 	var previous_phase=mode
+	var previous_panel=panel
 	var previous_view=view
 	var previous_turn=turn
 	var new_round=first or previous_turn!=int(state.round)
@@ -325,7 +344,20 @@ func _online_state(state):
 			finish_text="Место %d из 4"%online_place
 		# Keep the battle timer display valid even after reconnecting straight to results.
 		view=clampi(view,0,pairs.size()-1)
-	if mode!="battle" or mode_changed or new_round or previous_view!=view: refresh.emit()
+	# Keep the decision modal across round transitions; only show elimination
+	# once, even if another pair is still fighting or the player reconnects.
+	if not online_leave_pending.is_empty():
+		panel="leaving"
+	elif players[0].hp<=0 and not online_elimination_prompted:
+		online_elimination_prompted=true
+		panel="eliminated"
+		menu_open=false
+		opened=false
+	elif previous_panel=="eliminated" and players[0].hp<=0:
+		panel="eliminated"
+	elif previous_panel=="leave_confirm" and mode!="end":
+		panel="leave_confirm"
+	if mode!="battle" or mode_changed or new_round or previous_view!=view or panel!=previous_panel: refresh.emit()
 
 func _update_remote_strikes():
 	var now=Time.get_ticks_msec()
@@ -373,16 +405,53 @@ func online_ready():
 	net.action("ready")
 	selected=-1
 
-func online_leave_end():
-	online_suppressed=online_id
+func online_request_leave():
+	if not online_active or not online_leave_pending.is_empty(): return
+	if mode=="end" or players[0].hp<=0:
+		online_confirm_leave()
+	else:
+		panel="leave_confirm"
+		refresh.emit()
+
+func online_confirm_leave():
+	if not online_active or not online_leave_pending.is_empty(): return
+	online_leave_pending=online_id
+	panel="leaving"
+	opened=false
+	selected=-1
+	_send_online_leave()
+	refresh.emit()
+
+func _send_online_leave():
+	if online_leave_pending.is_empty(): return
+	online_leave_retry_at=Time.get_ticks_msec()+3000
+	if net.is_authorized():
+		net.leave_match(online_leave_pending)
+	elif not net.token.is_empty() and not online_busy and online_retry==0:
+		online_retry=Time.get_ticks_msec()+1
+
+func _online_left(match_id):
+	if match_id!=online_leave_pending or match_id!=online_id: return
+	online_suppressed=match_id
+	online_leave_pending=""
+	online_leave_retry_at=0
 	online_active=false
+	online_id=""
 	ranked=false
+	menu_open=false
+	opened=false
+	selected=-1
 	mode="menu"
 	panel=""
 	refresh.emit()
 
+func online_leave_end():
+	online_request_leave()
+
 func tick(dt):
 	var now=Time.get_ticks_msec()
+	if active and not online_leave_pending.is_empty() and now>=online_leave_retry_at:
+		_send_online_leave()
 	if online_retry>0 and now>=online_retry and active:
 		online_retry=0
 		online_busy=true

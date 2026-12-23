@@ -212,7 +212,7 @@ func _notification(what):
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: save()
 	if what==NOTIFICATION_WM_GO_BACK_REQUEST:
 		if panel!="": close()
-		elif mode in ["prep","battle"]: act("options",0)
+		elif mode in ["prep","battle","result"]: act("options",0)
 		elif mode=="menu": get_tree().quit()
 
 func _input(event):
@@ -487,7 +487,10 @@ func inspect(key,k):
 	show_panel("card")
 
 func close():
-	if panel=="welcome": return
+	if panel in ["welcome","leaving"]: return
+	if panel=="eliminated":
+		act("online_spectate",0)
+		return
 	if panel=="online_queue":
 		online_cancel()
 		return
@@ -552,6 +555,12 @@ func act(key,k):
 			online_login(name_edit.text)
 		"online_join": online_join()
 		"online_cancel": online_cancel()
+		"online_leave": online_request_leave()
+		"online_confirm_leave": online_confirm_leave()
+		"online_spectate":
+			if online_active and online_leave_pending.is_empty():
+				menu_open=false
+				panel="result" if mode=="end" else ""
 		"online_retry": online_open_rank()
 		"leaderboard_refresh":
 			page=0
@@ -589,7 +598,7 @@ func act(key,k):
 			show_panel("options")
 		"menu":
 			if online_active:
-				if mode=="end": online_leave_end()
+				online_request_leave()
 			else:
 				menu_open=false
 				save()
@@ -912,7 +921,7 @@ func draw_menu():
 	draw_texture_rect_region(art.hero,Rect2(left,0,width,h),Rect2(Vector2(0,(1155-crop.y)*.55),crop))
 	draw_rect(Rect2(left,0,width,h),Color("08152230"))
 	icon("insignia",left+25,26,38,G)
-	txt("NATIVE  0.2.6",left+76,44,width-94,15,W,0,true)
+	txt("NATIVE  0.2.7",left+76,44,width-94,15,W,0,true)
 	top_controls(false)
 	draw_texture_rect(art.wordmark,Rect2(33,88,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,194,556,17,G,1,true)
@@ -1186,10 +1195,10 @@ func draw_popup():
 			draw_leaderboard()
 			return
 		rect(32,115,512,656,P,L,18)
-		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
+		var titles={"welcome":"Добро пожаловать","library":"База знаний","economy":"Экономика","schools":"Синергии","queue":"Подбор на четверых","online_queue":"Подбор на четверых","preview":"Способность","result":finish_text,"help":"Как играть","replace":"Начать заново?","options":"Меню","leave_confirm":"Покинуть матч?","eliminated":"Вы выбыли","leaving":"Выход из матча","syn":"Синергии","enemy":"Противник","card":"Характеристики","odds":"Шансы магазина","catalog":"Справочник техники","rank":"Рейтинговая игра","friends":"Друзья"}
 		txt(titles.get(panel,""),58,158,330 if library_mode else 395,25,W,0,true)
 		if library_mode: btn(394,121,140,64,"Назад","close",0,false,"close",18)
-		elif panel not in ["result","welcome"]: small("close",480,138,"close")
+		elif panel not in ["result","welcome","leaving","eliminated"]: small("close",480,138,"close")
 		popup_body()
 	if msg!="":
 		rect(48,122,480,53,BG,G)
@@ -1235,9 +1244,28 @@ func popup_body():
 			btn(60,333,220,58,"Музыка  "+("Вкл" if profile.music else "Выкл"),"music")
 			btn(292,333,224,58,"Звук  "+("Вкл" if profile.sound else "Выкл"),"sound")
 			lines("Обе пары сражаются одновременно. Итоги появятся после завершения всех боёв.",60,445,456)
-			if offline() and mode=="prep": btn(60,553,456,58,"Сохранить и выйти","menu")
+			if online_active: btn(60,553,456,58,"Покинуть матч","online_leave")
+			elif offline() and mode=="prep": btn(60,553,456,58,"Сохранить и выйти","menu")
 			btn(60,645,456,64,"Вернуться в игру","close",0,true)
 
+		"leave_confirm":
+			txt("Сдаться и выйти?",60,248,456,28,G,1,true)
+			lines("Вы будете считаться выбывшим из партии. Рейтинг будет рассчитан по итогам матча. Остальные игроки продолжат сражаться.",60,319,456,18)
+			btn(60,581,456,65,"Сдаться и покинуть матч","online_confirm_leave",0,true)
+			btn(60,663,456,65,"Продолжить игру","close")
+		"eliminated":
+			txt("Штаб уничтожен",60,247,456,27,G,1,true)
+			lines("Для вас матч завершён. Можно выйти в главное меню или остаться и наблюдать за остальными игроками.",60,316,456,18)
+			if mode=="end":
+				txt("Место %d из 4"%online_place,60,449,456,25,W,1,true)
+			txt("Рейтинг: %+d"%online_rating if online_rating!=null else "Рейтинг сохранится по итогам партии",60,505,456,17,T,1,true)
+			btn(60,581,456,65,"Покинуть матч","online_confirm_leave",0,true)
+			if mode!="end": btn(60,663,456,65,"Наблюдать","online_spectate")
+			else: btn(60,663,456,65,"Посмотреть итоги","online_spectate")
+		"leaving":
+			txt("Ожидаем подтверждение сервера",60,273,456,23,G,1,true)
+			lines("Запрос на выход будет повторён при потере связи. Не закрывайте игру до подтверждения.",60,347,456,18)
+			txt("Подключение есть" if net.is_authorized() else "Нет связи · переподключение…",60,474,456,18,T)
 		"replace":
 			lines("Текущее сохранение будет заменено новой партией.",60,228,456,18)
 			btn(60,618,456,58,"Начать","confirm",0,true)
@@ -1254,10 +1282,10 @@ func popup_body():
 			if online_active:
 				if mode=="end":
 					txt("Рейтинг: сохраняется…" if online_rating==null else "Рейтинг: %+d"%online_rating,60,583,456,23,G,1,true)
-					btn(60,653,456,65,"В меню" if online_rating!=null else "Ожидаем сервер","menu" if online_rating!=null else "noop",0,online_rating!=null)
+					btn(60,653,456,65,"В меню","online_leave",0,true)
 				else:
 					txt("Следующий раунд через %d с"%ceili(result_wait),60,583,456,18,T)
-					btn(60,653,456,65,"Ожидание следующего раунда","noop")
+					btn(60,653,456,65,"Покинуть матч","online_leave")
 			else:
 				if not offline() and mode=="result": txt("Следующий раунд начнётся автоматически",60,583,456,16,T)
 				btn(60,653,456,65,"В меню" if mode=="end" else "Далее","menu" if mode=="end" else "next",0,true)

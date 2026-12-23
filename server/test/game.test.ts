@@ -101,3 +101,43 @@ test('HQ barrage waits 1.45 seconds after the last combat tick',()=>{
   }
   assert.fail('Battle did not finish');
 });
+
+test('surrender during preparation releases stock, re-pairs survivors, preserves economy and ranks sequential exits',()=>{
+  const m=new Match(four(),1000,1234),[a,b,c,d]=m.players;
+  const stock=m.stock(),reserved=[...a.shop],shop=[...b.shop],deadline=m.deadline;
+  m.surrender(a.id,1100);
+  assert.equal(a.hp,0);assert.equal(a.eliminatedRound,1);assert(a.ready);
+  assert.equal(m.phase,'prep');assert.equal(m.deadline,deadline);
+  assert.deepEqual(b.shop,shop);assert.equal(b.coins,7);
+  assert(!m.pairs.flat().includes(0));assert(!m.bye.includes(0));
+  for(let i=0;i<stock.length;i++)assert.equal(m.stock()[i],stock[i]+reserved.filter(x=>x===i).length);
+  assert.throws(()=>m.action(a.id,{type:'roll',turn:1,revision:a.revision},1101),/PHASE_LOCKED/);
+  const revision=a.revision;m.surrender(a.id,1102);assert.equal(a.revision,revision);
+  m.surrender(b.id,1103);assert.deepEqual(m.pairs,[[2,3]]);
+  m.surrender(c.id,1104);assert.equal(m.phase,'end');assert.equal(m.finishedAt,1104);
+  assert.deepEqual(m.placements().map(p=>p.place),[4,3,2,1]);
+  m.surrender(d.id,1105);assert.equal(d.hp,50,'winner leaving does not forfeit completed result');
+  assert(rate(m.placements())[0].delta<0);
+});
+
+test('surrender mid-battle does not award income or re-eliminate after the committed fight',()=>{
+  const m=new Match(four(),0,17),[a,b]=m.players;
+  for(const p of m.players)p.slots[2]={i:0,star:1};
+  m.tick(m.deadline);assert.equal(m.phase,'battle');
+  const coins=a.coins;
+  m.surrender(a.id,30100);const order=a.eliminationOrder;
+  assert.equal(m.phase,'battle');assert.equal(a.hp,0);
+  for(let now=30200;now<80000&&m.phase==='battle';now+=100)m.tick(now);
+  assert.equal(m.phase,'result');assert.equal(a.coins,coins);assert.equal(a.income,0);
+  assert.equal(a.eliminationOrder,order);assert(b.income>0||b.hp===0);
+  // Leaving an already defeated player's room cannot change their placement.
+  const place=m.placements()[0].place;const round=a.eliminatedRound;
+  m.surrender(a.id,80001);assert.equal(a.eliminatedRound,round);assert.equal(m.placements()[0].place,place);
+});
+
+test('a lone human can surrender to bots, and an unobserved bot-only remainder can close',()=>{
+  const humanPlayer=human(0),m=new Match([humanPlayer,...botsFor([humanPlayer])],0,123);
+  m.surrender(humanPlayer.id,10);m.finishUnobserved(11);
+  assert.equal(m.phase,'end');assert.equal(m.placements()[0].place,4);
+  assert(rate(m.placements())[0].delta<0);
+});

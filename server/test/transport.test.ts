@@ -45,5 +45,33 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     assert(updated.players[updated.me].coins<p.coins);
     c.send({type:'action',action:{type:'buy',slot:1,turn:state.round,revision:p.revision}});
     assert.equal((await c.wait('error')).code,'STALE_STATE');
+    // A real user can forfeit during preparation, receive an acknowledgement,
+    // start a new search, and retry an old leave without affecting the queue.
+    c.send({type:'leave',matchId:state.id});
+    assert.equal((await c.wait('match_left')).matchId,state.id);
+    const remaining=await clients[1].wait('match',s=>s.players.find((p:any)=>p.id===users[0].profile.id).hp===0);
+    assert.equal(remaining.phase,'prep');
+    c.send({type:'sync'});await c.wait('queue',q=>q===null);
+    c.send({type:'join'});await c.wait('queue',q=>q?.found===1);
+    c.send({type:'leave',matchId:state.id});await c.wait('match_left',d=>d.matchId===state.id);
+    c.send({type:'sync'});await c.wait('queue',q=>q?.found===1);
+    // Finish old match while the first player is already queued. Rating and
+    // games must still be persisted once, and the menu receives a profile.
+    for(const other of clients.slice(1,3)){
+      other.send({type:'leave',matchId:state.id});
+      await other.wait('match_left',d=>d.matchId===state.id);
+    }
+    const final=await clients[3].wait('match',s=>s.phase==='end');
+    assert.equal(final.placements.find((p:any)=>p.id===users[0].profile.id).place,4);
+    await clients[3].wait('rating',d=>d.matchId===state.id);
+    const profile=await c.wait('profile',d=>d.games===1);
+    assert(profile.rating<1000);
+    const headers={Authorization:'Bearer '+users[0].token};
+    const history=await (await fetch(base+'/me/history',{headers})).json() as any[];
+    assert.equal(history.length,1);assert.equal(history[0].id,state.id);
+    c.send({type:'leave',matchId:state.id});await c.wait('match_left',d=>d.matchId===state.id);
+    const after=await (await fetch(base+'/me',{headers})).json() as {games:number};
+    assert.equal(after.games,1);
+
   }finally{for(const ws of sockets)ws.terminate();process.kill('SIGTERM');await once(process,'exit');}
 });
