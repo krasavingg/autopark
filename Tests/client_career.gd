@@ -11,10 +11,16 @@ func run():
 	await process_frame
 	assert(not g.buttons.any(func(b):return b[1]=="teach"))
 	assert(g.buttons.any(func(b):return b[1]=="career_course"))
+	# The crew voice feature is suspended even for existing profiles with speech on.
+	assert(not g.CREW_VOICE_ENABLED)
+	g.career.d.voice=true
 	g.act("career_check",0)
-	assert(g.radio.playing and g.radio.stream.get_length()>0)
+	assert(not g.radio.playing and g.radio.stream==null)
+	for event in g.CALLS:
+		g.crew_line(event)
+		assert(not g.radio.playing and g.radio.stream==null)
 	g.act("career_option","voice")
-	assert(not g.radio.playing)
+	assert(g.career.d.voice and not g.radio.playing)
 	g.act("career_course",0)
 	assert(g.course_active and g.wide_prep())
 	for round_no in [1,2]:

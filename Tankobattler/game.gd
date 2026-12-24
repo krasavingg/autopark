@@ -1868,7 +1868,10 @@ func draw_match_menu():
 	txt("Действия",b,y+190,416,21,W,0,true)
 	audio_toggle(a,y+213,392,"Музыка","music",profile.music)
 	audio_toggle(a,y+291,392,"Эффекты","sound",profile.sound)
-	btn(a,y+368,190,49,"Речь "+("Вкл" if career.d.voice else "Выкл"),"career_option","voice")
+	if CREW_VOICE_ENABLED:
+		btn(a,y+368,190,49,"Речь "+("Вкл" if career.d.voice else "Выкл"),"career_option","voice")
+	else:
+		txt("Речь временно отключена",a,y+394,190,14,D,1)
 	btn(a+200,y+368,190,49,"Советы "+("Вкл" if career.d.tips else "Выкл"),"career_option","tips")
 	var save_allowed=offline() and mode in ["prep","result"]
 	if save_allowed:
@@ -2568,6 +2571,8 @@ const BUILDS=[
 var section=0
 var tank_idx=0
 var paint_angle=PI/2
+# Temporarily disable crew speech without changing the saved voice preference.
+const CREW_VOICE_ENABLED=false
 var radio=AudioStreamPlayer.new()
 var radio_next={}
 var last_call=0
@@ -2611,11 +2616,13 @@ func dispatch_career(key,k):
 				if online_can_edit() and k in choices: net.action("doctrine",{"slot":k})
 			else: select_order(k)
 		"career_option":
+			if k=="voice" and not CREW_VOICE_ENABLED: return
 			career.d[k]=not career.d[k]
 			if k=="voice":
 				if career.d.voice: crew_line("check")
 				else: radio.stop()
 		"career_check":
+			if not CREW_VOICE_ENABLED: return
 			career.d.voice=true
 			crew_line("check")
 		"career_build": career.d.build=k if career.d.build!=k else -1
@@ -2755,7 +2762,10 @@ func draw_hangar():
 	txt("АНГАР",x+62,148,146,23,W,0,true)
 	for j in 4:
 		btn(x+206+j*151,128,142,41,["Медали","Задания","Сборки","Сезон"][j],"career_tab",j+1,false,"",16)
-	btn(574,128,168,41,"Проверка связи","career_check",0,false,"headphones",14)
+	if CREW_VOICE_ENABLED:
+		btn(574,128,168,41,"Проверка связи","career_check",0,false,"headphones",14)
+	else:
+		txt("Речь отключена",574,150,168,14,D,1)
 	small("close",755,127,"close")
 	hangar_bay(Rect2(-230,183,654,320))
 	icon(d.nation,-210,203,36)
@@ -2930,7 +2940,7 @@ func draw_damage(pos,size,hp):
 	if hp==0: canvas.draw_circle(pos,size*.24,Color("100f11a0"))
 
 func crew_line(event):
-	if not career.d.voice or not active: return
+	if not CREW_VOICE_ENABLED or not career.d.voice or not active: return
 	var now=Time.get_ticks_msec()
 	if event not in ["check","merge","critical","win","defeat","finish","course"] and (radio.playing or now<last_call): return
 	var clips=CALLS[event]
