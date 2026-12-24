@@ -31,8 +31,14 @@ func run():
 	a.name_edit.text=b.net.profile.name
 	a.act("friend_add",0)
 	assert(await wait_for(func():return a.contacts.get("outgoing",[]).size()==1))
-	b.net.social()
-	assert(await wait_for(func():return b.contacts.get("incoming",[]).size()==1))
+	assert(await wait_for(func():return b.inbox.any(func(n):return n.kind=="friend_request")))
+	b.act("panel","notifications")
+	assert(await wait_for(func():return b.inbox_unread==1))
+	await process_frame
+	assert(b.buttons.any(func(button):return button[1]=="inbox_read_all"))
+	b.act("inbox_open",b.inbox[0])
+	assert(b.panel=="friends" and b.social_tab==2)
+	assert(await wait_for(func():return b.inbox_unread==0 and b.contacts.get("incoming",[]).size()==1))
 	b.act("friend_change",["add",a.net.profile.name,a.net.profile.id])
 	assert(await wait_for(func():return b.contacts.get("friends",[]).size()==1))
 	a.net.social()
@@ -49,6 +55,7 @@ func run():
 	a.name_edit.text="Привет! Проверяем чат друзей."
 	a.act("friend_send",0)
 	assert(await wait_for(func():return a.friend_messages.size()==1 and b.friend_messages.size()==1))
+	assert(await wait_for(func():return b.inbox.any(func(n):return n.kind=="direct_message")))
 	a.act("friend_back",0)
 	b.act("friend_back",0)
 	a.act("friend_party",["invite",b.net.profile.id])

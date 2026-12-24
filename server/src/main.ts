@@ -4,6 +4,7 @@ import {NestFactory} from '@nestjs/core';
 import {ApiBearerAuth,ApiBody,DocumentBuilder,SwaggerModule} from '@nestjs/swagger';
 import {STORE,Store,PgStore,MemoryStore,nickname} from './store';
 import {Lobby} from './lobby';
+import {startPush} from './push';
 import {C,RULES_VERSION} from './game/catalog';
 
 @Controller()
@@ -51,15 +52,16 @@ async function bootstrap(){
   const app=await NestFactory.create(AppModule);
   const store=app.get<Store>(STORE),lobby=app.get(Lobby);
   await store.init();
+  const stopPush=await startPush(store);
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.7').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.9').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());
   await app.listen(Number(process.env.PORT??3000),process.env.HOST??'0.0.0.0');
   let stopping=false;
-  const shutdown=async()=>{if(stopping)return;stopping=true;lobby.close();await app.close();await store.close();};
+  const shutdown=async()=>{if(stopping)return;stopping=true;stopPush();lobby.close();await app.close();await store.close();};
   process.once('SIGTERM',()=>void shutdown());process.once('SIGINT',()=>void shutdown());
 }
 void bootstrap().catch(err=>{console.error(err);process.exit(1);});

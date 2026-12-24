@@ -57,6 +57,10 @@ test('friend notes, private history, invited group search and cancellation over 
     for(const n of [1,2]){
       c[0].send({type:'social',action:'add',name:users[n].profile.name,target:ids[n]});
       await c[0].wait('social',d=>d.status==='OK');
+      const request=await c[n].wait('notification',d=>d.kind==='friend_request');
+      assert.equal(request.target,ids[0]);
+      c[n].send({type:'notification_read',id:request.id});
+      await c[n].wait('notifications',d=>d.items.some((x:any)=>x.id===request.id&&x.read));
       c[n].send({type:'social',action:'add',name:users[0].profile.name,target:ids[0]});
       await c[n].wait('social',d=>d.friends.some((p:any)=>p.id===ids[0]));
     }
@@ -70,12 +74,14 @@ test('friend notes, private history, invited group search and cancellation over 
     const message=(await c[0].wait('direct_message')).message;
     assert.equal(message.sender,ids[0]);
     assert.deepEqual((await c[1].wait('direct_message')).message,message);
+    assert.equal((await c[1].wait('notification',d=>d.kind==='direct_message')).target,ids[0]);
     assert(!c[2].inbox.some(m=>m.type==='direct_message'));
     c[1].send({type:'direct_history',target:ids[0]});
     assert.deepEqual((await c[1].wait('direct_history')).messages,[message]);
     for(const n of [1,2]){
       c[0].send({type:'party',action:'invite',target:ids[n]});
       await c[n].wait('party',d=>d.invite?.id===ids[0]);
+      assert.equal((await c[n].wait('notification',d=>d.kind==='party_invite')).target,ids[0]);
       c[n].send({type:'party',action:'accept',target:ids[0]});
       await c[0].wait('party',d=>d.members.length===n+1);
     }

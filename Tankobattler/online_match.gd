@@ -85,6 +85,7 @@ func init_identity():
 	else:
 		panel="" if profile.taught else "welcome"
 		if net.token.is_empty() and profile.rank_cache.is_empty(): register_profile()
+		elif not net.token.is_empty(): connect_profile()
 
 func register_profile():
 	if nickname_conflict: return
@@ -107,8 +108,8 @@ func _guest_created():
 	online_status=""
 	if _save_guest_session(): profile.signup_key=""
 	_cache_profile(net.profile)
-	# Offline players need a single HTTP request, not a live game socket.
-	if panel in ["rank","account","friends"]: connect_profile()
+	# Connect once after guest registration so online alerts arrive from any screen.
+	connect_profile()
 	refresh.emit()
 
 func _cache_profile(p):
@@ -186,7 +187,7 @@ func _send_rename(nick):
 
 func online_resume():
 	if not profile.signup_key.is_empty() and net.token.is_empty(): register_profile()
-	if not online_active and panel not in ["rank","online_queue","account","rename","identify","friends"]: return
+	if not online_active and mode!="menu" and panel not in ["rank","online_queue","account","rename","identify","friends","notifications"]: return
 	if net.is_authorized():
 		net.resume_session()
 	elif not net.token.is_empty() and not online_busy:
@@ -307,9 +308,9 @@ func _online_disconnected(code):
 			panel="rank"
 	else:
 		online_status="Нет связи с сервером. Можно продолжить офлайн."
-		if online_active or panel in ["rank","online_queue","friends"]:
+		if online_active or mode=="menu" or panel in ["rank","online_queue","friends","notifications"]:
 			online_status="Связь потеряна. Переподключение…"
-			online_retry=Time.get_ticks_msec()+3000
+			online_retry=Time.get_ticks_msec()+(3000 if online_active else 15000)
 			online_reconnecting=true
 	refresh.emit()
 

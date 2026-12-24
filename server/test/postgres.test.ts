@@ -32,6 +32,16 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
       assert.equal((await db.query("SELECT id FROM players WHERE name='Повтор'")).rowCount,1);
     }finally{await db.end();}
     const a=users[0].profile,b=users[1].profile;
+    const alert=await store.addNotice(a.id,{kind:'system',title:'PG test',body:'Persistent notice'});
+    await store.putDevice(a.id,{installation:randomUUID(),token:randomUUID(),social:true,system:false});
+    await store.init();
+    assert.equal((await store.notices(a.id)).items[0].id,alert.id);
+    assert.equal((await store.notices(b.id)).unread,0);
+    await store.readNotices(b.id,alert.id);
+    assert.equal((await store.notices(a.id)).unread,1);
+    await store.readNotices(a.id,alert.id);
+    assert.equal((await store.notices(a.id)).unread,0);
+    assert.equal((await store.devices(a.id))[0].system,false);
     assert.equal(await store.directHistory(a.id,b.id),null);
     await store.friend(a.id,b.name,false,b.id);
     await store.friend(b.id,a.name,false,a.id);

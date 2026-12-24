@@ -109,10 +109,51 @@ func _exit_tree():
 		player.stop()
 		player.stream=null
 
+var inbox:Array=[]
+var inbox_unread=0
+var inbox_loaded=false
+var inbox_filter=0
+var inbox_refresh_at=0
+var inbox_detail={}
+var pending_chat_target=""
+var inbox_toast={}
+var inbox_toast_until=0
+var push=preload("res://push_client.gd").new()
+
 func _ready():
 	init_online()
+	push.setup(net)
+	net.notifications_received.connect(func(data):
+		var fresh:Array=data.get("items",[])
+		if inbox_loaded and mode=="menu" and panel=="":
+			var unseen=fresh.filter(func(item):return not item.get("read",false) and not inbox.any(func(previous):return previous.id==item.id))
+			if not unseen.is_empty():
+				inbox_toast=unseen[0]
+				inbox_toast_until=Time.get_ticks_msec()+5500
+		inbox=fresh
+		inbox_unread=int(data.get("unread",0))
+		inbox_loaded=true
+		redraw())
+	net.disconnected.connect(func(code):
+		if code in [4000,4003]:
+			inbox=[]
+			inbox_unread=0
+			inbox_loaded=false
+			inbox_detail={}
+			inbox_toast={}
+			redraw())
+	net.notification_received.connect(func(data):
+		if data.get("kind") in ["friend_request","friend_accepted"] and panel=="friends":net.social()
+		if mode=="menu" and panel!="identify":
+			inbox_toast=data
+			inbox_toast_until=Time.get_ticks_msec()+5500
+		redraw())
 	net.social_received.connect(func(data):
 		contacts=data
+		if panel=="friends" and pending_chat_target!="":
+			var f=contacts.get("friends",[]).filter(func(person):return person.id==pending_chat_target)
+			pending_chat_target=""
+			if not f.is_empty():act("friend_chat",f[0])
 		if friend_view=="chat" and not contacts.get("friends",[]).any(func(f):return f.id==friend_selected.get("id","")): friend_view="list"
 		social_note={"SELF":"Это ваш позывной","NOT_FOUND":"Игрок не найден. Проверьте позывной.","OK":"Список обновлён","NOTE_SAVED":"Заметка сохранена","FRIEND_REQUIRED":"Сначала добавьте игрока в друзья"}.get(data.get("status",""),"")
 		redraw())
@@ -319,6 +360,20 @@ func _input(event):
 
 func _process(dt):
 	update_party_presence()
+	var now=Time.get_ticks_msec()
+	if push.poll() and panel=="notifications":redraw()
+	if push.opened!="" and mode=="menu" and panel not in ["identify","welcome"] and inbox_loaded:
+		var selected_notice=inbox.filter(func(n):return n.id==push.opened)
+		push.opened=""
+		show_panel("notifications")
+		if not selected_notice.is_empty():act("inbox_open",selected_notice[0])
+	if net.is_authorized() and net.supports_notifications and now>=inbox_refresh_at:
+		inbox_refresh_at=now+15000
+		net.notifications()
+	if inbox_toast_until>0 and now>=inbox_toast_until:
+		inbox_toast_until=0
+		inbox_toast={}
+		redraw()
 	if panel=="friends" and friend_view=="list" and net.is_authorized() and Time.get_ticks_msec()>=next_social_refresh:
 		next_social_refresh=Time.get_ticks_msec()+5000
 		net.social()
@@ -602,6 +657,10 @@ func inspect(key,k):
 	show_panel("card")
 
 func close():
+	if panel=="notifications" and not inbox_detail.is_empty():
+		inbox_detail={}
+		redraw()
+		return
 	if panel=="friends" and friend_view!="list":
 		friend_view="list"
 		name_edit.clear()
@@ -639,7 +698,14 @@ func close():
 
 func show_panel(key):
 	if panel=="identify": return
+	if key=="notifications":
+		inbox_filter=0
+		inbox_detail={}
+		inbox_toast={}
+		if net.is_authorized():net.notifications()
+		else: connect_profile()
 	if key=="friends":
+		pending_chat_target=""
 		social_tab=0
 		friend_view="list"
 		name_edit.clear()
@@ -709,6 +775,22 @@ func act(key,k):
 		return
 	msg=""
 	match key:
+		"inbox_filter":
+			inbox_filter=k
+			page=0
+		"inbox_read_all":net.read_notification("all")
+		"inbox_open":
+			net.read_notification(k.id)
+			if k.kind in ["friend_request","friend_accepted","direct_message","party_invite"]:
+				show_panel("friends")
+				if k.kind=="friend_request":social_tab=2
+				elif k.kind=="direct_message":
+					var match_friend=contacts.get("friends",[]).filter(func(f):return f.id==k.get("target"))
+					if not match_friend.is_empty():act("friend_chat",match_friend[0])
+					else:pending_chat_target=str(k.get("target",""))
+			else:inbox_detail=k
+		"inbox_back":inbox_detail={}
+		"inbox_push":push.toggle(k)
 		"friend_tab":
 			social_tab=k
 			page=0
@@ -1558,6 +1640,13 @@ func draw_menu():
 	hot(px,20,344,72,"panel","account")
 	txt("NATIVE  "+CLIENT_VERSION,left+346,h-46,width-370,15,W,2,true)
 	top_controls(false)
+	var bx=320
+	rect(bx,2,63,50,Color("3b3020") if inbox_unread else Color("212729"),G if inbox_unread else L,12)
+	draw_bell(bx+19,12,25,G if inbox_unread else W)
+	if inbox_unread:
+		rect(bx+39,2,27,23,R,Z,7)
+		txt(str(mini(99,inbox_unread)),bx+39,13,27,12,W,1,true)
+	hot(bx-2,1,67,52,"panel","notifications")
 	draw_texture_rect(art.wordmark,Rect2(33,78,510,71),false,Color("fff9e9"))
 	txt("ТАКТИЧЕСКИЙ АВТОБАТЛЕР",10,184,556,17,G,1,true)
 	if holiday.enabled: txt("НОВОГОДНИЙ ПОЛИГОН  •  ДО 11 ЯНВАРЯ",10,218,556,15,T,1,true)
@@ -1575,12 +1664,19 @@ func draw_menu():
 		btn(44,373,238,59,"Продолжить","resume",0,false,"cross",19)
 		btn(294,373,238,59,"Новая игра","new",0,false,"insignia",18)
 	else: btn(44,373,488,59,"Офлайн-режим","new",0,false,"insignia",20)
-	btn(44,444,238,56,"Друзья"+(" •" if net.party_state.get("invite") is Dictionary or not friend_unread.is_empty() else ""),"panel","friends",false,"friends",18)
+	btn(44,444,238,56,"Друзья"+(" •" if net.party_state.get("invite") is Dictionary or not friend_unread.is_empty() or not contacts.get("incoming",[]).is_empty() else ""),"panel","friends",false,"friends",18)
 	btn(294,444,238,56,"Топ-50 игроков","panel","leaderboard",false,"trophy",18)
 	btn(44,512,488,56,"База знаний","panel","library",false,"book",20)
 	btn(44,580,488,56,"Курс молодого бойца","career_course",0,false,"school",19)
 	btn(px,104,344,52,"Ангар   ·   "+career.rank_name(),"career_tab",0,false,"box",16)
 	btn(left+24,h-70,minf(310,width-48),48,"Канал игры в MAX","max_channel",0,false,"link",17)
+	if not inbox_toast.is_empty() and panel=="":
+		var tx=left+24
+		rect(tx,169,minf(344,width-48),104,Color("17292d"),T,8)
+		txt("НОВОЕ УВЕДОМЛЕНИЕ",tx+15,192,300,14,T,0,true)
+		txt(leaderboard_nick(inbox_toast.get("title",""),300,true),tx+15,225,310,19,W,0,true)
+		txt("Открыть центр уведомлений  ›",tx+15,253,310,14,G,0)
+		hot(tx,169,minf(344,width-48),104,"panel","notifications")
 
 func machine(u,x,y,angle,moving=false):
 	var d=C.roster[u.i]
@@ -1852,6 +1948,8 @@ func draw_popup():
 			draw_result()
 		elif panel=="friends":
 			draw_social()
+		elif panel=="notifications":
+			draw_inbox()
 		elif panel=="paints":
 			draw_paints()
 		elif panel in ["career","orders","report"]:
@@ -3208,7 +3306,7 @@ func draw_social():
 				if contacts.get(["friends","recent","incoming","outgoing"][j],[]).any(func(f):return f.id==person.id): state=j
 		if state==0 and social_tab==0:
 			var in_group=members.any(func(m):return m.id==person.id)
-			if net.supports_party and person.get("online",false) and not in_group and (members.is_empty() or net.party_state.leader==net.profile.id and members.size()<4):
+			if net.supports_party and not in_group and (members.is_empty() or net.party_state.leader==net.profile.id and members.size()<4):
 				btn(142,y+9,52,52,"+","friend_party",["invite",person.id],true,"",27)
 			else: txt("✓" if in_group else "—",142,y+34,52,18,D)
 			if net.supports_direct:
@@ -3318,3 +3416,58 @@ func draw_paints():
 		txt(career.PAINT[j],x,684,194,18,W,1,true)
 		txt("Установлен" if equipped==j else ("Доступен" if j in unlocked else "Закрыт"),x,711,194,14,T if j in unlocked else D)
 		hot(x,552,194,185,"career_swatch",j)
+
+func draw_bell(x,y,size,col):
+	var pts=PackedVector2Array([Vector2(x+2,y+size*.78),Vector2(x+size*.22,y+size*.53),Vector2(x+size*.22,y+size*.27),Vector2(x+size*.5,y+size*.08),Vector2(x+size*.78,y+size*.27),Vector2(x+size*.78,y+size*.53),Vector2(x+size-2,y+size*.78),Vector2(x+2,y+size*.78)])
+	canvas.draw_polyline(pts,col,2.4,true)
+	canvas.draw_circle(Vector2(x+size*.5,y+size*.91),2,col)
+
+func draw_inbox():
+	rect(-240,122,1056,640,P,L,9)
+	wide_header(-240,122,1056,"Уведомления","События игры, сообщения и приглашения","friends")
+	if not inbox_detail.is_empty():
+		btn(-214,212,190,48,"Назад","inbox_back",0,false,"arrow")
+		txt(leaderboard_nick(inbox_detail.get("title",""),980,true),-214,302,1000,25,W,0,true)
+		var line=""
+		var yy=358
+		for c in str(inbox_detail.get("body","")):
+			if c=="\n" or F.get_string_size(line+c,0,-1,20).x>970:
+				txt(line,-214,yy,980,20,W,0)
+				line=""
+				yy+=28
+				if c=="\n":continue
+			line+=c
+		txt(line,-214,yy,980,20,W,0)
+		return
+	for i in 3:
+		btn(-214+i*188,212,180,48,["Все","Социальные","Системные"][i],"inbox_filter",i,inbox_filter==i,"",17)
+	btn(364,212,188,48,"Прочитать всё","inbox_read_all",0,false,"",15)
+	var visible=inbox.filter(func(n):return inbox_filter==0 or (inbox_filter==2)==(n.kind in ["game","system"]))
+	page=clampi(page,0,maxi(0,ceili(visible.size()/4.0)-1))
+	if not net.is_authorized():txt("Подключаемся к серверу…",-214,440,766,20,D)
+	elif not net.supports_notifications:txt("Обновите сервер для уведомлений",-214,440,766,19,D)
+	elif visible.is_empty():txt("Здесь появятся новые события" if inbox_loaded else "Загрузка…",-214,440,766,20,D)
+	for i in range(page*4,mini(visible.size(),page*4+4)):
+		var n=visible[i]
+		var y=277+i%4*96
+		var unread=not n.get("read",false)
+		rect(-214,y,766,86,Color("213a38") if unread else BG,T if unread else L,8)
+		draw_bell(-198,y+17,28,T if unread else D)
+		txt(leaderboard_nick(n.title,595,true),-153,y+23,601,19,W,0,true)
+		txt(leaderboard_nick(str(n.get("body","")),595,false),-153,y+55,620,15,D,0)
+		txt("›",502,y+41,37,29,G)
+		hot(-214,y,766,86,"inbox_open",n)
+	if page>0:btn(-214,681,130,45,"Назад","page",page-1)
+	if (page+1)*4<visible.size():btn(422,681,130,45,"Далее","page",page+1)
+	txt("%d / %d"%[page+1,maxi(1,ceili(visible.size()/4.0))],-84,704,506,16,D)
+	rect(564,212,224,514,BG,L,8)
+	txt("PUSH НА ТЕЛЕФОН",578,241,196,16,G,0,true)
+	lines("Уведомления при закрытой игре",578,278,194,16)
+	if push.bridge:
+		txt("Друзья и чат",578,348,196,16,W,0,true)
+		btn(578,364,196,50,"Включены" if push.social else "Выключены","inbox_push","social",push.social)
+		txt("Новости игры",578,451,196,16,W,0,true)
+		btn(578,467,196,50,"Включены" if push.system else "Выключены","inbox_push","system",push.system)
+		lines(push.status,578,552,194,15)
+	else:
+		lines("Доступно в Android-сборке с Firebase.",578,354,194,16)

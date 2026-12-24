@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1010693196752",
+    "project_id": "tankobattler",
+    "storage_bucket": "tankobattler.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1010693196752:android:5ee35d64e7fa31e91607d5",
+        "android_client_info": {
+          "package_name": "com.krasavingg.tankobattler"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBnQR6ISF2Nb9eu71Sz4GS8-WVLX-jsoJw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

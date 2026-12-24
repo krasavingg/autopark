@@ -4,6 +4,7 @@ import {resolve} from 'node:path';
 import {Pool} from 'pg';
 import {Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
+import {FriendChange,GameNotice,NoticeDraft,PendingPush,PushDevice} from './notification-types';
 export interface Profile {id:string;name:string;rating:number;games:number;wins:number}
 export interface RankedProfile extends Profile {place:number|null}
 export interface Completed {id:string;createdAt:number;finishedAt:number;rounds:number;standings:Rated[]}
@@ -14,6 +15,15 @@ const nameKey=(name:string)=>name.normalize('NFKC').trim().replace(/\s+/gu,' ').
 const contact=({id,name,rating}:Profile)=>({id,name,rating});
 export interface Store {
   social(id:string):Promise<Social>;
+  changeFriend(id:string,name:string,remove:boolean,target?:string):Promise<FriendChange>;
+  addNotice(owner:string,notice:NoticeDraft):Promise<GameNotice>;
+  notices(owner:string):Promise<{items:GameNotice[];unread:number}>;
+  readNotices(owner:string,id?:string):Promise<void>;
+  putDevice(owner:string,device:PushDevice):Promise<void>;
+  devices(owner:string):Promise<PushDevice[]>;
+  pendingPush(limit:number):Promise<PendingPush[]>;
+  finishPush(id:string,retry:boolean):Promise<void>;
+  dropDevice(token:string):Promise<void>;
   areFriends(id:string,target:string):Promise<boolean>;
   setNote(id:string,target:string,note:string):Promise<boolean>;
   directHistory(id:string,target:string):Promise<DirectMessage[]|null>;
@@ -43,6 +53,7 @@ export function nickname(value:unknown):string|null {
 }
 const validToken=(token:string)=>/^[a-zA-Z0-9_-]{43}$/.test(token);
 const fields='id,name,rating,games,wins';
+const noticeFields='id,kind,title,body,target,(extract(epoch from created_at)*1000)::float8 AS at,(read_at IS NOT NULL) AS read,(extract(epoch from expires_at)*1000)::float8 AS expires';
 const LEADERBOARD_LIMIT=50;
 const compareRanking=(a:Profile,b:Profile)=>b.rating-a.rating||(a.id<b.id?-1:a.id>b.id?1:0);
 export class PgStore implements Store{
@@ -87,18 +98,55 @@ export class PgStore implements Store{
         recipient uuid REFERENCES players(id) ON DELETE CASCADE,
         body text NOT NULL CHECK(char_length(body)<=160),created_at timestamptz NOT NULL DEFAULT now())`);
       await db.query('CREATE INDEX IF NOT EXISTS direct_messages_pair ON direct_messages(sender,recipient,created_at DESC)');
+      await db.query(await readFile(resolve(process.cwd(),'sql/003_notifications.sql'),'utf8'));
       await db.query('COMMIT');
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   }
-  async friend(id:string,name:string,remove:boolean,target?:string){
+  async friend(id:string,name:string,remove:boolean,target?:string){return (await this.changeFriend(id,name,remove,target)).status;}
+  async changeFriend(id:string,name:string,remove:boolean,target?:string):Promise<FriendChange>{
     const who=await this.pool.query('SELECT id FROM players WHERE name_key=$1',[nameKey(name)]);
     const other=who.rows[0]?.id;
-    if(!other||(target&&other!==target))return 'NOT_FOUND';
-    if(other===id)return 'SELF';
-    if(remove)await this.pool.query('DELETE FROM friends WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[id,other]);
-    else await this.pool.query('INSERT INTO friends(sender,recipient) VALUES($1,$2) ON CONFLICT DO NOTHING',[id,other]);
-    return 'OK';
+    if(!other||(target&&other!==target))return {status:'NOT_FOUND'};
+    if(other===id)return {status:'SELF'};
+    const db=await this.pool.connect();
+    try{
+      await db.query('BEGIN');
+      await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[[id,other].sort().join(':')]);
+      let kind:FriendChange['kind'];
+      if(remove)await db.query('DELETE FROM friends WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[id,other]);
+      else{
+        const inserted=await db.query('INSERT INTO friends(sender,recipient) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING sender',[id,other]);
+        if(inserted.rowCount)kind=(await db.query('SELECT 1 FROM friends WHERE sender=$2 AND recipient=$1',[id,other])).rowCount?'friend_accepted':'friend_request';
+      }
+      await db.query('COMMIT');return {status:'OK',recipient:other,kind};
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   }
+  async addNotice(owner:string,n:NoticeDraft):Promise<GameNotice>{
+    const r=await this.pool.query<GameNotice>('INSERT INTO notifications(owner,kind,title,body,target,expires_at) VALUES($1,$2,$3,$4,$5,$6) RETURNING '+noticeFields,[owner,n.kind,n.title,n.body,n.target??'',n.expires?new Date(n.expires):null]);
+    return r.rows[0];
+  }
+  async notices(owner:string){
+    const r=await this.pool.query<GameNotice>('SELECT '+noticeFields+' FROM notifications WHERE owner=$1 AND (expires_at IS NULL OR expires_at>now()) ORDER BY created_at DESC,id DESC LIMIT 50',[owner]);
+    const c=await this.pool.query('SELECT count(*)::int AS unread FROM notifications WHERE owner=$1 AND read_at IS NULL AND (expires_at IS NULL OR expires_at>now())',[owner]);
+    return {items:r.rows,unread:c.rows[0].unread as number};
+  }
+  async readNotices(owner:string,id?:string){
+    await this.pool.query('UPDATE notifications SET read_at=COALESCE(read_at,now()),push_due=NULL WHERE owner=$1 AND ($2::uuid IS NULL OR id=$2)',[owner,id??null]);
+  }
+  async putDevice(owner:string,d:PushDevice){
+    const db=await this.pool.connect();try{
+      await db.query('BEGIN');await db.query('DELETE FROM push_devices WHERE token=$1 AND installation<>$2',[d.token,d.installation]);
+      await db.query('INSERT INTO push_devices(installation,owner,token,social,system) VALUES($1,$2,$3,$4,$5) ON CONFLICT(installation) DO UPDATE SET owner=excluded.owner,token=excluded.token,social=excluded.social,system=excluded.system,updated_at=now()',[d.installation,owner,d.token,d.social,d.system]);
+      await db.query('COMMIT');
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+  async devices(owner:string){return (await this.pool.query<PushDevice>("SELECT installation,token,social,system FROM push_devices WHERE owner=$1 AND updated_at>now()-interval '90 days'",[owner])).rows;}
+  async pendingPush(limit:number){
+    await this.pool.query("UPDATE notifications SET push_due=NULL WHERE push_due IS NOT NULL AND (created_at<now()-interval '1 day' OR expires_at<=now() OR read_at IS NOT NULL)");
+    return (await this.pool.query<PendingPush>('SELECT owner,'+noticeFields+' FROM notifications WHERE push_due<=now() ORDER BY push_due,created_at LIMIT $1',[limit])).rows;
+  }
+  async finishPush(id:string,retry:boolean){await this.pool.query("UPDATE notifications SET push_due=CASE WHEN $2 AND read_at IS NULL THEN now()+interval '1 minute' ELSE NULL END WHERE id=$1",[id,retry]);}
+  async dropDevice(token:string){await this.pool.query('DELETE FROM push_devices WHERE token=$1',[token]);}
   async areFriends(id:string,target:string){
     if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(target)||id===target)return false;
     return (await this.pool.query('SELECT 1 FROM friends a JOIN friends b ON a.sender=b.recipient AND a.recipient=b.sender WHERE a.sender=$1 AND a.recipient=$2',[id,target])).rowCount===1;
@@ -203,14 +251,32 @@ export class MemoryStore implements Store{
     const m={id:randomUUID(),sender:id,text,at:Date.now()};
     this.messages.push({...m,recipient:target});return m;
   }
-  async friend(id:string,name:string,remove:boolean,target?:string){
+  async friend(id:string,name:string,remove:boolean,target?:string){return (await this.changeFriend(id,name,remove,target)).status;}
+  async changeFriend(id:string,name:string,remove:boolean,target?:string):Promise<FriendChange>{
     const other=[...this.players.values()].find(p=>nameKey(p.name)===nameKey(name))?.id;
-    if(!other||(target&&other!==target))return 'NOT_FOUND';
-    if(other===id)return 'SELF';
+    if(!other||(target&&other!==target))return {status:'NOT_FOUND'};
+    if(other===id)return {status:'SELF'};
+    let kind:FriendChange['kind'];
     if(remove){this.edges.delete(id+other);this.edges.delete(other+id);}
-    else this.edges.add(id+other);
-    return 'OK';
+    else if(!this.edges.has(id+other)){this.edges.add(id+other);kind=this.edges.has(other+id)?'friend_accepted':'friend_request';}
+    return {status:'OK',recipient:other,kind};
   }
+  private alerts:(PendingPush&{due:number|null})[]=[];
+  private pushDevices=new Map<string,PushDevice&{owner:string}>();
+  async addNotice(owner:string,n:NoticeDraft){
+    const item={...n,id:randomUUID(),at:Date.now(),read:false};
+    this.alerts.push({...item,owner,due:Date.now()});return item;
+  }
+  async notices(owner:string){
+    const rows=this.alerts.filter(n=>n.owner===owner&&(!n.expires||n.expires>Date.now()));
+    return {items:rows.slice(-50).reverse().map(({owner:_,due,...n})=>n),unread:rows.filter(n=>!n.read).length};
+  }
+  async readNotices(owner:string,id?:string){for(const n of this.alerts)if(n.owner===owner&&(!id||n.id===id)){n.read=true;n.due=null;}}
+  async putDevice(owner:string,d:PushDevice){for(const [id,p] of this.pushDevices)if(p.token===d.token)this.pushDevices.delete(id);this.pushDevices.set(d.installation,{...d,owner});}
+  async devices(owner:string){return [...this.pushDevices.values()].filter(d=>d.owner===owner).map(({owner:_,...d})=>d);}
+  async pendingPush(limit:number){const now=Date.now();return this.alerts.filter(n=>n.due!==null&&n.due<=now&&!n.read&&(!n.expires||n.expires>now)&&n.at>now-86400000).slice(0,limit);}
+  async finishPush(id:string,retry:boolean){const n=this.alerts.find(n=>n.id===id);if(n)n.due=retry&&!n.read?Date.now()+60000:null;}
+  async dropDevice(token:string){for(const [id,p] of this.pushDevices)if(p.token===token)this.pushDevices.delete(id);}
   async social(id:string){
     const result:Social={friends:[],incoming:[],outgoing:[],recent:[]};
     for(const p of this.players.values()){

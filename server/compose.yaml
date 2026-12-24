@@ -27,6 +27,9 @@ services:
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
       NODE_OPTIONS: --max-old-space-size=512
       TRUST_PROXY: "1"
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+    volumes:
+      - ./secrets:/run/tank-secrets:ro
     ports:
       - "127.0.0.1:${SERVER_PORT:-3000}:3000"
     healthcheck:

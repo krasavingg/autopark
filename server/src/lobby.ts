@@ -6,9 +6,10 @@ import {Queue} from './game/queue';
 import {rate,Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {Profile,STORE,Store,nickname} from './store';
+import {NoticeDraft} from './notification-types';
 interface Party{leader:string;members:string[]}
 interface Invite{from:string;until:number}
-interface Peer{available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Peer{registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
@@ -51,6 +52,16 @@ export class Lobby {
     const data=await this.store.social(peer.profile!.id);
     this.send(peer,'social',{...data,friends:data.friends.map(p=>({...p,online:this.peers.has(p.id)})),status});
   }
+  private async sendNotices(peer:Peer){
+    if(peer.profile)this.send(peer,'notifications',await this.store.notices(peer.profile.id));
+  }
+  private async notify(owner:string,notice:NoticeDraft){
+    try{
+      const item=await this.store.addNotice(owner,notice);
+      const peer=this.peers.get(owner);
+      if(peer){this.send(peer,'notification',item);await this.sendNotices(peer);}
+    }catch{this.log.warn('Notification could not be stored');}
+  }
   private styles(raw:unknown){return Array.isArray(raw)&&raw.length===18?raw.map(v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<20?v:0):undefined;}
   private clean(raw:unknown,max:number){
     if(typeof raw!=='string'||raw.length>max*2)return null;
@@ -90,7 +101,7 @@ export class Lobby {
     ws.on('close',()=>{
       clearTimeout(peer.authTimer);
       const id=peer.profile?.id;
-      if(id&&this.peers.get(id)===peer){this.peers.delete(id);this.cancelSearch(id);this.leaveParty(id);this.invites.delete(id);}
+      if(id&&this.peers.get(id)===peer){this.peers.delete(id);this.cancelSearch(id);this.leaveParty(id);}
     });
     ws.on('message',raw=>{
       const now=Date.now();if(now-peer.lastWindow>=1000){peer.lastWindow=now;peer.messages=0;}
@@ -99,7 +110,7 @@ export class Lobby {
       if(!data||typeof data!=='object'||Array.isArray(data)){this.send(peer,'error',{code:'BAD_MESSAGE'});return;}
       void this.message(peer,data as Record<string,unknown>).catch(e=>{this.log.warn('Request failed: '+(e instanceof Error?e.message:'unknown'));this.send(peer,'error',{code:'SERVER_ERROR'});});
     });
-    this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,rulesVersion:RULES_VERSION});
+    this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,notifications:true,rulesVersion:RULES_VERSION});
   }
   private send(peer:Peer,type:string,data:unknown){
     if(peer.ws.readyState!==WebSocket.OPEN)return;
@@ -130,7 +141,7 @@ export class Lobby {
         peer.profile=profile;clearTimeout(peer.authTimer);
         const old=this.peers.get(profile.id);
         this.peers.set(profile.id,peer);old?.ws.close(4000,'another connection');
-        this.send(peer,'authenticated',profile);this.sync(peer);this.pushParty(profile.id);
+        this.send(peer,'authenticated',profile);this.sync(peer);this.pushParty(profile.id);await this.sendNotices(peer);
       }finally{peer.loading=false;}
       return;
     }
@@ -145,11 +156,31 @@ export class Lobby {
           if(msg.action==='add'||msg.action==='remove'){
             const name=nickname(msg.name);
             if(!name||typeof msg.target!=='string')status='NOT_FOUND';
-            else status=await this.store.friend(id,name,msg.action==='remove',msg.target);
+            else{
+              const changed=await this.store.changeFriend(id,name,msg.action==='remove',msg.target);status=changed.status;
+              if(changed.recipient){
+
+                if(changed.kind)await this.notify(changed.recipient,{kind:changed.kind,title:changed.kind==='friend_request'?'Новая заявка в друзья':'Заявка принята',body:peer.profile.name+(changed.kind==='friend_request'?' хочет добавить вас в друзья.':' теперь ваш друг.'),target:id});
+              }
+            }
           }
           await this.sendSocial(peer,status);
         }finally{peer.socialBusy=false;}
         return;
+      }
+      case 'notifications':await this.sendNotices(peer);return;
+      case 'notification_read':{
+        if(msg.id==='all')await this.store.readNotices(id);
+        else if(typeof msg.id==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(msg.id))await this.store.readNotices(id,msg.id);
+        else return;
+        await this.sendNotices(peer);return;
+      }
+      case 'push_register':{
+        if(Date.now()-(peer.registeredPushAt??0)<1000)return;
+        if(typeof msg.installation!=='string'||!/^[a-f0-9]{64}$/.test(msg.installation)||typeof msg.token!=='string'||!/^[-_:A-Za-z0-9.]{20,4096}$/.test(msg.token)||typeof msg.social!=='boolean'||typeof msg.system!=='boolean')return;
+        peer.registeredPushAt=Date.now();
+        await this.store.putDevice(id,{installation:msg.installation,token:msg.token,social:msg.social,system:msg.system});
+        this.send(peer,'push_registered',{social:msg.social,system:msg.system});return;
       }
       case 'presence':{
         peer.available=msg.available===true;peer.styles=this.styles(msg.styles);
@@ -177,6 +208,7 @@ export class Lobby {
         this.send(peer,'direct_message',{target,message});
         const other=this.peers.get(target);
         if(other)this.send(other,'direct_message',{target:id,message});
+        await this.notify(target,{kind:'direct_message',title:'Сообщение от '+peer.profile.name,body:'Новое личное сообщение.',target:id});
         return;
       }
       case 'party':{
@@ -187,11 +219,14 @@ export class Lobby {
         if(action==='refresh'){this.pushParty(id);return;}
         if(action==='invite'){
           if(typeof target!=='string'||!await this.store.areFriends(id,target)){fail('FRIEND_REQUIRED');return;}
-          if(this.peers.get(id)!==peer||!this.idle(id)||!this.idle(target)||this.parties.has(target)){fail('PARTY_BUSY');return;}
+          if(this.peers.get(id)!==peer||!this.idle(id)||this.parties.has(target)||this.queue.has(target)||(this.entry(target)&&!this.entry(target)!.persisted)){fail('PARTY_BUSY');return;}
           const party=this.parties.get(id);
           if(party&&(party.leader!==id||party.members.length>=4)){fail('PARTY_FULL');return;}
-          this.invites.set(target,{from:id,until:Date.now()+60_000});
-          this.pushParty(target);fail('INVITED');return;
+          if(this.invites.get(target)?.until&&this.invites.get(target)!.until>Date.now()){fail('PARTY_BUSY');return;}
+          const until=Date.now()+60_000;
+          this.invites.set(target,{from:id,until});
+          this.pushParty(target);fail('INVITED');
+          await this.notify(target,{kind:'party_invite',title:'Приглашение в группу',body:peer.profile.name+' приглашает вас в рейтинговую игру.',target:id,expires:until});return;
         }
         if(action==='accept'){
           const inv=this.invites.get(id);
@@ -223,7 +258,7 @@ export class Lobby {
         }
         return;
       }
-      case 'sync':this.sync(peer);this.pushParty(id);return;
+      case 'sync':this.sync(peer);this.pushParty(id);await this.sendNotices(peer);return;
       case 'set_name':{
         const name=nickname(msg.name);
         if(!name){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}

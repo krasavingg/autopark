@@ -1,6 +1,11 @@
 extends Node
 ## Native transport for the authoritative multiplayer alpha.
 signal chat_received(data:Dictionary)
+signal notifications_received(data:Dictionary)
+signal notification_received(data:Dictionary)
+signal push_registered(data:Dictionary)
+var supports_notifications=false
+
 signal party_received(data:Dictionary)
 signal direct_received(kind:String,data:Dictionary)
 var supports_party=false
@@ -152,6 +157,7 @@ func connect_session(access_token: String) -> void:
 	party_state={}
 	supports_party=false
 	supports_direct=false
+	supports_notifications=false
 	_auth_sent = false
 	_action_pending = false
 	_sync_deadline=0
@@ -186,6 +192,12 @@ func _process(_delta: float) -> void:
 func _handle(message: Dictionary) -> void:
 	var data: Variant = message.get("data")
 	match message.get("type"):
+		"notifications":
+			if data is Dictionary: notifications_received.emit(data)
+		"notification":
+			if data is Dictionary: notification_received.emit(data)
+		"push_registered":
+			if data is Dictionary: push_registered.emit(data)
 		"chat","chat_wait":
 			if data is Dictionary and data.get("matchId")==match_state.get("id",""):
 				chat_received.emit(data)
@@ -198,6 +210,7 @@ func _handle(message: Dictionary) -> void:
 		"social":
 			if data is Dictionary: social_received.emit(data)
 		"hello":
+			supports_notifications=data is Dictionary and data.get("notifications",false)
 			supports_party=data is Dictionary and data.get("party",false)
 			supports_direct=data is Dictionary and data.get("direct",false)
 			supports_social=data is Dictionary and data.get("social",false)
@@ -301,3 +314,12 @@ func disconnect_session() -> void:
 	_running=false
 	_authorized=false
 	_action_pending=false
+
+func notifications()->bool:
+	return supports_notifications and _authorized and _send({"type":"notifications"})
+
+func read_notification(id:String)->bool:
+	return supports_notifications and _authorized and _send({"type":"notification_read","id":id})
+
+func register_push(installation:String,device_token:String,social:bool,system:bool)->bool:
+	return supports_notifications and _authorized and _send({"type":"push_register","installation":installation,"token":device_token,"social":social,"system":system})
