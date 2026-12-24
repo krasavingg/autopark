@@ -35,6 +35,22 @@ func run():
 		g.act("welcome_skip",0)
 		g.act("panel","rank")
 	if not check(await wait_until(func():return games.all(func(g):return g.net.is_authorized())), "login"): return
+	var a=games[0]
+	var b=games[1]
+	a.show_panel("friends")
+	b.show_panel("friends")
+	if not check(await wait_until(func():return a.contacts.has("friends") and b.contacts.has("friends")),"friends connected"):return
+	a.name_edit.text="qa player 1"
+	a.act("friend_add",0)
+	if not check(await wait_until(func():return a.contacts.outgoing.size()==1),"send request by nickname"):return
+	b.act("friend_tab",2)
+	if not check(await wait_until(func():return b.contacts.incoming.size()==1),"incoming request"):return
+	var sender=b.contacts.incoming[0]
+	b.act("friend_change",["add",sender.name,sender.id])
+	if not check(await wait_until(func():return b.contacts.friends.size()==1),"accepted"):return
+	a.act("friend_refresh",0)
+	if not check(await wait_until(func():return a.contacts.friends.size()==1),"confirmed friendship"):return
+	for client in [a,b]: client.act("panel","rank")
 	for g in games: g.act("online_join",0)
 	if not check(await wait_until(func():return games.all(func(g):return g.mode=="prep" and g.online_active)),"match start"):return
 	var id=games[0].online_id

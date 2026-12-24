@@ -86,6 +86,7 @@ func init_identity():
 		if net.token.is_empty() and profile.rank_cache.is_empty(): register_profile()
 
 func register_profile():
+	if nickname_conflict: return
 	if online_busy or not net.token.is_empty() or not profile.valid_name(profile.me.name): return
 	# Persist the same secret before each retry, including across process death.
 	if profile.signup_key.is_empty(): profile.signup_key=Crypto.new().generate_random_bytes(32).hex_encode()
@@ -100,12 +101,13 @@ func register_profile():
 	refresh.emit()
 
 func _guest_created():
+	nickname_conflict=false
 	online_busy=false
 	online_status=""
 	if _save_guest_session(): profile.signup_key=""
 	_cache_profile(net.profile)
 	# Offline players need a single HTTP request, not a live game socket.
-	if panel in ["rank","account"]: connect_profile()
+	if panel in ["rank","account","friends"]: connect_profile()
 	refresh.emit()
 
 func _cache_profile(p):
@@ -160,6 +162,7 @@ func submit_nickname(raw):
 		return
 	# The first local choice unlocks training immediately, even in airplane mode.
 	var previous=profile.me.name
+	nickname_conflict=false
 	profile.me.name=nick
 	if not profile.save():
 		profile.me.name=previous
@@ -231,6 +234,7 @@ func online_cancel():
 
 func _online_authenticated(p):
 	_cache_profile(p)
+	if panel=="friends": net.social()
 	if online_active: view=0
 	online_busy=false
 	online_reconnecting=false
@@ -291,12 +295,19 @@ func _online_disconnected(code):
 			online_reconnecting=true
 	refresh.emit()
 
+var nickname_conflict=false
 func _online_error(code):
+	if code=="GUEST_LOGIN_FAILED_409":
+		nickname_conflict=true
+		signup_retry_at=0
+		if mode=="menu": panel="identify"
+		code="NAME_TAKEN"
 	online_busy=false
 	renaming=false
-	if net.token.is_empty() and not profile.signup_key.is_empty() and code!="NAME_REQUIRED":
+	if net.token.is_empty() and not profile.signup_key.is_empty() and code not in ["NAME_REQUIRED","NAME_TAKEN"]:
 		signup_retry_at=Time.get_ticks_msec()+60000
 	var labels={
+		"NAME_TAKEN":"Позывной уже занят. Выберите другой.",
 		"NAME_REQUIRED":"Выберите позывной от 2 до 24 символов. «Командир» использовать нельзя.",
 		"NAME_LOCKED":"Сменить имя можно между матчами, вне очереди.",
 		"GUEST_LOGIN_FAILED_400":"Проверьте позывной. Введите от 2 до 24 видимых символов.",
@@ -612,6 +623,10 @@ func online_leave_end():
 	online_request_leave()
 
 func tick(dt):
+	if nickname_conflict and mode=="menu" and panel!="identify":
+		panel="identify"
+		online_status="Позывной уже занят. Выберите другой."
+		refresh.emit()
 	var now=Time.get_ticks_msec()
 	if active and signup_retry_at>0 and now>=signup_retry_at:
 		signup_retry_at=0

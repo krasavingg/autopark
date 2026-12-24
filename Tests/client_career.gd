@@ -16,27 +16,41 @@ func run():
 	g.act("career_option","voice")
 	assert(not g.radio.playing)
 	g.act("career_course",0)
-	var steps=[["buy1",7],["buy2","buy0"],["buy3",3],["save","xp"],["buy4",2]]
-	for j in 5:
-		for action in steps[j]:
+	assert(g.course_active and g.wide_prep())
+	for round_no in [1,2]:
+		while g.mode=="prep":
 			await process_frame
-			assert(g.buttons.any(func(b):return b[1]=="career_answer" and b[2]==action))
-			g.act("career_answer",action)
-		assert(g.drill_stage==2)
-		g.act("career_answer","next")
-	assert(g.drill.slots[7].star==2 and g.drill.lv==3 and g.drill.coins==8)
-	for i in 350:
-		g.update_course(.1)
-		if i%15==0: await process_frame
-		if g.lesson==5: break
-	assert(g.lesson==5 and g.exercise.result>0)
-	assert(0 in g.career.d.medals)
+			var goal=g.course_goal()
+			assert(g.buttons.any(func(b):return b[1]==goal[0]))
+			if goal[0]=="slot":
+				g.tap_slot(15)
+				assert(g.panel=="card")
+				g.act("card_move",0)
+				g.tap_slot(goal[1])
+			else: g.act(goal[0],goal[1])
+		assert(g.mode=="battle")
+		if round_no==1: assert(g.players[0].coins==8)
+		for i in 500:
+			g.tick(.1)
+			if g.mode!="battle": break
+		assert(g.mode=="result" and g.panel=="result" and g.career.rows.size()>0)
+		await process_frame
+		if round_no==1: assert(g.report[1]==1)
+		assert(g.career.d.rounds==0 and not FileAccess.file_exists(g.SAVE))
+		g.act("next",0)
+	assert(not g.course_active and g.mode=="menu" and 0 in g.career.d.medals)
 	for tab in 5:
 		g.act("career_tab",tab)
 		await process_frame
 		for b in g.buttons: assert(Rect2(g.left,0,576-g.left,g.h).encloses(b[0]))
 		if tab==0:
 			g.act("career_paint",0)
+			g.act("career_swatch",4)
+			g.act("career_apply",0)
+			assert(g.career.model(0).paint==0)
+			await process_frame
+			g.act("career_swatch",1)
+			g.act("career_apply",0)
 			g.act("career_rotate",0)
 			await process_frame
 			assert(g.career.model(0).paint==1)

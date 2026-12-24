@@ -47,6 +47,10 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
       await once(ws,'open');await wait('hello');send({type:'auth',token:u.token,rulesVersion:RULES_VERSION});await wait('authenticated');
       return {ws,send,wait};
     }));
+    const taken=await fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'TESTER 0'})});
+    assert.equal(taken.status,409);
+    clients[1].send({type:'set_name',name:'tester 0'});
+    assert.equal((await clients[1].wait('error')).code,'NAME_TAKEN');
     clients.forEach(c=>c.send({type:'join'}));
     const states=await Promise.all(clients.map(c=>c.wait('match')));
     assert(states.every(s=>s.id===states[0].id&&s.players.every((p:any)=>!p.bot)));

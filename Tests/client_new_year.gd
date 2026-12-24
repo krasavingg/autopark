@@ -30,7 +30,7 @@ func run():
 	if not check(w.elapsed>0 and w.flakes.size()==92,"independent snowfall animation"):return
 	g.profile.sound=true
 	g.play_fx(preload("res://assets/audio/cannon.wav"))
-	if not check(g.fx.stream==w.throw_sound and g.impact.stream==w.impact_sound,"seasonal sound replacement"):return
+	if not check(g.fx.stream.resource_path=="res://assets/audio/cannon.wav" and g.impact.stream==w.impact_sound,"winter cannon and seasonal impact"):return
 	g.start()
 	g.players[0].slots[0]={"i":0,"star":1}
 	g.players[0].slots[1]={"i":1,"star":1}

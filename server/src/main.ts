@@ -25,7 +25,8 @@ class Api{
     if(!name)throw new BadRequestException('Choose a nickname of 2–24 characters');
     const signupKey=body&&typeof body==='object'&&'signupKey'in body?body.signupKey:undefined;
     if(signupKey!==undefined&&(typeof signupKey!=='string'||!/^[a-f0-9]{64}$/.test(signupKey)))throw new BadRequestException('Invalid signup key');
-    return this.store.guest(name,signupKey);
+    try{return await this.store.guest(name,signupKey);}
+    catch(e){if(e instanceof Error&&e.message==='NAME_TAKEN')throw new HttpException('NAME_TAKEN',409);throw e;}
   }
   private async auth(header:string|undefined){
     const match=header?.match(/^Bearer ([A-Za-z0-9_-]+)$/);
@@ -52,7 +53,7 @@ async function bootstrap(){
   await store.init();
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.6').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.7').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());

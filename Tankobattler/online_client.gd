@@ -1,6 +1,8 @@
 extends Node
 ## Native transport for the authoritative multiplayer alpha.
 signal chat_received(data:Dictionary)
+signal social_received(data:Dictionary)
+var supports_social=false
 signal guest_created
 signal authenticated(profile: Dictionary)
 signal queue_changed(queue: Variant)
@@ -177,7 +179,10 @@ func _handle(message: Dictionary) -> void:
 		"chat","chat_wait":
 			if data is Dictionary and data.get("matchId")==match_state.get("id",""):
 				chat_received.emit(data)
+		"social":
+			if data is Dictionary: social_received.emit(data)
 		"hello":
+			supports_social=data is Dictionary and data.get("social",false)
 			supports_chat=data is Dictionary and data.get("chat",false)
 			if not data is Dictionary or data.get("rulesVersion") != RULES_VERSION:
 				failed.emit("UPDATE_REQUIRED")
@@ -213,6 +218,9 @@ func _handle(message: Dictionary) -> void:
 		"error":
 			_action_pending = false
 			failed.emit(str(data.get("code", "UNKNOWN_ERROR")))
+
+func social(action="",nickname="",target=""):
+	return supports_social and _authorized and _send({"type":"social","action":action,"name":nickname,"target":target})
 
 func send_chat(room:String,body:String)->bool:
 	return supports_chat and _authorized and room==match_state.get("id") and _send({"type":"chat","matchId":room,"text":body})

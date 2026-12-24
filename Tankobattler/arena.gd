@@ -58,7 +58,7 @@ static func tank(node,index:int,at:Vector2,size:float,heading:float,tint=Color.W
 		node.draw_rect(Rect2(strip.position*size,strip.size*size),Color.WHITE)
 	node.draw_set_transform(Vector2.ZERO)
 
-static func bunker(node,center:Vector2,width:float,accent:Color):
+static func bunker(node,center:Vector2,width:float,accent:Color,health:float=1.0):
 	var size=Vector2(width,width*.63)
 	var area=Rect2(center-size*.5,size)
 	node.draw_texture_rect(HQ,Rect2(area.position+Vector2(7,5),size),false,Color(0,0,0,.45))
@@ -66,4 +66,4 @@ static func bunker(node,center:Vector2,width:float,accent:Color):
 	# Paint the faction marker on the roof, leaving the gate unobscured.
 	var top=center+Vector2(0,-width*.082)
 	node.draw_line(top-Vector2(width*.33,0),top+Vector2(width*.33,0),Color("191916"),5,true)
-	node.draw_line(top-Vector2(width*.32,0),top+Vector2(width*.32,0),accent,2.5,true)
+	node.draw_line(top-Vector2(width*.32,0),top+Vector2(width*(.64*clampf(health,0,1)-.32),0),accent,3.5,true)

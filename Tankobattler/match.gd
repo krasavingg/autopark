@@ -98,6 +98,7 @@ func report_upgrades():
 		if event.level or event.two or event.three: upgrade_time[i]=5.0
 
 var tutorial=false
+var course_active=false
 var rival=null
 var ranked=false
 const NICKS=preload("res://nicknames.gd")
@@ -159,6 +160,7 @@ var latest_save=0
 signal refresh
 
 func save():
+	if course_active: return
 	if mode not in ["prep","result"]: return
 	var data={}
 	for key in ["operation","trial","orders","choices","scouting","guide","players","shop","frozen","turn","pairs","clock","history","tutorial","rival","ranked","names","opened","mode","last_damage","report","finish_text"]: data[key]=get(key)
@@ -411,7 +413,7 @@ func launch(auto=false):
 				p.slots[p.slots.find(null)]=p.slots[i]
 				p.slots[i]=null
 	save()
-	profile.remember(p.slots,turn)
+	if not course_active: profile.remember(p.slots,turn)
 	mode="battle"
 	panel=("local_leave_confirm" if panel=="local_leave_confirm" else "options") if menu_open else ""
 	selected=-1
@@ -462,9 +464,14 @@ func finish():
 			profile.wins+=int(won)
 			profile.me.rating+=roundi(24*(float(won)-1.0/(1+pow(10,(rival.rating-profile.me.rating)/400.0))))
 			profile.save()
-		if FileAccess.file_exists(SAVE): DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
+		if not course_active and FileAccess.file_exists(SAVE): DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE))
 	last_damage=fields[0].result
-	career.record(fields[0].units,false,turn,last_damage,players[0].hp,won,operation+"/"+str(turn))
+	if course_active and turn==2:
+		career.grant(0)
+		career.save()
+		profile.taught=true
+		profile.save()
+	career.record(fields[0].units,false,turn,last_damage,players[0].hp,won,operation+"/"+str(turn),int(Time.get_unix_time_from_system()),course_active)
 	save()
 	if mode=="end": menu_open=false
 	panel=("local_leave_confirm" if panel=="local_leave_confirm" else "options") if menu_open else "result"
@@ -497,7 +504,7 @@ func tick(dt):
 		if msg_age<=0:
 			msg=""
 			refresh.emit()
-	if mode=="prep" and not tutorial:
+	if mode=="prep" and not tutorial and not course_active:
 		var before=ceili(clock)
 		clock=maxf(0,clock-dt)
 		if ceili(clock)!=before: refresh.emit()

@@ -76,7 +76,7 @@ func clear_report():
 	best=""
 	notes=[]
 	number=0
-func record(units,flip,round_no,delta,hq,won,receipt,now=int(Time.get_unix_time_from_system())):
+func record(units,flip,round_no,delta,hq,won,receipt,now=int(Time.get_unix_time_from_system()),practice=false):
 	if receipt in d.receipts: return
 	clear_report()
 	number=round_no
@@ -94,6 +94,10 @@ func record(units,flip,round_no,delta,hq,won,receipt,now=int(Time.get_unix_time_
 			continue
 		parents[int(u.uid)]=row
 		rows.append(row)
+	if practice:
+		var ranked=standings_for(0)
+		if ranked.size(): best=C.roster[ranked[0].i].name
+		return
 	var own=rows.filter(func(r):return r.side==0)
 	if own.is_empty(): return
 	d.receipts.append(receipt)
@@ -112,7 +116,7 @@ func record(units,flip,round_no,delta,hq,won,receipt,now=int(Time.get_unix_time_
 			enemy+=r.dealt
 			if C.roster[r.i].role=="artillery": artillery+=r.dealt
 			continue
-		var weight=r.dealt+r.repaired+.4*(r.taken+r.blocked)+60*r.kills
+		var weight=contribution(r)
 		if weight>score:
 			score=weight
 			best=C.roster[r.i].name
@@ -162,3 +166,13 @@ func record(units,flip,round_no,delta,hq,won,receipt,now=int(Time.get_unix_time_
 		for step in range(previous,d.rewards): d.xp+=[50,100,0,200,0][step]
 		if d.rewards==5: grant(10)
 	save()
+
+func contribution(r):
+	return r.dealt+r.repaired+.4*(r.taken+r.blocked)+60*r.kills
+
+func standings_for(side,metric=""):
+	var ordered=rows.filter(func(r):return r.side==side)
+	ordered.sort_custom(func(a,b):
+		var diff=contribution(a)-contribution(b) if metric=="" else a[metric]-b[metric]
+		return diff>0 if diff!=0 else rows.find(a)<rows.find(b))
+	return ordered

@@ -6,7 +6,7 @@ import {Queue} from './game/queue';
 import {rate,Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {Profile,STORE,Store,nickname} from './store';
-interface Peer{ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Peer{socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
@@ -54,7 +54,7 @@ export class Lobby {
       if(!data||typeof data!=='object'||Array.isArray(data)){this.send(peer,'error',{code:'BAD_MESSAGE'});return;}
       void this.message(peer,data as Record<string,unknown>).catch(e=>{this.log.warn('Request failed: '+(e instanceof Error?e.message:'unknown'));this.send(peer,'error',{code:'SERVER_ERROR'});});
     });
-    this.send(peer,'hello',{protocol:1,chat:true,rulesVersion:RULES_VERSION});
+    this.send(peer,'hello',{protocol:1,social:true,chat:true,rulesVersion:RULES_VERSION});
   }
   private send(peer:Peer,type:string,data:unknown){
     if(peer.ws.readyState!==WebSocket.OPEN)return;
@@ -92,6 +92,20 @@ export class Lobby {
     const id=peer.profile.id,entry=this.entry(id);
     if(this.peers.get(id)!==peer)return;
     switch(msg.type){
+      case 'social':{
+        if(peer.socialBusy)return;
+        peer.socialBusy=true;
+        try{
+          let status='';
+          if(msg.action==='add'||msg.action==='remove'){
+            const name=nickname(msg.name);
+            if(!name||typeof msg.target!=='string')status='NOT_FOUND';
+            else status=await this.store.friend(id,name,msg.action==='remove',msg.target);
+          }
+          this.send(peer,'social',{...await this.store.social(id),status});
+        }finally{peer.socialBusy=false;}
+        return;
+      }
       case 'chat':{
         if(!entry||entry.match.id!==msg.matchId||entry.match.phase==='end'||typeof msg.text!=='string'||msg.text.length>320)return;
         const sender=entry.match.players.find(p=>p.id===id);
@@ -124,6 +138,9 @@ export class Lobby {
             current.profile=current.profile.games>updated.games?{...current.profile,name}:updated;
             this.send(current,'profile',current.profile);
           }else this.send(peer,'error',{code:'NAME_LOCKED'});
+        }catch(e){
+          if(e instanceof Error&&e.message==='NAME_TAKEN')this.send(peer,'error',{code:'NAME_TAKEN'});
+          else throw e;
         }finally{peer.loading=false;}
         return;
       }

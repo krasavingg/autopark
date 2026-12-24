@@ -177,3 +177,23 @@ test('draft is shared, private choices lock once; defaults, reconnect and report
   }
   assert.equal(seen.size,9);
 });
+
+test('names, invitations, identity after rename, distinct recent human opponents',async()=>{
+  const store=new MemoryStore();
+  const a=await store.guest('Л ёд'), b=await store.guest('Байкал');
+  const id=a.profile.id, other=b.profile.id;
+  await assert.rejects(store.guest('л   е\u0308д'),/NAME_TAKEN/);
+  await assert.rejects(store.rename(other,'Байкал','Л ЁД'),/NAME_TAKEN/);
+  assert.equal(await store.friend(id,'Л ёд',false),'SELF');
+  assert.equal(await store.friend(id,'БАЙКАЛ',false),'OK');
+  assert.equal((await store.social(other)).incoming[0].id,id);
+  await store.friend(other,'Л ёд',false,id);
+  await store.rename(id,'Л ёд','Барс');
+  assert.equal((await store.social(other)).friends[0].name,'Барс');
+  assert.equal((await store.authenticate(a.token))?.name,'Барс');
+  await store.friend(id,'Байкал',true,other);
+  assert.equal((await store.social(other)).friends.length,0);
+  const standings=rate([a,b].map((x,i)=>({...x.profile,place:i+1,bot:false,hp:50-i})));
+  for(const key of ['m1','m2'])await store.complete({id:key,createdAt:1,finishedAt:2,rounds:1,standings});
+  assert.deepEqual((await store.social(other)).recent.map(p=>p.name),['Барс']);
+});
