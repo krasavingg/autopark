@@ -6,12 +6,57 @@ import {Queue} from './game/queue';
 import {rate,Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {Profile,STORE,Store,nickname} from './store';
-interface Peer{socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Party{leader:string;members:string[]}
+interface Invite{from:string;until:number}
+interface Peer{available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
   private log=new Logger('Lobby');
   private queue=new Queue();
+  private parties=new Map<string,Party>();
+  private invites=new Map<string,Invite>();
+  private idle(id:string){
+    const p=this.peers.get(id),entry=this.entry(id);
+    return !!p&&p.ws.readyState===WebSocket.OPEN&&p.available===true&&!p.loading&&!this.queue.has(id)&&(!entry||entry.persisted);
+  }
+  private partyState(id:string){
+    const party=this.parties.get(id),invite=this.invites.get(id);
+    const valid=invite&&invite.until>Date.now()&&this.idle(invite.from);
+    return {leader:party?.leader??'',members:(party?.members??[]).map(member=>{
+      const p=this.peers.get(member);
+      return {id:member,name:p?.profile?.name??'Нет связи',ready:this.idle(member)};
+    }),invite:valid?{id:invite.from,name:this.peers.get(invite.from)?.profile?.name??'',until:invite.until}:null};
+  }
+  private pushParty(id:string){
+    const p=this.peers.get(id);if(p)this.send(p,'party',this.partyState(id));
+  }
+  private pushMembers(party:Party){for(const id of party.members)this.pushParty(id);}
+  private cancelSearch(id:string){
+    for(const member of this.queue.cancel(id)){
+      const p=this.peers.get(member);if(p){p.joinGeneration++;this.send(p,'queue',null);}
+    }
+  }
+  private leaveParty(id:string){
+    const party=this.parties.get(id);if(!party)return;
+    this.cancelSearch(id);this.parties.delete(id);
+    party.members=party.members.filter(x=>x!==id);
+    if(party.leader===id)party.leader=party.members[0]??'';
+    if(party.members.length===1){const last=party.members[0];this.parties.delete(last);this.pushParty(last);}
+    else this.pushMembers(party);
+    for(const [target,inv] of this.invites)if(inv.from===id){this.invites.delete(target);this.pushParty(target);}
+    this.pushParty(id);
+  }
+  private async sendSocial(peer:Peer,status=''){
+    const data=await this.store.social(peer.profile!.id);
+    this.send(peer,'social',{...data,friends:data.friends.map(p=>({...p,online:this.peers.has(p.id)})),status});
+  }
+  private styles(raw:unknown){return Array.isArray(raw)&&raw.length===18?raw.map(v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<20?v:0):undefined;}
+  private clean(raw:unknown,max:number){
+    if(typeof raw!=='string'||raw.length>max*2)return null;
+    const text=raw.normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim();
+    return [...text].length<=max?text:null;
+  }
   private matches=new Map<string,Entry>();
   private memberships=new Map<string,string>();
   private peers=new Map<string,Peer>();
@@ -45,7 +90,7 @@ export class Lobby {
     ws.on('close',()=>{
       clearTimeout(peer.authTimer);
       const id=peer.profile?.id;
-      if(id&&this.peers.get(id)===peer){this.peers.delete(id);this.queue.cancel(id);}
+      if(id&&this.peers.get(id)===peer){this.peers.delete(id);this.cancelSearch(id);this.leaveParty(id);this.invites.delete(id);}
     });
     ws.on('message',raw=>{
       const now=Date.now();if(now-peer.lastWindow>=1000){peer.lastWindow=now;peer.messages=0;}
@@ -54,7 +99,7 @@ export class Lobby {
       if(!data||typeof data!=='object'||Array.isArray(data)){this.send(peer,'error',{code:'BAD_MESSAGE'});return;}
       void this.message(peer,data as Record<string,unknown>).catch(e=>{this.log.warn('Request failed: '+(e instanceof Error?e.message:'unknown'));this.send(peer,'error',{code:'SERVER_ERROR'});});
     });
-    this.send(peer,'hello',{protocol:1,social:true,chat:true,rulesVersion:RULES_VERSION});
+    this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,rulesVersion:RULES_VERSION});
   }
   private send(peer:Peer,type:string,data:unknown){
     if(peer.ws.readyState!==WebSocket.OPEN)return;
@@ -85,7 +130,7 @@ export class Lobby {
         peer.profile=profile;clearTimeout(peer.authTimer);
         const old=this.peers.get(profile.id);
         this.peers.set(profile.id,peer);old?.ws.close(4000,'another connection');
-        this.send(peer,'authenticated',profile);this.sync(peer);
+        this.send(peer,'authenticated',profile);this.sync(peer);this.pushParty(profile.id);
       }finally{peer.loading=false;}
       return;
     }
@@ -102,8 +147,62 @@ export class Lobby {
             if(!name||typeof msg.target!=='string')status='NOT_FOUND';
             else status=await this.store.friend(id,name,msg.action==='remove',msg.target);
           }
-          this.send(peer,'social',{...await this.store.social(id),status});
+          await this.sendSocial(peer,status);
         }finally{peer.socialBusy=false;}
+        return;
+      }
+      case 'presence':{
+        peer.available=msg.available===true;peer.styles=this.styles(msg.styles);
+        if(!peer.available){this.cancelSearch(id);this.leaveParty(id);}
+        const party=this.parties.get(id);if(party)this.pushMembers(party);
+        this.pushParty(id);return;
+      }
+      case 'note':{
+        const note=this.clean(msg.note,100);
+        if(typeof msg.target!=='string'||note===null||!await this.store.setNote(id,msg.target,note)){await this.sendSocial(peer,'FRIEND_REQUIRED');return;}
+        await this.sendSocial(peer,'NOTE_SAVED');return;
+      }
+      case 'direct_history':{
+        if(typeof msg.target!=='string')return;
+        const messages=await this.store.directHistory(id,msg.target);
+        if(messages===null){this.send(peer,'direct_error',{target:msg.target,code:'FRIEND_REQUIRED'});return;}
+        this.send(peer,'direct_history',{target:msg.target,messages});return;
+      }
+      case 'direct_send':{
+        const target=msg.target,text=this.clean(msg.text,160),now=Date.now();
+        if(typeof target!=='string'||!text)return;
+        if(now-(peer.dmAt??0)<800){this.send(peer,'direct_error',{target,code:'CHAT_WAIT'});return;}
+        peer.dmAt=now;const message=await this.store.directSend(id,target,text);
+        if(!message){this.send(peer,'direct_error',{target,code:'FRIEND_REQUIRED'});return;}
+        this.send(peer,'direct_message',{target,message});
+        const other=this.peers.get(target);
+        if(other)this.send(other,'direct_message',{target:id,message});
+        return;
+      }
+      case 'party':{
+        const target=msg.target,action=msg.action;
+        const fail=(status:string)=>this.send(peer,'party',{...this.partyState(id),status});
+        if(action==='leave'){this.leaveParty(id);return;}
+        if(action==='decline'){this.invites.delete(id);this.pushParty(id);return;}
+        if(action==='refresh'){this.pushParty(id);return;}
+        if(action==='invite'){
+          if(typeof target!=='string'||!await this.store.areFriends(id,target)){fail('FRIEND_REQUIRED');return;}
+          if(this.peers.get(id)!==peer||!this.idle(id)||!this.idle(target)||this.parties.has(target)){fail('PARTY_BUSY');return;}
+          const party=this.parties.get(id);
+          if(party&&(party.leader!==id||party.members.length>=4)){fail('PARTY_FULL');return;}
+          this.invites.set(target,{from:id,until:Date.now()+60_000});
+          this.pushParty(target);fail('INVITED');return;
+        }
+        if(action==='accept'){
+          const inv=this.invites.get(id);
+          if(!inv||inv.from!==target||inv.until<Date.now()||!await this.store.areFriends(id,inv.from)){fail('INVITE_EXPIRED');return;}
+          if(this.peers.get(id)!==peer||this.invites.get(id)!==inv||!this.idle(id)||!this.idle(inv.from)||this.parties.has(id)){fail('PARTY_BUSY');return;}
+          const party=this.parties.get(inv.from)??{leader:inv.from,members:[inv.from]};
+          if(party.leader!==inv.from||party.members.length>=4){fail('PARTY_FULL');return;}
+          party.members.push(id);this.invites.delete(id);
+          for(const member of party.members)this.parties.set(member,party);
+          this.pushMembers(party);return;
+        }
         return;
       }
       case 'chat':{
@@ -124,7 +223,7 @@ export class Lobby {
         }
         return;
       }
-      case 'sync':this.sync(peer);return;
+      case 'sync':this.sync(peer);this.pushParty(id);return;
       case 'set_name':{
         const name=nickname(msg.name);
         if(!name){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
@@ -147,6 +246,24 @@ export class Lobby {
       case 'join':{
         if(entry&&!entry.persisted){this.sync(peer);return;}
         if(this.queue.has(id)){this.sync(peer);return;}
+        const party=this.parties.get(id);
+        if(party){
+          if(party.leader!==id){this.send(peer,'error',{code:'PARTY_LEADER'});return;}
+          if(!party.members.every(member=>this.idle(member))){this.send(peer,'error',{code:'PARTY_BUSY'});return;}
+          const members=party.members.slice();peer.styles=this.styles(msg.styles);peer.loading=true;
+          const generation=++peer.joinGeneration;
+          try{
+            const profiles=await Promise.all(members.map(member=>this.store.profile(member)));
+            if(this.parties.get(id)!==party||party.members.join()!==members.join()||generation!==peer.joinGeneration||this.peers.get(id)!==peer)return;
+            peer.loading=false;
+            if(!members.every(member=>this.idle(member))||profiles.some(p=>!p||!nickname(p.name))){this.send(peer,'error',{code:'PARTY_BUSY'});return;}
+            const identities=profiles.map(p=>({...p!,bot:false,styles:this.peers.get(p!.id)?.styles}));
+            if(!this.queue.joinGroup(identities,Date.now()))return;
+            for(const profile of profiles){const p=this.peers.get(profile!.id)!;this.memberships.delete(profile!.id);p.watch=undefined;p.profile=profile!;this.sync(p);}
+            this.tick(Date.now());
+          }finally{peer.loading=false;}
+          return;
+        }
         if(peer.loading)return;peer.loading=true;const generation=++peer.joinGeneration;
         try{
           const profile=await this.store.profile(id);
@@ -161,7 +278,7 @@ export class Lobby {
         }finally{peer.loading=false;}
         return;
       }
-      case 'cancel':peer.joinGeneration++;this.queue.cancel(id);this.sync(peer);return;
+      case 'cancel':peer.joinGeneration++;this.cancelSearch(id);this.sync(peer);return;
       case 'leave':{
         if(typeof msg.matchId!=='string'||msg.matchId.length<1||msg.matchId.length>64){this.send(peer,'error',{code:'BAD_MATCH_ID'});return;}
         // Match-scoped and idempotent: a delayed retry must never surrender a new room.
@@ -224,9 +341,11 @@ export class Lobby {
         const peer=this.peers.get(p.id);if(peer)peer.watch=undefined;
       }
       this.broadcast(entry,false);
+      for(const p of players)if(!p.bot)this.pushParty(p.id);
     }
     if(now-this.lastQueueUpdate>=1000){
       this.lastQueueUpdate=now;
+      for(const [id,inv] of this.invites)if(inv.until<=now){this.invites.delete(id);this.pushParty(id);}
       for(const [id,p] of this.peers)if(this.queue.has(id))this.send(p,'queue',this.queue.status(id,now));
     }
     for(const [id,entry] of this.matches){

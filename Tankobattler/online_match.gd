@@ -8,6 +8,7 @@ var online_active=false
 var online_busy=false
 var online_status=""
 var online_id=""
+var last_party_presence=-1
 var online_profile={}
 var online_rating=null
 var online_place=0
@@ -185,7 +186,7 @@ func _send_rename(nick):
 
 func online_resume():
 	if not profile.signup_key.is_empty() and net.token.is_empty(): register_profile()
-	if not online_active and panel not in ["rank","online_queue","account","rename","identify"]: return
+	if not online_active and panel not in ["rank","online_queue","account","rename","identify","friends"]: return
 	if net.is_authorized():
 		net.resume_session()
 	elif not net.token.is_empty() and not online_busy:
@@ -209,16 +210,31 @@ func online_open_rank():
 	connect_profile()
 	refresh.emit()
 
+func online_styles():
+	var styles=[]
+	for i in 18:
+		var lv=career.level(i)
+		styles.append(career.model(i).paint*4+int(lv>=5)+int(lv>=15)+int(lv>=25))
+	return styles
+
+func update_party_presence():
+	if not net.is_authorized() or not net.supports_party:
+		last_party_presence=-1
+		return
+	var available=mode=="menu" or online_active
+	if last_party_presence!=int(available) and net.presence(available,online_styles()):
+		last_party_presence=int(available)
+
 func online_join():
 	if not net.is_authorized():
 		online_open_rank()
 		return
 	if not online_named() or online_busy: return
-	var styles=[]
-	for i in 18:
-		var lv=career.level(i)
-		styles.append(career.model(i).paint*4+int(lv>=5)+int(lv>=15)+int(lv>=25))
-	if net.join_queue(styles):
+	if not net.party_state.get("members",[]).is_empty() and net.party_state.get("leader","")!=net.profile.get("id",""):
+		notice("Поиск запускает лидер группы")
+		return
+	update_party_presence()
+	if net.join_queue(online_styles()):
 		online_found=1
 		online_deadline=Time.get_ticks_msec()+30000
 		online_status=""
@@ -235,6 +251,8 @@ func online_cancel():
 func _online_authenticated(p):
 	_cache_profile(p)
 	if panel=="friends": net.social()
+	last_party_presence=-1
+	update_party_presence()
 	if online_active: view=0
 	online_busy=false
 	online_reconnecting=false
@@ -254,7 +272,7 @@ func _online_queue(q):
 	if q is Dictionary:
 		online_found=int(q.found)
 		online_deadline=Time.get_ticks_msec()+maxi(0,int(q.deadline)-int(q.serverTime))
-		if mode=="menu" and panel in ["rank","online_queue"]: panel="online_queue"
+		if mode=="menu" and panel!="identify": panel="online_queue"
 	elif panel=="online_queue":
 		panel="rank"
 	refresh.emit()
@@ -289,7 +307,7 @@ func _online_disconnected(code):
 			panel="rank"
 	else:
 		online_status="Нет связи с сервером. Можно продолжить офлайн."
-		if online_active or panel in ["rank","online_queue"]:
+		if online_active or panel in ["rank","online_queue","friends"]:
 			online_status="Связь потеряна. Переподключение…"
 			online_retry=Time.get_ticks_msec()+3000
 			online_reconnecting=true
@@ -309,6 +327,8 @@ func _online_error(code):
 	var labels={
 		"NAME_TAKEN":"Позывной уже занят. Выберите другой.",
 		"NAME_REQUIRED":"Выберите позывной от 2 до 24 символов. «Командир» использовать нельзя.",
+		"PARTY_LEADER":"Поиск запускает лидер группы.",
+		"PARTY_BUSY":"Участники должны быть в меню и не находиться в другом матче.",
 		"NAME_LOCKED":"Сменить имя можно между матчами, вне очереди.",
 		"GUEST_LOGIN_FAILED_400":"Проверьте позывной. Введите от 2 до 24 видимых символов.",
 		"UPDATE_REQUIRED":"Обновите игру: версия сервера отличается.",
@@ -331,6 +351,7 @@ func _online_error(code):
 		notice("Сервер не поддерживает выход. Попробуйте позже.")
 		refresh.emit()
 		return
+	if panel=="online_queue" and code in ["PARTY_LEADER","PARTY_BUSY"]: panel="friends"
 	var message=labels.get(code,"Не удалось выполнить действие: "+code)
 	if code=="UPDATE_REQUIRED": online_retry=0;online_reconnecting=false
 	elif code=="WS_CONNECT_FAILED" and (online_active or panel=="rank") and not net.token.is_empty():

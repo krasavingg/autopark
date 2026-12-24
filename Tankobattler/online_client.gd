@@ -1,6 +1,11 @@
 extends Node
 ## Native transport for the authoritative multiplayer alpha.
 signal chat_received(data:Dictionary)
+signal party_received(data:Dictionary)
+signal direct_received(kind:String,data:Dictionary)
+var supports_party=false
+var supports_direct=false
+var party_state:Dictionary={}
 signal social_received(data:Dictionary)
 var supports_social=false
 signal guest_created
@@ -144,6 +149,9 @@ func connect_session(access_token: String) -> void:
 	_peer.inbound_buffer_size = 512 * 1024
 	_peer.outbound_buffer_size = 64 * 1024
 	_authorized = false
+	party_state={}
+	supports_party=false
+	supports_direct=false
 	_auth_sent = false
 	_action_pending = false
 	_sync_deadline=0
@@ -171,6 +179,8 @@ func _process(_delta: float) -> void:
 		_running=false
 		_authorized=false
 		_action_pending=false
+		party_state={}
+		party_received.emit(party_state)
 		disconnected.emit(code)
 
 func _handle(message: Dictionary) -> void:
@@ -179,9 +189,17 @@ func _handle(message: Dictionary) -> void:
 		"chat","chat_wait":
 			if data is Dictionary and data.get("matchId")==match_state.get("id",""):
 				chat_received.emit(data)
+		"party":
+			if data is Dictionary:
+				party_state=data
+				party_received.emit(data)
+		"direct_history","direct_message","direct_error":
+			if data is Dictionary: direct_received.emit(message.type,data)
 		"social":
 			if data is Dictionary: social_received.emit(data)
 		"hello":
+			supports_party=data is Dictionary and data.get("party",false)
+			supports_direct=data is Dictionary and data.get("direct",false)
 			supports_social=data is Dictionary and data.get("social",false)
 			supports_chat=data is Dictionary and data.get("chat",false)
 			if not data is Dictionary or data.get("rulesVersion") != RULES_VERSION:
@@ -221,6 +239,18 @@ func _handle(message: Dictionary) -> void:
 
 func social(action="",nickname="",target=""):
 	return supports_social and _authorized and _send({"type":"social","action":action,"name":nickname,"target":target})
+
+func party(action:String,target:String="")->bool:
+	return supports_party and _authorized and _send({"type":"party","action":action,"target":target})
+
+func presence(available:bool,styles:Array)->bool:
+	return supports_party and _authorized and _send({"type":"presence","available":available,"styles":styles})
+
+func friend_note(target:String,note:String)->bool:
+	return supports_direct and _authorized and _send({"type":"note","target":target,"note":note})
+
+func direct(kind:String,target:String,body:String="")->bool:
+	return supports_direct and _authorized and _send({"type":kind,"target":target,"text":body})
 
 func send_chat(room:String,body:String)->bool:
 	return supports_chat and _authorized and room==match_state.get("id") and _send({"type":"chat","matchId":room,"text":body})

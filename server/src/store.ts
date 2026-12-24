@@ -7,12 +7,17 @@ import {RULES_VERSION} from './game/catalog';
 export interface Profile {id:string;name:string;rating:number;games:number;wins:number}
 export interface RankedProfile extends Profile {place:number|null}
 export interface Completed {id:string;createdAt:number;finishedAt:number;rounds:number;standings:Rated[]}
-type Contact=Pick<Profile,'id'|'name'|'rating'>;
+type Contact=Pick<Profile,'id'|'name'|'rating'>&{note?:string};
+export interface DirectMessage {id:string;sender:string;text:string;at:number}
 export interface Social {friends:Contact[];incoming:Contact[];outgoing:Contact[];recent:Contact[]}
 const nameKey=(name:string)=>name.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
 const contact=({id,name,rating}:Profile)=>({id,name,rating});
 export interface Store {
   social(id:string):Promise<Social>;
+  areFriends(id:string,target:string):Promise<boolean>;
+  setNote(id:string,target:string,note:string):Promise<boolean>;
+  directHistory(id:string,target:string):Promise<DirectMessage[]|null>;
+  directSend(id:string,target:string,text:string):Promise<DirectMessage|null>;
   friend(id:string,name:string,remove:boolean,target?:string):Promise<string>;
   init():Promise<void>;close():Promise<void>;
   guest(name:string,signupKey?:string):Promise<{token:string;profile:Profile}>;
@@ -73,6 +78,15 @@ export class PgStore implements Store{
         recipient uuid REFERENCES players(id) ON DELETE CASCADE,
         PRIMARY KEY(sender,recipient), CHECK(sender<>recipient))`);
       await db.query('CREATE INDEX IF NOT EXISTS friends_incoming ON friends(recipient)');
+      await db.query(`CREATE TABLE IF NOT EXISTS friend_notes(
+        owner uuid REFERENCES players(id) ON DELETE CASCADE,
+        target uuid REFERENCES players(id) ON DELETE CASCADE,
+        note text NOT NULL CHECK(char_length(note)<=100),PRIMARY KEY(owner,target))`);
+      await db.query(`CREATE TABLE IF NOT EXISTS direct_messages(
+        id uuid PRIMARY KEY,sender uuid REFERENCES players(id) ON DELETE CASCADE,
+        recipient uuid REFERENCES players(id) ON DELETE CASCADE,
+        body text NOT NULL CHECK(char_length(body)<=160),created_at timestamptz NOT NULL DEFAULT now())`);
+      await db.query('CREATE INDEX IF NOT EXISTS direct_messages_pair ON direct_messages(sender,recipient,created_at DESC)');
       await db.query('COMMIT');
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   }
@@ -85,12 +99,32 @@ export class PgStore implements Store{
     else await this.pool.query('INSERT INTO friends(sender,recipient) VALUES($1,$2) ON CONFLICT DO NOTHING',[id,other]);
     return 'OK';
   }
+  async areFriends(id:string,target:string){
+    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(target)||id===target)return false;
+    return (await this.pool.query('SELECT 1 FROM friends a JOIN friends b ON a.sender=b.recipient AND a.recipient=b.sender WHERE a.sender=$1 AND a.recipient=$2',[id,target])).rowCount===1;
+  }
+  async setNote(id:string,target:string,note:string){
+    if(!await this.areFriends(id,target))return false;
+    await this.pool.query('INSERT INTO friend_notes(owner,target,note) VALUES($1,$2,$3) ON CONFLICT(owner,target) DO UPDATE SET note=excluded.note',[id,target,note]);return true;
+  }
+  async directHistory(id:string,target:string){
+    if(!await this.areFriends(id,target))return null;
+    const result=await this.pool.query<DirectMessage>('SELECT id,sender,body AS text, (extract(epoch from created_at)*1000)::float8 AS at FROM direct_messages WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1) ORDER BY created_at DESC,id DESC LIMIT 50',[id,target]);
+    return result.rows.reverse();
+  }
+  async directSend(id:string,target:string,text:string){
+    if(!await this.areFriends(id,target))return null;
+    const row=await this.pool.query<DirectMessage>('INSERT INTO direct_messages(id,sender,recipient,body) VALUES($1,$2,$3,$4) RETURNING id,sender,body AS text,(extract(epoch from created_at)*1000)::float8 AS at',[randomUUID(),id,target,text]);
+    return row.rows[0];
+  }
   async social(id:string){
     const result:Social={friends:[],incoming:[],outgoing:[],recent:[]};
     const edges=await this.pool.query(`SELECT p.id,p.name,p.rating,bool_or(f.sender=$1) AS sent,bool_or(f.recipient=$1) AS received
       FROM friends f JOIN players p ON p.id=CASE WHEN f.sender=$1 THEN f.recipient ELSE f.sender END
       WHERE f.sender=$1 OR f.recipient=$1 GROUP BY p.id ORDER BY p.name`,[id]);
     for(const r of edges.rows) result[r.sent?(r.received?'friends':'outgoing'):'incoming'].push(contact(r));
+    const notes=await this.pool.query('SELECT target,note FROM friend_notes WHERE owner=$1',[id]);
+    for(const f of result.friends)f.note=notes.rows.find(n=>n.target===f.id)?.note??'';
     result.recent=(await this.pool.query(`SELECT p.id,p.name,p.rating FROM match_players a
       JOIN matches m ON m.id=a.match_id JOIN match_players b ON b.match_id=m.id
       JOIN players p ON p.id=b.player_id WHERE a.player_id=$1 AND p.id<>$1
@@ -156,6 +190,19 @@ export class MemoryStore implements Store{
   players=new Map<string,Profile>();sessions=new Map<string,{id:string;expires:number}>();matches=new Map<string,Completed>();
   async init(){} async close(){}
   private edges=new Set<string>();
+  private notes=new Map<string,string>();
+  private messages:(DirectMessage&{recipient:string})[]=[];
+  async areFriends(id:string,target:string){return this.edges.has(id+target)&&this.edges.has(target+id);}
+  async setNote(id:string,target:string,note:string){if(!await this.areFriends(id,target))return false;this.notes.set(id+target,note);return true;}
+  async directHistory(id:string,target:string){
+    if(!await this.areFriends(id,target))return null;
+    return this.messages.filter(m=>(m.sender===id&&m.recipient===target)||(m.sender===target&&m.recipient===id)).slice(-50).map(({recipient,...m})=>m);
+  }
+  async directSend(id:string,target:string,text:string){
+    if(!await this.areFriends(id,target))return null;
+    const m={id:randomUUID(),sender:id,text,at:Date.now()};
+    this.messages.push({...m,recipient:target});return m;
+  }
   async friend(id:string,name:string,remove:boolean,target?:string){
     const other=[...this.players.values()].find(p=>nameKey(p.name)===nameKey(name))?.id;
     if(!other||(target&&other!==target))return 'NOT_FOUND';
@@ -170,6 +217,7 @@ export class MemoryStore implements Store{
       const sent=this.edges.has(id+p.id),received=this.edges.has(p.id+id);
       if(sent||received)result[sent?(received?'friends':'outgoing'):'incoming'].push(contact(p));
     }
+    for(const f of result.friends)f.note=this.notes.get(id+f.id)??'';
     const seen=new Set([id]);
     for(const m of await this.history(id))for(const r of m.standings){
       const p=this.players.get(r.id);

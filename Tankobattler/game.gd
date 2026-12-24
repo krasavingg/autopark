@@ -113,8 +113,13 @@ func _ready():
 	init_online()
 	net.social_received.connect(func(data):
 		contacts=data
-		social_note={"SELF":"Это ваш позывной","NOT_FOUND":"Игрок не найден. Проверьте позывной.","OK":"Список обновлён"}.get(data.get("status",""),"")
+		if friend_view=="chat" and not contacts.get("friends",[]).any(func(f):return f.id==friend_selected.get("id","")): friend_view="list"
+		social_note={"SELF":"Это ваш позывной","NOT_FOUND":"Игрок не найден. Проверьте позывной.","OK":"Список обновлён","NOTE_SAVED":"Заметка сохранена","FRIEND_REQUIRED":"Сначала добавьте игрока в друзья"}.get(data.get("status",""),"")
 		redraw())
+	net.party_received.connect(func(data):
+		party_notice={"INVITED":"Приглашение отправлено","PARTY_BUSY":"Игрок занят или не в сети","PARTY_FULL":"Группа заполнена или вы не лидер","INVITE_EXPIRED":"Приглашение устарело","FRIEND_REQUIRED":"Приглашайте только друзей"}.get(data.get("status",""),"")
+		redraw())
+	net.direct_received.connect(_direct_received)
 	for k in ["hero","terrain"]: art[k]=load("res://assets/art/"+k+".webp")
 	for k in ["wordmark","insignia","coin","sound","music","menu","help","level","timer","shield","cross","refresh","lock","down","close","school","book","friends","trophy","link","arrow","box"]:
 		art[k]=load("res://assets/icons/"+k+".svg")
@@ -130,7 +135,7 @@ func _ready():
 	name_edit.visible=false
 	name_edit.max_length=24
 	name_edit.text_submitted.connect(func(_value):
-		if name_edit.visible: act("friend_add" if panel=="friends" else "nickname",0))
+		if name_edit.visible: act(("friend_send" if friend_view=="chat" else ("friend_note_save" if friend_view=="note" else "friend_add")) if panel=="friends" else "nickname",0))
 	name_edit.position=Vector2(66,225)
 	name_edit.size=Vector2(304,46)
 	name_edit.placeholder_text="Ваш позывной"
@@ -222,14 +227,24 @@ func redraw():
 	OS.low_processor_usage_mode=false
 	frame_node.queue_redraw()
 	if panel not in KNOWLEDGE_SECTIONS and panel not in ["card","preview"]: library_mode=false
-	var searching=panel=="friends" and social_tab!=4 and net.is_authorized() and net.supports_social
-	var editing=searching or mode=="menu" and panel in ["identify","rename"] and not online_busy
+	var social_ready=panel=="friends" and net.is_authorized() and net.supports_social
+	var searching=social_ready and friend_view=="list"
+	var composing=social_ready and net.supports_direct and friend_view in ["chat","note"]
+	var editing=searching or composing or mode=="menu" and panel in ["identify","rename"] and not online_busy
 	if not editing and name_edit.has_focus(): name_edit.release_focus()
 	name_edit.visible=editing
 	name_edit.position=modal.position+Vector2(182,374)
-	name_edit.placeholder_text="Точный позывной друга" if searching else "Ваш позывной"
-	if searching: name_edit.position=modal.position+Vector2(-214,212)
-	name_edit.size=Vector2(580,48) if searching else Vector2(494,60)
+	name_edit.placeholder_text="Ваш позывной"
+	name_edit.size=Vector2(494,60)
+	name_edit.max_length=160 if composing and friend_view=="chat" else (100 if composing else 24)
+	if searching:
+		name_edit.position=modal.position+Vector2(-214,212)
+		name_edit.size=Vector2(396,48)
+		name_edit.placeholder_text="Точный позывной"
+	elif composing:
+		name_edit.position=modal.position+Vector2(-214,664 if friend_view=="chat" else 350)
+		name_edit.size=Vector2(779,52)
+		name_edit.placeholder_text="Сообщение…" if friend_view=="chat" else "Например, Андрей с работы"
 	queue_redraw()
 	overlay.queue_redraw()
 	holiday_layer.queue_redraw()
@@ -303,6 +318,10 @@ func _input(event):
 		redraw()
 
 func _process(dt):
+	update_party_presence()
+	if panel=="friends" and friend_view=="list" and net.is_authorized() and Time.get_ticks_msec()>=next_social_refresh:
+		next_social_refresh=Time.get_ticks_msec()+5000
+		net.social()
 	if Time.get_ticks_msec()>=next_holiday_check: sync_holiday()
 	if holiday.enabled and active:
 		holiday.advance(dt)
@@ -583,6 +602,12 @@ func inspect(key,k):
 	show_panel("card")
 
 func close():
+	if panel=="friends" and friend_view!="list":
+		friend_view="list"
+		name_edit.clear()
+		net.social()
+		redraw()
+		return
 	if panel=="paints":
 		show_panel("career")
 		return
@@ -616,6 +641,7 @@ func show_panel(key):
 	if panel=="identify": return
 	if key=="friends":
 		social_tab=0
+		friend_view="list"
 		name_edit.clear()
 		social_note=""
 		if net.is_authorized(): net.social()
@@ -671,6 +697,11 @@ func request_game(args):
 	else: start.callv(args)
 
 func act(key,k):
+	if mode=="menu" and key in ["new","resume","career_course","teach"] and not net.party_state.get("members",[]).is_empty():
+		show_panel("friends")
+		party_notice="Для офлайн-игры выйдите из группы"
+		redraw()
+		return
 	if panel=="identify" and key!="nickname": return
 	if key.begins_with("career_"):
 		dispatch_career(key,k)
@@ -682,11 +713,46 @@ func act(key,k):
 			social_tab=k
 			page=0
 			social_note=""
-			if k!=4: net.social()
+			net.social()
 		"friend_add":
 			name_edit.release_focus()
 			if net.social("add",name_edit.text.strip_edges()): name_edit.clear()
 		"friend_change": net.social(k[0],k[1],k[2])
+		"friend_party": net.party(k[0],k[1])
+		"friend_chat":
+			friend_selected=k
+			friend_view="chat"
+			friend_messages=[]
+			friend_chat_page=0
+			friend_chat_status="Загрузка переписки…"
+			friend_sent_text=""
+			friend_unread.erase(k.id)
+			name_edit.clear()
+			net.direct("direct_history",k.id)
+		"friend_send":
+			var body=name_edit.text.strip_edges()
+			if body!="" and net.direct("direct_send",friend_selected.id,body):
+				friend_sent_text=body
+				name_edit.clear()
+		"friend_chat_page": friend_chat_page=k
+		"friend_note":
+			friend_selected=k
+			friend_view="note"
+			name_edit.text=k.get("note","")
+		"friend_note_save":
+			if net.friend_note(friend_selected.id,name_edit.text.strip_edges()):
+				friend_view="list"
+				name_edit.clear()
+		"friend_remove":
+			friend_selected=k
+			friend_view="remove"
+		"friend_remove_confirm":
+			net.social("remove",friend_selected.name,friend_selected.id)
+			friend_view="list"
+		"friend_back":
+			friend_view="list"
+			name_edit.clear()
+			net.social()
 		"friend_refresh":
 			if not net.is_authorized(): connect_profile()
 			else: net.social()
@@ -829,15 +895,6 @@ func act(key,k):
 			inspect("inspect",k[0])
 			star_rank=k[1]
 		"inspect": inspect(key,k)
-		"copy":
-			DisplayServer.clipboard_set(profile.code())
-			notice("Код POLIGON1 скопирован")
-		"paste":
-			notice(profile.add(DisplayServer.clipboard_get()))
-			page=0
-		"duel":
-			if profile.friends[k].snaps.size(): request_game([false,profile.friends[k],false])
-			else: notice("У друга ещё нет взводов")
 		"ranked": request_game([false,profile.ranked(),true])
 		"watch":
 			if online_active: online_watch(k)
@@ -1518,7 +1575,7 @@ func draw_menu():
 		btn(44,373,238,59,"Продолжить","resume",0,false,"cross",19)
 		btn(294,373,238,59,"Новая игра","new",0,false,"insignia",18)
 	else: btn(44,373,488,59,"Офлайн-режим","new",0,false,"insignia",20)
-	btn(44,444,238,56,"Друзья","panel","friends",false,"friends",18)
+	btn(44,444,238,56,"Друзья"+(" •" if net.party_state.get("invite") is Dictionary or not friend_unread.is_empty() else ""),"panel","friends",false,"friends",18)
 	btn(294,444,238,56,"Топ-50 игроков","panel","leaderboard",false,"trophy",18)
 	btn(44,512,488,56,"База знаний","panel","library",false,"book",20)
 	btn(44,580,488,56,"Курс молодого бойца","career_course",0,false,"school",19)
@@ -3076,44 +3133,167 @@ func draw_course_hint():
 var social_tab=0
 var contacts={}
 var social_note=""
+var friend_view="list"
+var friend_selected={}
+var friend_messages:Array=[]
+var friend_unread={}
+var friend_chat_page=0
+var friend_chat_status=""
+var friend_sent_text=""
+var party_notice=""
+var next_social_refresh=0
+
+func _direct_received(kind:String,data:Dictionary):
+	var target=data.get("target","")
+	if kind=="direct_message" and (panel!="friends" or friend_view!="chat" or target!=friend_selected.get("id","")):
+		if data.get("message",{}).get("sender")!=net.profile.get("id"): friend_unread[target]=true
+		redraw()
+		return
+	if panel!="friends" or friend_view!="chat" or target!=friend_selected.get("id",""): return
+	if kind=="direct_error":
+		if name_edit.text=="" and friend_sent_text!="": name_edit.text=friend_sent_text
+		friend_sent_text=""
+		friend_chat_status="Пишите чуть медленнее" if data.get("code")=="CHAT_WAIT" else "Переписка доступна только друзьям"
+	elif kind=="direct_history":
+		var incoming:Array=data.get("messages",[])
+		for m in friend_messages:
+			if not incoming.any(func(row):return row.id==m.id): incoming.append(m)
+		friend_messages=incoming
+		friend_chat_status=""
+	elif kind=="direct_message":
+		var m=data.get("message",{})
+		if m.get("sender")==net.profile.get("id"): friend_sent_text=""
+		if not friend_messages.any(func(row):return row.id==m.get("id","")): friend_messages.append(m)
+		friend_chat_status=""
+		friend_chat_page=0
+	friend_messages=friend_messages.slice(maxi(0,friend_messages.size()-50))
+	redraw()
+
 func draw_social():
 	rect(-240,122,1056,640,P,L,9)
-	wide_header(-240,122,1056,"Друзья",profile.me.name+"    /    Приглашения принимаются во вкладке «Входящие»","friends")
-	if social_tab==4:
-		btn(-214,212,275,48,"Копировать код","copy")
-		btn(71,212,275,48,"Вставить код друга","paste",0,true)
-		txt("Дуэль со снимком взвода  ·  POLIGON1",362,236,423,16,D)
-	elif not net.is_authorized() or not net.supports_social:
-		txt("Обновите сервер для поиска друзей" if net.is_authorized() else "Для поиска друзей подключитесь к серверу",-214,236,770,18,D,0)
-	else:
-		btn(377,212,235,48,"Добавить по нику","friend_add",0,true)
-	if social_tab!=4: btn(624,212,164,48,"Обновить","friend_refresh",0,false,"refresh")
-	for j in 5:
-		btn(-214+j*202,274,194,44,["Друзья","Соперники","Входящие · %d"%contacts.get("incoming",[]).size(),"Исходящие","Дуэли по коду"][j],"friend_tab",j,social_tab==j)
-	var items=profile.friends if social_tab==4 else contacts.get(["friends","recent","incoming","outgoing"][social_tab],[])
-	if social_tab!=4 and not net.is_authorized(): items=[]
-	page=clampi(page,0,maxi(0,(items.size()-1)/5))
-	txt(social_note if social_note!="" else ["Подтверждённые друзья","Участники последних завершённых рейтинговых матчей","Заявки в друзья","Ожидают подтверждения","Сохранённые взводы"][social_tab],-210,344,990,16,G,0)
-	if items.is_empty(): txt(["Найдите друга по позывному или откройте «Соперники»","Пока нет соперников","Нет входящих заявок","Нет исходящих заявок","Вставьте код друга, чтобы сыграть с его взводом"][social_tab],-210,496,990,19,D)
-	for i in range(page*5,mini(items.size(),page*5+5)):
+	if friend_view!="list":
+		draw_friend_detail()
+		return
+	var ready=net.is_authorized() and net.supports_social
+	var members:Array=net.party_state.get("members",[])
+	var invitation=net.party_state.get("invite")
+	wide_header(-240,122,1056,"Друзья","Личные сообщения  ·  Совместный рейтинговый бой","friends")
+	if ready:
+		btn(192,212,182,48,"Добавить","friend_add",0,true)
+	else: txt("Подключитесь к серверу",-214,236,600,18,D,0)
+	btn(388,212,166,48,"Обновить","friend_refresh",0,false,"refresh")
+	for j in 4:
+		btn(-214+j*194,274,184,44,["Друзья · %d"%contacts.get("friends",[]).size(),"Соперники","Входящие · %d"%contacts.get("incoming",[]).size(),"Исходящие"][j],"friend_tab",j,social_tab==j,"",15)
+	var items:Array=contacts.get(["friends","recent","incoming","outgoing"][social_tab],[]) if ready else []
+	page=clampi(page,0,maxi(0,(items.size()-1)/4))
+	txt(social_note if social_note!="" else ["Ваши контакты","Последние соперники","Заявки в друзья","Отправленные заявки"][social_tab],-210,344,756,16,G,0)
+	if items.is_empty():
+		rect(-214,365,756,294,BG,L)
+		icon("friends",124,419,60,D)
+		txt(["Добавьте друга по позывному","Пока нет соперников","Нет входящих заявок","Нет исходящих заявок"][social_tab],-204,514,736,19,W)
+		if social_tab==0: txt("После подтверждения вы сможете общаться и играть вместе.",-204,549,736,16,D)
+	for i in range(page*4,mini(items.size(),page*4+4)):
 		var person=items[i]
-		var y=369+i%5*64
-		rect(-214,y,1002,58,BG,L)
-		txt(person.name,-192,y+29,390,19,W,0,true)
-		txt("Рейтинг  "+str(person.rating),204,y+29,195,16,D,0)
-		if social_tab==4:
-			btn(576,y+6,200,46,"Дуэль","duel",i)
-			continue
+		var y=363+i%4*77
+		rect(-214,y,756,70,BG,L)
+		icon("friends",-202,y+16,31,T if person.get("online",false) else D)
+		txt(leaderboard_nick(person.name,248,true),-157,y+21,248,20,W,0,true)
+		var subtitle=person.get("note","")
+		if subtitle=="": subtitle="Рейтинг %d"%int(person.rating)+" · "+("В сети" if person.get("online",false) else "Не в сети")
+		else: subtitle="Заметка: "+subtitle
+		txt(leaderboard_nick(subtitle,285,false),-157,y+47,285,14,D,0)
 		var state=social_tab
 		if state==1:
 			for j in [0,2,3]:
-				if contacts[["friends","recent","incoming","outgoing"][j]].any(func(f):return f.id==person.id): state=j
-		if state==2: btn(409,y+6,171,46,"Отклонить","friend_change",["remove",person.name,person.id])
-		if social_tab==1 and state in [0,3]:
-			txt("В друзьях" if state==0 else "Отправлено",585,y+29,191,17,T)
+				if contacts.get(["friends","recent","incoming","outgoing"][j],[]).any(func(f):return f.id==person.id): state=j
+		if state==0 and social_tab==0:
+			var in_group=members.any(func(m):return m.id==person.id)
+			if net.supports_party and person.get("online",false) and not in_group and (members.is_empty() or net.party_state.leader==net.profile.id and members.size()<4):
+				btn(142,y+9,52,52,"+","friend_party",["invite",person.id],true,"",27)
+			else: txt("✓" if in_group else "—",142,y+34,52,18,D)
+			if net.supports_direct:
+				btn(202,y+9,101,52,"Чат"+(" •" if friend_unread.has(person.id) else ""),"friend_chat",person,false,"",16)
+				btn(311,y+9,110,52,"Заметка","friend_note",person,false,"",15)
+			btn(429,y+9,104,52,"Удалить","friend_remove",person,false,"",15)
+		elif state==2:
+			btn(208,y+9,158,52,"Отклонить","friend_change",["remove",person.name,person.id])
+			btn(374,y+9,159,52,"Принять","friend_change",["add",person.name,person.id],true)
+		elif social_tab==1 and state in [0,3]:
+			txt("В друзьях" if state==0 else "Отправлено",270,y+35,250,16,T)
 		else:
-			btn(590,y+6,186,46,["Удалить","Добавить","Принять","Отозвать"][state],"friend_change",["add" if state in [1,2] else "remove",person.name,person.id],state in [1,2])
-	pages(items.size(),5)
+			btn(354,y+9,179,52,"Добавить" if state==1 else "Отозвать","friend_change",["add" if state==1 else "remove",person.name,person.id],state==1)
+	if page>0: btn(-214,684,130,44,"Назад","page",page-1)
+	if (page+1)*4<items.size(): btn(412,684,130,44,"Далее","page",page+1)
+	txt("%d / %d"%[page+1,maxi(1,ceili(items.size()/4.0))],-84,705,496,15,D)
+	rect(564,212,224,516,Color("141c20"),L,8)
+	txt("МОЯ ГРУППА",576,238,200,16,G,0,true)
+	if invitation is Dictionary:
+		txt("Приглашает",576,277,200,15,D,0)
+		txt(leaderboard_nick(invitation.name,200,true),576,307,200,19,W,0,true)
+		btn(576,329,200,46,"Принять","friend_party",["accept",invitation.id],true)
+		btn(576,384,200,46,"Отклонить","friend_party",["decline",invitation.id])
+	elif not net.supports_party:
+		lines("Совместный подбор доступен после обновления сервера.",576,286,200,15)
+	else:
+		var roster=members if not members.is_empty() else [{"id":net.profile.get("id",""),"name":profile.me.name}]
+		for j in 4:
+			var yy=260+j*68
+			rect(576,yy,200,60,BG,L)
+			if j<roster.size():
+				var m=roster[j]
+				txt(leaderboard_nick(m.name,181,true),585,yy+20,182,15,W,0,true)
+				txt("Лидер" if j==0 else "Участник",585,yy+43,182,13,T,0)
+			else: txt("+  Свободное место",581,yy+30,190,14,D)
+		if not members.is_empty(): btn(576,541,200,43,"Выйти из группы","friend_party",["leave",""],false,"",15)
+		if members.is_empty() or net.party_state.get("leader","")==net.profile.get("id",""):
+			btn(576,592,200,55,"В рейтинг","online_join",0,true,"cross",20)
+		else: txt("Поиск запускает лидер",575,619,202,14,D)
+		txt("До 4 участников",576,661,200,14,D)
+		if party_notice!="" or online_status!="": lines(party_notice if party_notice!="" else online_status,576,682,200,13)
+
+func draw_friend_detail():
+	var name=friend_selected.get("name","Друг")
+	wide_header(-240,122,1056,name,"Личный чат" if friend_view=="chat" else "Заметка видна только вам" if friend_view=="note" else "Удаление из друзей","friends")
+	btn(-214,211,154,44,"Назад","friend_back",0,false,"arrow",16)
+	if friend_view=="note":
+		txt("Как вы знаете этого игрока?",-214,302,950,22,W,0,true)
+		btn(578,350,210,52,"Сохранить","friend_note_save",0,true)
+		txt("Позывной останется прежним.",-214,429,1002,17,D,0)
+	elif friend_view=="remove":
+		txt("Удалить "+name+" из друзей?",-214,382,1002,25,W)
+		txt("Личный чат и приглашения станут недоступны.",-214,426,1002,17,D)
+		btn(52,490,216,58,"Отмена","friend_back")
+		btn(282,490,216,58,"Удалить","friend_remove_confirm",0,true)
+	else:
+		rect(-214,268,1002,376,BG,L)
+		if not net.is_authorized(): txt("Нет связи с сервером",-204,444,982,20,D)
+		elif friend_messages.is_empty(): txt(friend_chat_status if friend_chat_status!="" else "Начните общение с другом",-204,444,982,20,D)
+		var total=friend_messages.size()
+		friend_chat_page=clampi(friend_chat_page,0,maxi(0,(total-1)/4))
+		var end=maxi(0,total-friend_chat_page*4)
+		var start=maxi(0,end-4)
+		for i in range(start,end):
+			var m=friend_messages[i]
+			var mine=m.get("sender")==net.profile.get("id")
+			var yy=276+(i-start)*91
+			var xx=22 if mine else -202
+			rect(xx,yy,764,85,Color("243d38") if mine else Color("27343d"),Z,7)
+			txt("Вы" if mine else name,xx+12,yy+14,740,13,T if mine else G,0,true)
+			var body=str(m.get("text",""))
+			# Wrap at glyph boundaries as well as spaces, so even long unbroken text stays inside the bubble.
+			var line=""
+			var line_y=yy+33
+			for c in body:
+				if F.get_string_size(line+c,0,-1,15).x>736:
+					txt(line,xx+12,line_y,740,15,W,0)
+					line=""
+					line_y+=19
+				line+=c
+			txt(line,xx+12,line_y,740,15,W,0)
+		if total>4 and end<total: btn(624,211,164,44,"Новые","friend_chat_page",friend_chat_page-1)
+		if start>0: btn(451,211,164,44,"Ранее","friend_chat_page",friend_chat_page+1)
+		if net.is_authorized(): btn(578,664,210,52,"Отправить","friend_send",0,true)
+		if friend_chat_status!="": txt(friend_chat_status,-208,736,990,14,D)
 
 var preview_paint=0
 func draw_paints():

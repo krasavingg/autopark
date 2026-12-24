@@ -31,6 +31,20 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
       assert.deepEqual(attempts[0],attempts[1]);
       assert.equal((await db.query("SELECT id FROM players WHERE name='Повтор'")).rowCount,1);
     }finally{await db.end();}
+    const a=users[0].profile,b=users[1].profile;
+    assert.equal(await store.directHistory(a.id,b.id),null);
+    await store.friend(a.id,b.name,false,b.id);
+    await store.friend(b.id,a.name,false,a.id);
+    assert(await store.setNote(a.id,b.id,'Коллега'));
+    assert.equal((await store.social(a.id)).friends[0].note,'Коллега');
+    assert.equal((await store.social(b.id)).friends[0].note,'');
+    const dm=await store.directSend(a.id,b.id,'Привет');
+    assert(dm);
+    assert.deepEqual(await store.directHistory(b.id,a.id),[dm]);
+    await store.init();
+    assert.deepEqual(await store.directHistory(a.id,b.id),[dm]);
+    await store.friend(a.id,b.name,true,b.id);
+    assert.equal(await store.directHistory(a.id,b.id),null);
     assert.equal((await store.rank(users[0].profile.id))?.place,null);
     const standings=rate(users.map((u,i)=>({...u.profile,bot:false,place:i+1,hp:50-i})));
     const now=Date.now(),m={id:randomUUID(),createdAt:now,finishedAt:now+1000,rounds:5,standings};
