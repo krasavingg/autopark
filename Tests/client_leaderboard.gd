@@ -28,13 +28,13 @@ func run():
 	if not check(has_button("panel","leaderboard"),"main menu button"):return
 	g.act("panel","leaderboard")
 	if not check(await wait_until(func():return not g.net.leaderboard_loading),"public request completed"):return
-	if not check(not g.net.leaderboard_error and g.net.leaderboard.is_empty(),"fresh server has no ranked players"):return
+	if not check(not g.net.leaderboard_error and g.net.leaderboard.size()==1 and int(g.net.leaderboard[0].games)==0 and int(g.net.leaderboard[0].rating)==1000,"registered player appears before first match"):return
 	g.close()
 	g.act("panel","rank")
 	if not check(await wait_until(func():return g.net.is_authorized()),"guest login"):return
 	g.act("panel","leaderboard")
 	if not check(await wait_until(func():return not g.net.leaderboard_loading and not g.net.own_rank_loading),"authenticated requests completed"):return
-	if not check(g.net.own_rank.has("place") and g.net.own_rank.place==null,"new player is unranked"):return
+	if not check(g.net.own_rank.has("place") and int(g.net.own_rank.place)==1,"new player has a place"):return
 	# A one-entry list uses a compact dialog and a full-width table.
 	var sample={"id":"solo","name":"Очень длинное имя командира для проверки отображения","rating":997,"games":1,"wins":0}
 	g.net._leaderboard_result(HTTPRequest.RESULT_SUCCESS,200,[],JSON.stringify([sample]).to_utf8_buffer())

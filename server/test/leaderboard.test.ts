@@ -1,31 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {randomUUID} from 'node:crypto';
 import {MemoryStore} from '../src/store';
 
-test('leaderboard is limited to 50 completed players, sorted with stable ties, and exposes personal rank', async()=>{
+test('provisional players appear after established players, rank agrees with top 50',async()=>{
   const store=new MemoryStore();
-  const users=await Promise.all(Array.from({length:56},(_,i)=>store.guest('Commander '+i)));
-  // Seed the same persisted fields as completed matches.
-  for(let i=0;i<55;i++){
-    const p=store.players.get(users[i].profile.id)!;
-    p.games=1;p.rating=2000-Math.floor(i/2);p.wins=i%2;
-  }
-  const expected=[...store.players.values()].filter(p=>p.games>0)
-    .sort((a,b)=>b.rating-a.rating||(a.id<b.id?-1:1));
+  const players=await Promise.all(Array.from({length:55},(_,n)=>store.guest('Commander '+n)));
+  const ids=players.map(p=>p.profile.id);
+  const a=store.players.get(ids[0])!,b=store.players.get(ids[1])!,c=store.players.get(ids[2])!;
+  // A defeated established player must outrank a provisional 1000-point profile.
+  a.games=1;a.rating=960;b.games=4;b.rating=1200;c.games=2;c.rating=960;
   const top=await store.leaderboard();
   assert.equal(top.length,50);
-  assert.deepEqual(top,expected.slice(0,50));
-  assert.equal((await store.rank(expected[0].id))?.place,1);
-  assert.equal((await store.rank(expected[49].id))?.place,50);
-  assert.equal((await store.rank(expected[54].id))?.place,55);
-  assert.equal((await store.rank(users[55].profile.id))?.place,null);
-  assert.equal(await store.rank('unknown'),null);
-  const newcomer=users[55].profile;
-  const now=Date.now();
-  await store.complete({id:randomUUID(),createdAt:now,finishedAt:now,rounds:1,
-    standings:[{...newcomer,bot:false,place:1,hp:50,delta:2000},{id:'bot',name:'Bot',rating:1000,bot:true,place:2,hp:0,delta:0}]});
-  assert.equal((await store.rank(newcomer.id))?.place,1);
-  assert.equal((await store.leaderboard())[0].id,newcomer.id);
-  assert.equal((await store.leaderboard()).some(p=>p.id==='bot'),false);
+  assert.deepEqual(top.slice(0,3).map(p=>p.id),[b.id,...[a.id,c.id].sort()]);
+  assert(top.slice(3).every(p=>p.games===0&&p.rating===1000));
+  const tail=ids.slice(3).sort();
+  assert.deepEqual(top.slice(3).map(p=>p.id),tail.slice(0,47));
+  for(let i=0;i<top.length;i++)assert.equal((await store.rank(top[i].id))?.place,i+1);
+  assert.equal((await store.rank(tail.at(-1)!))?.place,55);
+  assert.equal(await store.rank('missing'),null);
+  const rookie=store.players.get(tail.at(-1)!)!;
+  rookie.games=1;rookie.rating=990;
+  assert.equal((await store.rank(rookie.id))?.place,2);
+  assert.equal((await store.leaderboard())[1].id,rookie.id);
 });

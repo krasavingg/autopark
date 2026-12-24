@@ -55,7 +55,10 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
     assert.deepEqual(await store.directHistory(a.id,b.id),[dm]);
     await store.friend(a.id,b.name,true,b.id);
     assert.equal(await store.directHistory(a.id,b.id),null);
-    assert.equal((await store.rank(users[0].profile.id))?.place,null);
+    const initial=await store.leaderboard();
+    const before=await store.rank(users[0].profile.id);
+    assert(before&&before.place!==null&&before.place>=1);
+    assert(initial.some(p=>p.id===a.id&&p.games===0));
     const standings=rate(users.map((u,i)=>({...u.profile,bot:false,place:i+1,hp:50-i})));
     const now=Date.now(),m={id:randomUUID(),createdAt:now,finishedAt:now+1000,rounds:5,standings};
     await store.complete(m);await store.complete(m);
@@ -64,6 +67,10 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
     assert.equal((await store.history(users[0].profile.id)).length,1);
     const top=await store.leaderboard();
     assert(top.length<=50);
+    // The test database contains four ranked players and provisional profiles,
+    // including an unplayed legacy user with 1267 points.
+    assert(top.slice(0,4).every(p=>p.games>0));
+    assert(top.slice(4).every(p=>p.games===0));
     for(let i=0;i<top.length;i++)assert.equal((await store.rank(top[i].id))?.place,i+1);
   }finally{await store.close();}
 });

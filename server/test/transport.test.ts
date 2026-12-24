@@ -31,11 +31,14 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
       const r=await fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Tester '+i})});assert.equal(r.status,201);return r.json() as Promise<{token:string;profile:{id:string}}>;
     }));
     assert.equal((await fetch(base+'/me')).status,401);
-    assert.deepEqual(await (await fetch(base+'/leaderboard')).json(),[]);
+    const board=await (await fetch(base+'/leaderboard')).json() as {id:string;rating:number;games:number}[];
+    assert.equal(board.length,5); // four testers and the replayed signup
+    assert(board.every(p=>p.games===0&&p.rating===1000));
+    assert(users.every(u=>board.some(p=>p.id===u.profile.id)));
     assert.equal((await fetch(base+'/me/rank')).status,401);
     const rank=await fetch(base+'/me/rank',{headers:{Authorization:'Bearer '+users[0].token}});
     assert.equal(rank.status,200);
-    assert.equal((await rank.json() as {place:number|null}).place,null);
+    assert.equal((await rank.json() as {place:number|null}).place,board.findIndex(p=>p.id===users[0].profile.id)+1);
     const clients=await Promise.all(users.map(async u=>{
       const ws=new WebSocket('ws://127.0.0.1:'+port+'/ws');sockets.push(ws);
       const inbox:any[]=[];ws.on('message',raw=>inbox.push(JSON.parse(raw.toString())));
