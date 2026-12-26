@@ -23,6 +23,41 @@ public final class TankPush extends GodotPlugin {
     public TankPush(Godot godot) { super(godot); }
     @Override public String getPluginName() { return "TankPush"; }
 
+    /** Store identity is advisory: Android may report no installer on sideloads. */
+    @UsedByGodot public String releaseChannel() {
+        Activity a = getActivity();
+        if (a == null) return "unknown";
+        String installer = null;
+        try {
+            PackageManager pm = a.getPackageManager();
+            installer = Build.VERSION.SDK_INT >= 30
+                ? pm.getInstallSourceInfo(a.getPackageName()).getInstallingPackageName()
+                : pm.getInstallerPackageName(a.getPackageName());
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) {}
+        if ("ru.vk.store".equals(installer)) return "rustore";
+        if ("com.android.vending".equals(installer)) return "google_play";
+        int id = a.getResources().getIdentifier("tank_release_channel", "string", a.getPackageName());
+        String hint = id == 0 ? "" : a.getString(id);
+        return "rustore".equals(hint) || "google_play".equals(hint) ? hint : "unknown";
+    }
+    @UsedByGodot public int installedVersionCode() {
+        Activity a = getActivity();
+        if (a == null) return 0;
+        try {
+            android.content.pm.PackageInfo info = a.getPackageManager().getPackageInfo(a.getPackageName(), 0);
+            long code = Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode;
+            return code > 0 && code <= 2100000000L ? (int)code : 0;
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { return 0; }
+    }
+    @UsedByGodot public String installedVersionName() {
+        Activity a = getActivity();
+        if (a == null) return "";
+        try {
+            String name = a.getPackageManager().getPackageInfo(a.getPackageName(), 0).versionName;
+            return name == null ? "" : name;
+        } catch (PackageManager.NameNotFoundException | RuntimeException ignored) { return ""; }
+    }
+
     @UsedByGodot public void refreshToken() {
         Activity a = getActivity();
         if (a == null || fetching) return;

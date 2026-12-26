@@ -1,7 +1,8 @@
 param(
   [Parameter(Mandatory=$true)][ValidateSet('apk','aab')][string]$Format,
   [Parameter(Mandatory=$true)][ValidateRange(1,2100000000)][int]$VersionCode,
-  [string]$PresetName='Android'
+  [string]$PresetName='Android',
+  [ValidatePattern('^\d+\.\d+\.\d+$')][string]$VersionName='0.6.2'
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -21,6 +22,9 @@ $oldCode=[regex]::Match($old,'(?m)^version/code=(\d+)\s*$')
 if ($oldCode.Success -and $VersionCode -lt [int]$oldCode.Groups[1].Value) { throw 'versionCode cannot move backwards.' }
 # Firebase setup preserves the package and release signing settings. Run first.
 & (Join-Path $root 'android-push/setup.ps1')
+$channel=if ($Format -eq 'aab') {'google_play'} else {'rustore'}
+$channelResource=Join-Path $root 'Tankobattler/android/build/tank_push/res/values/release_channel.xml'
+[IO.File]::WriteAllText($channelResource,('<resources><string name="tank_release_channel" translatable="false">'+$channel+'</string></resources>'),(New-Object System.Text.UTF8Encoding($false)))
 $cfg=[IO.File]::ReadAllText($cfgPath)
 $match=[regex]::Match($cfg,$pattern)
 $options=$match.Groups[1].Value
@@ -34,7 +38,7 @@ $options=Set-Option $options 'gradle_build/target_sdk' '"36"'
 $options=Set-Option $options 'gradle_build/export_format' $(if ($Format -eq 'aab') {'1'} else {'0'})
 $options=Set-Option $options 'architectures/arm64-v8a' 'true'
 $options=Set-Option $options 'version/code' ([string]$VersionCode)
-$options=Set-Option $options 'version/name' '"0.6.2"'
+$options=Set-Option $options 'version/name' ('"'+$VersionName+'"')
 $options=Set-Option $options 'package/signed' 'true'
 $options=Set-Option $options 'permissions/internet' 'true'
 $options=Set-Option $options 'permissions/post_notifications' 'true'
@@ -42,4 +46,4 @@ $options=$options.TrimEnd()+"`r`n`r`n"
 $start=$match.Groups[1].Index
 $cfg=$cfg.Substring(0,$start)+$options+$cfg.Substring($start+$match.Groups[1].Length)
 [IO.File]::WriteAllText($cfgPath,$cfg,(New-Object System.Text.UTF8Encoding($false)))
-Write-Host "Prepared $Format / versionCode $VersionCode. Restart Godot; export RELEASE with the existing key (not debug). Verify SDK 36, arm64, 16 KB alignment and signing in Play Console."
+Write-Host "Prepared $Format / $channel / version $VersionName / versionCode $VersionCode. Restart Godot; export RELEASE with the existing key (not debug). Verify SDK 36, arm64, 16 KB alignment and signing in Play Console."

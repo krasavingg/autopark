@@ -14,14 +14,20 @@ import {randomUUID} from 'node:crypto';
 import {TERMS_VERSION,requiresTerms,uuid,SafetyState} from './safety';
 import {performance} from 'node:perf_hooks';
 import {ReactionLimiter} from './reaction-limiter';
+import {ClientRelease,UpdatePolicy,clientRelease,emptyUpdatePolicy,updateRequired} from './updates';
 interface Party{leader:string;members:string[]}
 interface Invite{from:string;until:number}
-interface Peer{recoveryAt?:number;safety?:SafetyState;reportAt?:number;careerBusy?:boolean;careerAt?:number;telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Peer{release?:ClientRelease;recoveryAt?:number;safety?:SafetyState;reportAt?:number;careerBusy?:boolean;careerAt?:number;telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{reactionAt?:number;chatEvidence?:Map<string,{sender:string;text:string;recipients:string[]}>;chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
   private log=new Logger('Lobby');
   private reactionLimiter=new ReactionLimiter();
+  private releases=emptyUpdatePolicy();
+  async initUpdates(){this.releases=await this.store.updatePolicy();}
+  updatePolicy(){return this.releases;}
+  async setUpdatePolicy(policy:UpdatePolicy){await this.store.setUpdatePolicy(policy);this.releases=policy;}
+  private needsUpdate(peer:Peer){return updateRequired(this.releases,peer.release??clientRelease(undefined,undefined));}
   private reactionPruneAt=0;
   private queue=new Queue();
   private parties=new Map<string,Party>();
@@ -210,7 +216,7 @@ export class Lobby {
         if(!profile||this.accountLocks.has(profile.id)){peer.ws.close(4003,'invalid session');return;}
         peer.safety=await this.store.safety(profile.id);
         if(peer.ws.readyState!==WebSocket.OPEN||this.accountLocks.has(profile.id))return;
-        peer.profile=profile;peer.telemetry=msg.telemetry===true;clearTimeout(peer.authTimer);
+        peer.profile=profile;peer.release=clientRelease(msg.channel,msg.versionCode);peer.telemetry=msg.telemetry===true;clearTimeout(peer.authTimer);
         const old=this.peers.get(profile.id);
         this.peers.set(profile.id,peer);old?.ws.close(4000,'another connection');
         if(!peer.telemetry)this.recordActivity(peer,{mode:'unknown',version:null});
@@ -318,7 +324,8 @@ export class Lobby {
         if(Date.now()-(peer.registeredPushAt??0)<1000)return;
         if(typeof msg.installation!=='string'||!/^[a-f0-9]{64}$/.test(msg.installation)||typeof msg.token!=='string'||!/^[-_:A-Za-z0-9.]{20,4096}$/.test(msg.token)||typeof msg.social!=='boolean'||typeof msg.system!=='boolean')return;
         peer.registeredPushAt=Date.now();
-        await this.store.putDevice(id,{installation:msg.installation,token:msg.token,social:msg.social,system:msg.system});
+        const release=peer.release??clientRelease(undefined,undefined);
+        await this.store.putDevice(id,{installation:msg.installation,token:msg.token,social:msg.social,system:msg.system,channel:release.channel,versionCode:release.code});
         this.send(peer,'push_registered',{social:msg.social,system:msg.system});return;
       }
       case 'presence':{
@@ -426,9 +433,11 @@ export class Lobby {
       case 'join':{
         if(entry&&!entry.persisted){this.sync(peer);return;}
         if(this.queue.has(id)){this.sync(peer);return;}
+        if(this.needsUpdate(peer)){this.send(peer,'error',{code:'UPDATE_REQUIRED'});return;}
         const party=this.parties.get(id);
         if(party){
           if(party.leader!==id){this.send(peer,'error',{code:'PARTY_LEADER'});return;}
+          if(party.members.some(member=>{const p=this.peers.get(member);return p&&this.needsUpdate(p);})){this.send(peer,'error',{code:'PARTY_UPDATE_REQUIRED'});return;}
           if(!party.members.every(member=>this.idle(member))){this.send(peer,'error',{code:'PARTY_BUSY'});return;}
           const members=party.members.slice();peer.styles=this.styles(msg.styles);peer.loading=true;
           const generation=++peer.joinGeneration;
@@ -439,6 +448,7 @@ export class Lobby {
             if(!members.every(member=>this.idle(member))||profiles.some(p=>!p||p.renameRequired||!nickname(p.name))){this.send(peer,'error',{code:'PARTY_BUSY'});return;}
             const identities=await Promise.all(profiles.map(async p=>({...p!,bot:false,styles:allowedStyles(await this.store.career(p!.id),this.peers.get(p!.id)?.styles)})));
             if(this.parties.get(id)!==party||party.members.join()!==members.join()||generation!==peer.joinGeneration||this.peers.get(id)!==peer)return;
+            if(members.some(member=>{const p=this.peers.get(member);return !p||this.needsUpdate(p);})){this.send(peer,'error',{code:'PARTY_UPDATE_REQUIRED'});return;}
             if(!this.queue.joinGroup(identities,Date.now()))return;
             for(const profile of profiles){const p=this.peers.get(profile!.id)!;this.memberships.delete(profile!.id);p.watch=undefined;p.profile=profile!;this.sync(p);}
             this.tick(Date.now());
@@ -454,6 +464,7 @@ export class Lobby {
           // Cosmetic only. Fixed model order, no user-supplied combat attributes.
           const styles=allowedStyles(await this.store.career(id),this.styles(msg.styles));
           if(this.peers.get(id)!==peer||generation!==peer.joinGeneration)return;
+          if(this.needsUpdate(peer)){this.send(peer,'error',{code:'UPDATE_REQUIRED'});return;}
           this.queue.join({...profile,bot:false,styles},Date.now());this.sync(peer);
           this.tick(Date.now());
         }finally{peer.loading=false;}

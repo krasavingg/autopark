@@ -1,3 +1,4 @@
+import {updateNoticeRelease} from './updates';
 import {createSign} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {Logger} from '@nestjs/common';
@@ -46,7 +47,8 @@ export async function dispatchPush(store:Store,transport:Pick<FcmTransport,'send
   for(const n of await store.pendingPush(12)){
     let retry=false;
     const system=n.kind==='system'||n.kind==='game';
-    const devices=(await store.devices(n.owner)).filter(d=>system?d.system:d.social);
+    const release=updateNoticeRelease(n.target);
+    const devices=(await store.devices(n.owner)).filter(d=>(system?d.system:d.social)&&(!release||(d.channel===release.channel&&(d.versionCode??0)>0&&d.versionCode!<release.code)));
     for(const d of devices){
       try{
         const result=await transport.send(n,d);

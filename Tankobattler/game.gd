@@ -171,9 +171,19 @@ var pending_chat_target=""
 var inbox_toast={}
 var inbox_toast_until=0
 var push=preload("res://push_client.gd").new()
+var updates=preload("res://update_client.gd").new()
 
 func _ready():
 	init_online()
+	add_child(updates)
+	updates.identify()
+	net.release_channel=updates.channel
+	net.release_code=updates.version_code
+	updates.changed.connect(func(): redraw())
+	net.failed.connect(func(code):
+		if code=="UPDATE_REQUIRED":
+			updates.check(net.api_url,true)
+			if mode=="menu" and updates.required(): panel="app_update";redraw())
 	reaction_rng.randomize()
 	net.safety_received.connect(func(data):
 		if int(data.get("terms",0))>=1:
@@ -422,7 +432,9 @@ func _notification(what):
 			if name_edit.has_focus(): name_edit.release_focus()
 			music.stream_paused=false
 			OS.low_processor_usage_mode=false
-			if what==NOTIFICATION_APPLICATION_RESUMED: online_resume()
+			if what==NOTIFICATION_APPLICATION_RESUMED:
+				online_resume()
+				updates.check(net.api_url,true)
 			sync_holiday()
 			redraw()
 	if what==NOTIFICATION_WM_CLOSE_REQUEST: save()
@@ -446,6 +458,11 @@ func _input(event):
 		redraw()
 
 func _process(dt):
+	if active and mode=="menu":
+		updates.check(net.api_url)
+		if panel=="" and updates.should_prompt():
+			panel="app_update"
+			redraw()
 	if release_busy and release_deadline>0 and Time.get_ticks_msec()>=release_deadline:
 		release_busy=false
 		release_deadline=0
@@ -762,6 +779,11 @@ func inspect(key,k):
 	show_panel("card")
 
 func close():
+	if panel=="app_update":
+		updates.dismiss()
+		panel=""
+		redraw()
+		return
 	if panel in ["safety","recover","delete_account","legal","player_safety"]:
 		if release_busy:return
 		release_code=""
@@ -872,6 +894,13 @@ func show_panel(key):
 	page=0
 	redraw()
 
+func online_join():
+	if updates.required():
+		panel="app_update"
+		redraw()
+		return
+	super.online_join()
+
 func request_game(args):
 	pending_queue=false
 	if FileAccess.file_exists(SAVE):
@@ -894,6 +923,15 @@ func act(key,k):
 		return
 	msg=""
 	match key:
+		"update_later":
+			close()
+		"update_open":
+			if updates.LINKS.has(str(k)):
+				if OS.shell_open(updates.LINKS[str(k)])==OK: close()
+				else: notice("Не удалось открыть магазин")
+		"update_show":
+			updates.check(net.api_url,true)
+			panel="app_update"
 		"legal_link":
 			OS.shell_open(DEFAULT_API+"/"+str(k))
 		"legal_open":
@@ -977,6 +1015,9 @@ func act(key,k):
 					var match_friend=contacts.get("friends",[]).filter(func(f):return f.id==k.get("target"))
 					if not match_friend.is_empty():act("friend_chat",match_friend[0])
 					else:pending_chat_target=str(k.get("target",""))
+			elif str(k.get("target","")).begins_with("app-update:"):
+				updates.check(net.api_url,true)
+				panel="app_update"
 			else:inbox_detail=k
 		"inbox_back":inbox_detail={}
 		"inbox_push":push.toggle(k)
@@ -2216,6 +2257,8 @@ func draw_popup():
 			draw_identity()
 		elif panel=="account":
 			draw_account()
+		elif panel=="app_update":
+			draw_app_update()
 		elif panel in ["legal","safety","recover","delete_account","player_safety"]:
 			draw_release_panel()
 		elif panel in KNOWLEDGE_SECTIONS:
@@ -4043,3 +4086,31 @@ func _draw_reaction_menu_layer():
 	rect(pos.x+68,pos.y-68,36,36,P,L,7)
 	txt("×",pos.x+68,pos.y-50,36,22,W,1,true)
 	canvas=self
+
+
+func draw_app_update():
+	var x=-172.0
+	var y=170.0
+	rect(x,y,920,472,P,L,9)
+	wide_header(x,y,920,"Обновление игры","Танкобатлер","insignia")
+	var offers=updates.offers()
+	txt("Установлена версия "+(updates.version_name if not updates.version_name.is_empty() else CLIENT_VERSION)+( " · сборка %d"%updates.version_code if updates.version_code>0 else ""),x+32,y+104,856,17,D,0,true)
+	if offers.is_empty():
+		txt("Доступных обновлений пока нет",x+32,y+167,856,22,W,0,true)
+		btn(x+32,y+367,856,52,"Закрыть","update_later",0,false,"",18)
+		return
+	if updates.required():
+		txt("Чтобы играть в рейтинге, обновите игру. Офлайн доступен.",x+32,y+142,856,19,G,0,true)
+	else:
+		txt("Доступна новая версия",x+32,y+142,856,21,G,0,true)
+	var count=offers.size()
+	var width=(856-12*(count-1))/count
+	for i in count:
+		var item=offers[i]
+		var xx=x+32+i*(width+12)
+		rect(xx,y+165,width,174,BG,L,7)
+		txt(updates.NAMES[item.channel]+" · "+item.version,xx+14,y+187,width-28,19,W,0,true)
+		var notes=str(item.notes).replace("\n"," ").left(120 if count==2 else 230)
+		if not notes.is_empty(): lines(notes,xx+14,y+210,width-28,15)
+		btn(xx+8,y+286,width-16,46,"Открыть "+updates.NAMES[item.channel],"update_open",item.channel,true,"",16)
+	btn(x+32,y+360,856,54,"Позже · играть офлайн" if updates.required() else "Позже","update_later",0,false,"",18)

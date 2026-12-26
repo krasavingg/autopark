@@ -70,6 +70,8 @@ signal leaderboard_changed
 
 const RULES_VERSION := "native-0.2.5-online-0.2"
 var api_url := ""
+var release_channel="unknown"
+var release_code=0
 var token := ""
 var profile: Dictionary = {}
 var supports_chat=false
@@ -304,7 +306,7 @@ func _handle(message: Dictionary) -> void:
 				failed.emit("UPDATE_REQUIRED")
 				disconnect_session()
 			elif not _auth_sent:
-				_auth_sent = _send({"type":"auth", "token":token, "rulesVersion":RULES_VERSION,"telemetry":supports_telemetry})
+				_auth_sent = _send({"type":"auth", "token":token, "rulesVersion":RULES_VERSION,"telemetry":supports_telemetry,"channel":release_channel,"versionCode":release_code})
 		"authenticated":
 			_authorized = true
 			profile = data

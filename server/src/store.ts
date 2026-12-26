@@ -10,6 +10,7 @@ import {SafetyState,Report,ReportKind,TERMS_VERSION,uuid,recoveryCode,recoveryHa
 import {CareerState,MatchGoals,emptyCareer,mergeCareer,applyMatchCareer} from './career';
 export {nickname} from './moderation';
 import {FriendChange,GameNotice,NoticeDraft,PendingPush,PushDevice} from './notification-types';
+import {UpdatePolicy,StoreChannel,emptyUpdatePolicy,parseUpdatePolicy,updateNoticeTarget,STORE_NAMES} from './updates';
 export interface Profile {id:string;name:string;rating:number;games:number;wins:number;renameRequired?:boolean}
 type StoredProfile=Profile&{commander_number:number};
 export interface RankedProfile extends Profile {place:number|null}
@@ -33,6 +34,9 @@ const safeStandings=(rows:Rated[],profiles:Map<string,StoredProfile>)=>rows.map(
 });
 export interface Store {
   analytics:Analytics;
+  updatePolicy():Promise<UpdatePolicy>;
+  setUpdatePolicy(policy:UpdatePolicy):Promise<void>;
+  announceUpdate(channel:StoreChannel,code:number,version:string):Promise<number>;
   safety(id:string):Promise<SafetyState>;
   acceptTerms(id:string):Promise<void>;
   issueRecovery(id:string):Promise<string>;
@@ -132,6 +136,7 @@ export class PgStore implements Store{
       await db.query(await readFile(resolve(process.cwd(),'sql/005_career.sql'),'utf8'));
       await db.query(await readFile(resolve(process.cwd(),'sql/006_commander_number.sql'),'utf8'));
       await db.query(await readFile(resolve(process.cwd(),'sql/007_release_safety.sql'),'utf8'));
+      await db.query(await readFile(resolve(process.cwd(),'sql/008_app_updates.sql'),'utf8'));
       const all=await db.query('SELECT id,name FROM players');
       for(const row of all.rows)if(!nickname(row.name)){
         await db.query("INSERT INTO notifications(owner,kind,title,body,target) SELECT $1,'system',$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM notifications WHERE owner=$1 AND kind='system' AND target=$4)",[row.id,renameNotice.title,renameNotice.body,renameNotice.target]);
@@ -140,6 +145,17 @@ export class PgStore implements Store{
       }
       await db.query('COMMIT');
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+  async updatePolicy(){const row=(await this.pool.query('SELECT policy FROM app_update_settings WHERE singleton')).rows[0];return parseUpdatePolicy(row?.policy)??emptyUpdatePolicy();}
+  async setUpdatePolicy(policy:UpdatePolicy){await this.pool.query('INSERT INTO app_update_settings(singleton,policy) VALUES(true,$1) ON CONFLICT(singleton) DO UPDATE SET policy=excluded.policy',[JSON.stringify(policy)]);}
+  async announceUpdate(channel:StoreChannel,code:number,version:string){
+    const target=updateNoticeTarget(channel,code);
+    const r=await this.pool.query(`INSERT INTO notifications(owner,kind,title,body,target)
+      SELECT DISTINCT owner,'system',$3,$4,$5 FROM push_devices
+      WHERE release_channel=$1 AND version_code>0 AND version_code<$2 AND system AND updated_at>now()-interval '90 days'
+      ON CONFLICT(owner,target) WHERE target LIKE 'app-update:%' DO NOTHING`,
+      [channel,code,'Доступно обновление Танкобатлера','Версия '+version+' доступна в '+STORE_NAMES[channel]+'. Откройте игру, чтобы обновиться.',target]);
+    return r.rowCount??0;
   }
   async safety(id:string):Promise<SafetyState>{
     const r=(await this.pool.query('SELECT terms_version,muted,recovery_hash IS NOT NULL AS has_recovery FROM player_safety WHERE player_id=$1',[id])).rows[0];
@@ -259,11 +275,11 @@ export class PgStore implements Store{
   async putDevice(owner:string,d:PushDevice){
     const db=await this.pool.connect();try{
       await db.query('BEGIN');await db.query('DELETE FROM push_devices WHERE token=$1 AND installation<>$2',[d.token,d.installation]);
-      await db.query('INSERT INTO push_devices(installation,owner,token,social,system) VALUES($1,$2,$3,$4,$5) ON CONFLICT(installation) DO UPDATE SET owner=excluded.owner,token=excluded.token,social=excluded.social,system=excluded.system,updated_at=now()',[d.installation,owner,d.token,d.social,d.system]);
+      await db.query('INSERT INTO push_devices(installation,owner,token,social,system,release_channel,version_code) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(installation) DO UPDATE SET owner=excluded.owner,token=excluded.token,social=excluded.social,system=excluded.system,release_channel=excluded.release_channel,version_code=excluded.version_code,updated_at=now()',[d.installation,owner,d.token,d.social,d.system,d.channel??'unknown',d.versionCode??0]);
       await db.query('COMMIT');
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   }
-  async devices(owner:string){return (await this.pool.query<PushDevice>("SELECT installation,token,social,system FROM push_devices WHERE owner=$1 AND updated_at>now()-interval '90 days'",[owner])).rows;}
+  async devices(owner:string){return (await this.pool.query<PushDevice>("SELECT installation,token,social,system,release_channel AS channel,version_code AS \"versionCode\" FROM push_devices WHERE owner=$1 AND updated_at>now()-interval '90 days'",[owner])).rows;}
   async pendingPush(limit:number){
     await this.pool.query("UPDATE notifications SET push_due=NULL WHERE push_due IS NOT NULL AND (created_at<now()-interval '1 day' OR expires_at<=now() OR read_at IS NOT NULL)");
     return (await this.pool.query<PendingPush>('SELECT owner,'+noticeFields+' FROM notifications WHERE push_due<=now() ORDER BY push_due,created_at LIMIT $1',[limit])).rows;
@@ -393,6 +409,16 @@ export class MemoryStore implements Store{
   private commanderSequence=0;sessions=new Map<string,{id:string;expires:number}>();matches=new Map<string,Completed>();
   analytics=new MemoryAnalytics(this.players);
   private careers=new Map<string,CareerState>();
+  private releasePolicy=emptyUpdatePolicy();
+  async updatePolicy(){return structuredClone(this.releasePolicy);}
+  async setUpdatePolicy(policy:UpdatePolicy){this.releasePolicy=structuredClone(policy);}
+  async announceUpdate(channel:StoreChannel,code:number,version:string){
+    const target=updateNoticeTarget(channel,code);
+    const owners=new Set([...this.pushDevices.values()].filter(d=>d.channel===channel&&(d.versionCode??0)>0&&d.versionCode!<code&&d.system).map(d=>d.owner));
+    let count=0;for(const owner of owners)if(!this.alerts.some(n=>n.owner===owner&&n.target===target)){
+      await this.addNotice(owner,{kind:'system',title:'Доступно обновление Танкобатлера',body:'Версия '+version+' доступна в '+STORE_NAMES[channel]+'. Откройте игру, чтобы обновиться.',target});count++;
+    }return count;
+  }
   async init(){} async close(){}
   private edges=new Set<string>();
   private notes=new Map<string,string>();

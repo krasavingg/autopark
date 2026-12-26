@@ -362,6 +362,7 @@ func _online_error(code):
 		"NAME_REQUIRED":"Выберите допустимый позывной от 2 до 24 символов, без оскорблений и ненормативной лексики.",
 		"PARTY_LEADER":"Поиск запускает лидер группы.",
 		"PARTY_BUSY":"Участники должны быть в меню и не находиться в другом матче.",
+		"PARTY_UPDATE_REQUIRED":"Одному из участников группы необходимо обновить игру.",
 		"NAME_LOCKED":"Сменить имя можно между матчами, вне очереди.",
 		"GUEST_LOGIN_FAILED_400":"Проверьте позывной. Введите от 2 до 24 видимых символов.",
 		"UPDATE_REQUIRED":"Обновите игру: версия сервера отличается.",
@@ -384,7 +385,8 @@ func _online_error(code):
 		notice("Сервер не поддерживает выход. Попробуйте позже.")
 		refresh.emit()
 		return
-	if panel=="online_queue" and code in ["PARTY_LEADER","PARTY_BUSY"]: panel="friends"
+	if panel=="online_queue" and code in ["PARTY_LEADER","PARTY_BUSY","PARTY_UPDATE_REQUIRED"]: panel="friends"
+	if panel=="online_queue" and code=="UPDATE_REQUIRED": panel="rank"
 	var message=labels.get(code,"Не удалось выполнить действие: "+code)
 	if code=="UPDATE_REQUIRED": online_retry=0;online_reconnecting=false
 	elif code=="WS_CONNECT_FAILED" and (online_active or panel=="rank") and not net.token.is_empty():

@@ -5,6 +5,8 @@ import {resolve} from 'node:path';
 import {STORE,Store} from './store';
 import {Lobby} from './lobby';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
+import {parseUpdatePolicy,STORE_URLS} from './updates';
+import {pushReady} from './push';
 type Response={setHeader(name:string,value:string):void;type(t:string):Response;send(body:string):void;};
 const digest=(s:string)=>createHash('sha256').update(s).digest();
 @Controller('admin')
@@ -64,6 +66,33 @@ export class Admin {
   async players(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Query('q')q:unknown,@Query('page')page:unknown){
     this.check(h,req.ip??'',res);
     return this.store.analytics.players(typeof q==='string'?q.slice(0,80):'',Math.max(0,Math.min(10000,Math.floor(Number(page)||0)))*50);
+  }
+  @Get('updates')
+  async updatesPage(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
+    this.check(h,req.ip??'',res);res.type('html').send(await readFile(resolve(process.cwd(),'admin/updates.html'),'utf8'));
+  }
+  @Get('updates.js')
+  async updatesScript(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
+    this.check(h,req.ip??'',res);res.type('text/javascript').send(await readFile(resolve(process.cwd(),'admin/updates.js'),'utf8'));
+  }
+  @Get('api/updates')
+  updates(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response){
+    this.check(h,req.ip??'',res);return {channels:this.lobby.updatePolicy(),links:STORE_URLS,pushReady:pushReady()};
+  }
+  @Post('api/updates')
+  async saveUpdates(@Headers('authorization')h:string|undefined,@Headers('x-update-action')explicit:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Body()body:unknown){
+    this.check(h,req.ip??'',res);const policy=parseUpdatePolicy(body);
+    if(explicit!=='1'||!policy)throw new HttpException('Invalid update policy',400);
+    await this.lobby.setUpdatePolicy(policy);return {channels:policy,links:STORE_URLS,pushReady:pushReady()};
+  }
+  @Post('api/updates/announce')
+  async announce(@Headers('authorization')h:string|undefined,@Headers('x-update-action')explicit:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Body()body:any){
+    this.check(h,req.ip??'',res);
+    if(explicit!=='1'||!['rustore','google_play'].includes(body?.channel))throw new HttpException('Invalid channel',400);
+    const channel=body.channel as 'rustore'|'google_play',release=this.lobby.updatePolicy()[channel];
+    if(!release.latest||release.latest!==body.code)throw new HttpException('Save the published release first',400);
+    if(!pushReady())throw new HttpException('FCM is not configured',409);
+    return {queued:await this.store.announceUpdate(channel,release.latest,release.version)};
   }
   @Get('moderation')
   async moderationPage(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
