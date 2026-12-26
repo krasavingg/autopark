@@ -702,7 +702,9 @@ func close():
 		redraw()
 		return
 	if panel in ["paints","legends"]:
-		show_panel("career")
+		var return_account=panel=="legends" and legend_from_account
+		legend_from_account=false
+		show_panel("account" if return_account else "career")
 		return
 	if panel in ["identify","welcome","leaving","orders"]: return
 	if panel=="report" and online_active and players[0].hp<=0 and mode!="end":
@@ -2176,6 +2178,8 @@ func draw_account():
 	icon("insignia",a+119,y+134,84,G)
 	txt(leaderboard_nick(profile.me.name,249,true),a+12,y+256,298,25,W,1,true)
 	txt("Синхронизировано" if live else ("Подключение…" if online_busy else "Нет подключения"),a+16,y+295,290,16,T if live else D)
+	var pins="  ·  ".join(career.d.pins.map(func(id):return career.MEDALS[id][0]))
+	if not pins.is_empty(): lines(pins,a+16,y+329,290,13)
 	if online_busy:
 		txt("Обновляем профиль…",a+18,y+423,286,17,D)
 	elif net.is_authorized():
@@ -2190,18 +2194,32 @@ func draw_account():
 		txt(["Рейтинг","Матчи","Победы"][j],xx+14,y+176,130,16,D,0)
 		var stat=["rating","games","wins"][j]
 		txt(str(int(stats[stat])) if stats.has(stat) else "—",xx+14,y+218,130,32,G if j==0 else W,0,true)
-	rect(b,y+276,494,107,Color("191f21"),L)
-	icon("trophy",b+20,y+298,62,G)
-	txt("Достижения",b+101,y+312,330,21,W,0,true)
-	txt(career.rank_name()+"   ·   Медали %d"%career.d.medals.size(),b+101,y+345,330,16,D,0)
-	icon("arrow",b+442,y+314,30,G)
-	hot(b,y+276,494,107,"career_tab",1)
-	var pins="  ·  ".join(career.d.pins.map(func(id):return career.MEDALS[id][0]))
-	txt(pins,b,y+366,485,14,G)
-	var note="Если удалить игру или очистить её данные, можно потерять доступ к профилю."
-	if not live: note="Для смены имени подключитесь к интернету. Данные профиля обновятся при подключении."
+	rect(b,y+263,494,75,Color("191f21"),L)
+	icon("trophy",b+15,y+273,49,G)
+	txt("Достижения",b+75,y+286,385,20,W,0,true)
+	txt(career.rank_name()+"   ·   Медали %d"%career.d.medals.size(),b+75,y+315,385,15,D,0)
+	icon("arrow",b+446,y+283,27,G)
+	hot(b,y+263,494,75,"career_tab",1)
+	var active=career.active_goal()
+	rect(b,y+347,494,112,Color("191f21"),G if not active.is_empty() else L)
+	if active.is_empty():
+		txt("Активное задание",b+15,y+368,458,17,G,0,true)
+		txt("Выбрать задание и награду  ›",b+15,y+413,458,21,W,0,true)
+	else:
+		var i=int(active[0])
+		var j=int(active[1])
+		var goal=career.LEGENDS[i][j]
+		var count=career.legend_count(i,j)
+		Arena.legend(canvas,i,Vector2(b+55,y+405),82,PI*.625)
+		txt(("Выполнено" if count>=goal[2] else "Активное задание")+"  ›",b+111,y+366,366,15,T if count>=goal[2] else G,0,true)
+		txt(goal[1],b+111,y+391,366,17,W,0,true)
+		txt("Облик: "+LegendModel.SCHEMES[i][0]+"  ·  %d/%d"%[count,goal[2]],b+111,y+416,366,14,D,0)
+		bar(b+111,y+439,366,float(count)/goal[2],T if count>=goal[2] else G)
+	hot(b,y+347,494,112,"career_goal_open")
+	var note="Прогресс заданий хранится на устройстве. Не удаляйте данные игры."
+	if not live: note="Для смены имени подключитесь к интернету."
 	if online_status!="" and not online_busy: note=online_status
-	lines(note,b,y+419,494,16)
+	lines(note,b,y+479,494,13)
 
 func draw_rank_lobby():
 	var x=-172.0
@@ -2875,11 +2893,21 @@ func dispatch_career(key,k):
 			else: paint_angle+=PI/2
 		"career_legend":
 			if not career.LEGENDS.has(k): return
+			if panel!="legends": legend_from_account=false
 			tank_idx=k
 			legend_yaw=-.53
 			legend_target=legend_yaw
 			show_panel("legends")
 		"career_spin": legend_target+=float(k)*PI/4
+		"career_goal":
+			if panel=="legends": career.select_goal(tank_idx,int(k))
+		"career_goal_open":
+			legend_from_account=panel=="account"
+			var active=career.active_goal()
+			tank_idx=int(active[0]) if not active.is_empty() else career.first_open_legend()
+			legend_yaw=-.53
+			legend_target=legend_yaw
+			show_panel("legends")
 		"career_legend_apply":
 			if panel=="legends" and career.legend_unlocked(tank_idx):
 				career.model(tank_idx).legend=not career.legend_equipped(tank_idx)
@@ -3512,6 +3540,7 @@ func draw_friend_detail():
 
 const LegendView=preload("res://legend_view.gd")
 const LegendModel=preload("res://legend_model.gd")
+var legend_from_account=false
 var legend_view=null
 var legend_yaw=-.53
 var legend_target=-.53
@@ -3531,11 +3560,10 @@ func legend_preview(i,area,kit=true,paint=0,rank=1):
 
 func draw_legends():
 	var scheme=LegendModel.SCHEMES[tank_idx]
-	var m=career.model(tank_idx)
 	var owned=career.legend_unlocked(tank_idx)
 	var active_skin=career.legend_equipped(tank_idx)
 	rect(-240,122,1056,640,Color("131b20"),L,9)
-	wide_header(-240,122,1056,"Легендарные облики","Задания бессрочные. Засчитываются бои в рейтинге и офлайн.","insignia")
+	wide_header(-240,122,1056,"Легендарные облики","Бессрочные задания. Нажмите на невыполненное, чтобы отслеживать его.","insignia")
 	hangar_bay(Rect2(-214,217,602,337))
 	var hue=Color(scheme[3])
 	canvas.draw_texture_rect(glow,Rect2(-210,222,595,325),false,Color(hue,.19))
@@ -3547,18 +3575,26 @@ func draw_legends():
 	btn(315,489,57,51,"›","career_spin",1,false,"",28)
 	rect(404,217,386,337,Color("1c272d"),L,8)
 	txt("Задания на "+C.roster[tank_idx].name,423,246,345,21,W,0,true)
+	var active=career.active_goal()
 	for j in 3:
 		var goal=career.LEGENDS[tank_idx][j]
-		var count=mini(m.get(goal[0],0),goal[2])
-		var col=T if count==goal[2] else G
-		var y=292+j*59
-		txt(goal[1],423,y,202,16,D,0)
-		txt("%d / %d"%[count,goal[2]],627,y,141,16,col,2,true)
-		bar(423,y+18,345,float(count)/goal[2],col)
+		var count=career.legend_count(tank_idx,j)
+		var done=count>=goal[2]
+		var tracked=active==[tank_idx,j]
+		var col=T if done else G
+		var y=285+j*59
+		rect(417,y-19,359,54,BG,G if tracked else L,5)
+		txt(goal[1],426,y-4,274,15,W if not done else T,0,true)
+		txt("%d / %d"%[count,goal[2]],704,y-4,62,14,col,2,true)
+		bar(426,y+10,340,float(count)/goal[2],col)
+		txt("Выполнено" if done else ("Активное · снять" if tracked else "Выбрать  ›"),426,y+25,336,12,T if done else (G if tracked else D),0)
+		if not done: hot(417,y-19,359,54,"career_goal",j)
+
 	if owned:
 		btn(423,475,345,57,"Снять облик" if active_skin else "Установить облик","career_legend_apply",0,not active_skin)
 	else:
-		txt("Выполните все три задания",421,501,346,17,G,1,true)
+		txt("Выполните все три задания",421,486,346,17,G,1,true)
+		txt("Рейтинговые цели — один раз за матч",421,514,346,13,D,1)
 	for j in 3:
 		var i=[5,11,17][j]
 		var x=-214+j*338
@@ -3658,3 +3694,4 @@ func draw_inbox():
 		lines(push.status,578,552,194,15)
 	else:
 		lines("Доступно в Android-сборке с Firebase.",578,354,194,16)
+

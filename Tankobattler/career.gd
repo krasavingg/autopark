@@ -13,18 +13,82 @@ const MEDALS=[
 	["Стальной кулак","Вывести три машины III ранга"],["Несокрушимый","Победить с целым штабом"],
 	["Гвардия","Достичь 30 уровня мастерства"],["Коллекционер","Сыграть всеми 18 моделями"],
 	["Полярный фронт","Получить все награды зимы"],["Ветеран","Провести 100 раундов"]]
-# Permanent contracts use the existing per-model counters, including prior progress.
-const LEGENDS={
+# Existing contracts are retained for migration of already earned skins.
+const LEGACY_LEGENDS={
 	5:[["rounds","Провести раунды",20],["kills","Уничтожить машины",12],["wins","Выиграть раунды",8]],
 	11:[["rounds","Провести раунды",20],["wins","Выиграть раунды",10],["damage","Нанести урон",4000]],
 	17:[["rounds","Провести раунды",20],["kills","Уничтожить машины",10],["damage","Нанести урон",5000]]
 }
+const LEGENDS={
+	5:[["rounds","Раунды с Т-90",20],["rank_wins","Победы в рейтинге",3],["rank_lv6","Дойти до ур. 6 в рейтинге",5]],
+	11:[["wins","Победы раундов с Abrams",10],["rank_top2","Топ-2 в рейтинге",5],["rank_star3","Машина III ранга в рейтинге",3]],
+	17:[["damage","Урон на Type 99",5000],["rank_lv7","Дойти до ур. 7 в рейтинге",3],["rank_streak3","Серия 3 побед в рейтинге",3]]
+}
+func migrate_legends():
+	if d.get("legend_contract_version",0)>=2: return
+	for i in LEGACY_LEGENDS:
+		if not d.models.has(i): continue
+		var m=d.models[i]
+		var earned=true
+		for goal in LEGACY_LEGENDS[i]:
+			if m.get(goal[0],0)<goal[2]: earned=false
+		if earned or m.get("legend",false): d.legend_grandfathered.append(i)
+	d.legend_contract_version=2
+	save()
+
+func legend_count(i,j):
+	if not LEGENDS.has(i) or j<0 or j>=LEGENDS[i].size(): return 0
+	var goal=LEGENDS[i][j]
+	if i in d.legend_grandfathered: return int(goal[2])
+	var key=goal[0]
+	var value=d.ranked_goals.get(key,0) if key.begins_with("rank_") else model(i).get(key,0)
+	return clampi(int(value),0,int(goal[2]))
+
 func legend_unlocked(i):
 	if not LEGENDS.has(i): return false
-	var m=model(i)
-	for goal in LEGENDS[i]:
-		if m.get(goal[0],0)<goal[2]: return false
+	for j in LEGENDS[i].size():
+		if legend_count(i,j)<LEGENDS[i][j][2]: return false
 	return true
+
+func active_goal():
+	var a=d.active_legend_goal
+	if a is Array and a.size()==2 and LEGENDS.has(a[0]) and int(a[1])>=0 and int(a[1])<LEGENDS[a[0]].size():
+		return [int(a[0]),int(a[1])]
+	return []
+
+func select_goal(i,j):
+	if not LEGENDS.has(i) or j<0 or j>=LEGENDS[i].size() or legend_count(i,j)>=LEGENDS[i][j][2]: return false
+	d.active_legend_goal=[] if active_goal()==[i,j] else [i,j]
+	save()
+	return true
+
+func first_open_legend():
+	for i in LEGENDS:
+		if not legend_unlocked(i): return i
+	return 5
+
+# Only server-confirmed ranked snapshots call this. Each criterion counts
+# at most once per match, even on repeated snapshots or reconnect.
+func record_ranked_match(id:String,lv:int,streak:int,has_star3:bool,place:int,participated:bool):
+	if id.is_empty(): return
+	var goals=[]
+	if participated:
+		if lv>=6: goals.append("rank_lv6")
+		if lv>=7: goals.append("rank_lv7")
+		if streak>=3: goals.append("rank_streak3")
+		if has_star3: goals.append("rank_star3")
+	if place==1: goals.append("rank_wins")
+	if place in [1,2]: goals.append("rank_top2")
+	var changed=false
+	for key in goals:
+		var seen=d.ranked_goal_receipts.get(key,[])
+		if id in seen: continue
+		seen.append(id)
+		if seen.size()>512: seen.pop_front()
+		d.ranked_goal_receipts[key]=seen
+		d.ranked_goals[key]=int(d.ranked_goals.get(key,0))+1
+		changed=true
+	if changed: save()
 
 func legend_equipped(i):
 	return LEGENDS.has(i) and model(i).get("legend",false) and legend_unlocked(i)
@@ -32,7 +96,8 @@ func legend_equipped(i):
 const PAINT=["Заводской","Учебный","Ветеран","Полярный","Элитный"]
 const COLORS=[Color.WHITE,Color("bbc991"),Color("e7b582"),Color("98dafa"),Color("ffde87")]
 var d={"xp":0,"rounds":0,"medals":[],"pins":[],"models":{},"daily":[],"weekly":[],"day":-1,"week":-1,
-	"winter":0,"rewards":0,"tips":true,"voice":true,"shown":[],"build":-1,"receipts":[],"favorite":0}
+	"winter":0,"rewards":0,"tips":true,"voice":true,"shown":[],"build":-1,"receipts":[],"favorite":0,
+	"legend_contract_version":0,"legend_grandfathered":[],"active_legend_goal":[],"ranked_goals":{},"ranked_goal_receipts":{}}
 var rows=[]
 var notes=[]
 var best=""
@@ -45,6 +110,7 @@ func _init():
 				d.merge(data,true)
 				break
 	reset_periods()
+	migrate_legends()
 func save():
 	var f=FileAccess.open(FILE+".new",FileAccess.WRITE)
 	if not f: return
@@ -192,3 +258,4 @@ func standings_for(side,metric=""):
 		var diff=contribution(a)-contribution(b) if metric=="" else a[metric]-b[metric]
 		return diff>0 if diff!=0 else rows.find(a)<rows.find(b))
 	return ordered
+

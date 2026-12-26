@@ -31,11 +31,20 @@ func run():
 		g.close()
 		g.act("career_legend",i)
 		var m=g.career.model(i)
-		for goal in g.career.LEGENDS[i]: m[goal[0]]=goal[2]
-		m.rounds-=1
+		for goal in g.career.LEGENDS[i]:
+			if goal[0].begins_with("rank_"): g.career.d.ranked_goals[goal[0]]=goal[2]
+			else: m[goal[0]]=goal[2]
+		var model_key=g.career.LEGENDS[i][0][0]
+		m[model_key]-=1
+		g.act("career_goal",0)
+		assert(g.career.active_goal()==[i,0])
+		g.close()
+		g.show_panel("account")
+		g.act("career_goal_open",0)
+		assert(g.panel=="legends" and g.tank_idx==i)
 		g.act("career_legend_apply",0)
 		assert(not g.career.legend_equipped(i) and g.online_styles()[i]<20)
-		m.rounds+=1
+		m[model_key]+=1
 		g.act("career_legend_apply",0)
 		assert(g.career.legend_equipped(i) and g.online_styles()[i]==20)
 		m.paint=1
@@ -83,3 +92,4 @@ func run():
 	g.online_active=false
 	print("PASS: skin goals, persistence, regular paint, matchups, bye and eliminated seats")
 	quit()
+

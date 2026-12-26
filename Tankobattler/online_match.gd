@@ -520,12 +520,14 @@ func _online_state(state):
 		var own=players[0]
 		var delta=0
 		var participated=false
+		var report_side=0
 		if state.results is Dictionary and int(state.results.get("round",turn))==turn:
 			for i in state.results.pairs.size():
 				var raw=state.results.pairs[i]
 				if _contains_seat(raw,state.me):
 					delta=int(state.results.deltas[i])*(1 if int(raw[0])==int(state.me) else -1)
 					participated=true
+					report_side=int(int(raw[1])==int(state.me))
 					if state.get("report") is Array:
 						career.record(state.report,int(raw[1])==int(state.me),turn,delta,own.hp,mode=="end" and own.hp>0,online_id+"/"+str(turn))
 		last_damage=delta
@@ -536,6 +538,11 @@ func _online_state(state):
 			for p in state.placements:
 				if p.id==own.id: online_place=int(p.place)
 			finish_text="Место %d из 4"%online_place
+		# A round snapshot is authoritative; never count a reserve-only machine.
+		var star3=false
+		if participated and state.get("report") is Array:
+			star3=state.report.any(func(u):return int(u.get("side",-1))==report_side and not u.get("aux",false) and int(u.get("star",0))>=3)
+		career.record_ranked_match(online_id,int(own.lv),int(own.streak),star3,online_place if mode=="end" else 0,participated)
 		# Keep the battle timer display valid even after reconnecting straight to results.
 		view=clampi(view,0,pairs.size()-1)
 	if mode=="prep" and panel=="" and not choices.is_empty() and not players[0].ready: panel="orders"
@@ -684,3 +691,4 @@ func tick(dt):
 		var before=ceili(result_wait)
 		result_wait=maxf(0.0,(online_deadline-now)/1000.0)
 		if before!=ceili(result_wait): refresh.emit()
+
