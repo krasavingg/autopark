@@ -28,11 +28,14 @@ services:
       PUBLIC_OPERATOR_NAME: ${PUBLIC_OPERATOR_NAME:-}
       PUBLIC_SUPPORT_EMAIL: ${PUBLIC_SUPPORT_EMAIL:-}
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
+      APK_PUBLIC_ORIGIN: ${APK_PUBLIC_ORIGIN:-https://api.tankobattler.ru}
+      APK_SIGNER_SHA256: ${APK_SIGNER_SHA256:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       NODE_OPTIONS: --max-old-space-size=512
       TRUST_PROXY: "1"
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
     volumes:
+      - apkdata:/app/apk-data
       - ./secrets:/run/tank-secrets:ro
     ports:
       - "127.0.0.1:${SERVER_PORT:-3000}:3000"
@@ -47,5 +50,6 @@ services:
         max-size: "10m"
         max-file: "3"
 volumes:
+  apkdata:
   pgdata:
 

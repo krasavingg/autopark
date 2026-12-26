@@ -22,6 +22,7 @@ const TIERS=["","Обычный","Необычный","Редкий","Эпиче
 var art={}
 var styles={}
 var buttons=[]
+var input_panel=""
 var overlay=Node2D.new()
 var holiday=Winter.new()
 var holiday_layer=Node2D.new()
@@ -353,6 +354,16 @@ func hq_point(foe:bool)->Vector2:
 	return Vector2(field_x+cell_w*2.5,79 if foe else h-38)
 
 func redraw():
+	# The report can still be open when the next offer arrives. Returning
+	# from the pause/leave dialog must restore the pending choice as well.
+	if mode=="prep" and panel in ["","report","result"] and not choices.is_empty() and players[0].hp>0 and not players[0].get("ready",false):
+		panel="orders"
+		view=0
+	if input_panel!=panel:
+		# A finger held on the previous panel must not activate it on release.
+		press=[]
+		buttons=[]
+		input_panel=panel
 	update_field_layout()
 	OS.low_processor_usage_mode=false
 	frame_node.queue_redraw()
@@ -1331,6 +1342,7 @@ func icon(k,x,y,s,c=W):
 	elif art.has(k): canvas.draw_texture_rect(art[k],Rect2(x,y,s,s),false,c)
 
 func hot(x,y,w,ht,key,k=0):
+	if panel!="" and canvas!=modal: return
 	buttons.append([Rect2(Vector2(x,y)+(modal.position if canvas==modal else Vector2.ZERO),Vector2(w,ht)),key,k])
 
 func btn(x,y,w,ht,label,key,k=0,on=false,symbol="",size=16):
@@ -1382,7 +1394,8 @@ func bar(x,y,w,value,col):
 
 func _draw():
 	canvas=self
-	buttons=[]
+	# A field-only redraw (e.g. an animated reaction) must leave modal hitboxes intact.
+	if panel=="": buttons=[]
 	reaction_layer.queue_redraw()
 	draw_rect(Rect2(-position/scale,get_viewport_rect().size/scale),BG)
 	if mode=="menu":
@@ -3060,6 +3073,7 @@ func dispatch_career(key,k):
 			career.reset_periods()
 			show_panel("career")
 		"career_report":
+			if panel=="orders": return
 			report_metric=""
 			show_panel("report")
 		"career_sort": report_metric=k
@@ -4117,9 +4131,11 @@ func draw_app_update():
 		var item=offers[i]
 		var xx=x+32+i*(width+12)
 		rect(xx,y+165,width,174,BG,L,7)
-		txt(updates.NAMES[item.channel]+" · "+item.version,xx+14,y+187,width-28,19,W,0,true)
+		var apk=updates.link_for(item.channel).get_slice("?",0).get_slice("#",0).to_lower().ends_with(".apk")
+		var source="APK для Android" if apk else updates.NAMES[item.channel]
+		txt(source+" · "+item.version,xx+14,y+187,width-28,19,W,0,true)
 		var notes=str(item.notes).replace("\n"," ").left(120 if count==2 else 230)
 		if not notes.is_empty():
 			canvas.draw_multiline_string(F,Vector2(xx+14,y+216),notes,HORIZONTAL_ALIGNMENT_LEFT,width-28,15,3,D)
-		btn(xx+8,y+286,width-16,46,"Открыть "+updates.destination(item.channel),"update_open",item.channel,true,"",16)
+		btn(xx+8,y+286,width-16,46,("Скачать APK · " if apk else "Открыть ")+updates.destination(item.channel),"update_open",item.channel,true,"",16)
 	btn(x+32,y+360,856,54,"Позже · играть офлайн" if updates.required() else "Позже","update_later",0,false,"",18)

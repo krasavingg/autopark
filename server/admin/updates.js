@@ -7,6 +7,82 @@ const reloadButton=document.querySelector('#reload');
 const names={rustore:'RuStore',google_play:'Google Play'};
 const cards=new Map();
 let busy=false;
+const apkFile=document.querySelector('#apk-file');
+const apkUpload=document.querySelector('#apk-upload');
+const apkStatus=document.querySelector('#apk-status');
+const apkProgress=document.querySelector('#apk-progress');
+const apkSelect=document.querySelector('#apk-select');
+const apkCopy=document.querySelector('#apk-copy');
+const apkLink=document.querySelector('#apk-link');
+let builds=[];
+const selectedBuild=()=>builds.find(b=>String(b.code)===apkSelect.value);
+
+function apkMessage(text,error=false){
+  apkStatus.textContent=text;
+  apkStatus.classList.toggle('error',error);
+}
+
+function listBuilds(items,code){
+  builds=items;
+  apkSelect.replaceChildren(...items.map(b=>new Option(
+    b.version+'  ·  код '+b.code+'  ·  '+(b.bytes/1048576).toFixed(1)+' МБ',String(b.code))));
+  if(code)apkSelect.value=String(code);
+  document.querySelector('#apk-builds').hidden=!items.length;
+  sync();
+}
+
+apkSelect.onchange=()=>{apkMessage('');sync();};
+apkCopy.onclick=async()=>{
+  const link=selectedBuild().url;
+  try{await navigator.clipboard.writeText(link);apkMessage('Ссылка скопирована');}
+  catch{apkMessage(link);}
+};
+apkUpload.onclick=()=>apkFile.click();
+apkFile.onchange=async()=>{
+  const file=apkFile.files[0];
+  apkFile.value='';
+  if(!file||busy)return;
+  if(!/\.apk$/i.test(file.name)||!file.size||file.size>256*1048576){
+    apkMessage('Выберите APK до 256 МБ.',true);return;
+  }
+  busy=true;
+  sync();
+  apkProgress.hidden=false;
+  apkProgress.value=0;
+  apkMessage('Загружаем '+file.name);
+  try{
+    const build=await new Promise((resolve,reject)=>{
+      const xhr=new XMLHttpRequest();
+      xhr.open('POST','/admin/api/updates/apk');
+      xhr.setRequestHeader('Content-Type','application/vnd.android.package-archive');
+      xhr.setRequestHeader('X-Update-Action','1');
+      xhr.responseType='json';
+      xhr.upload.onprogress=e=>{
+        if(e.lengthComputable)apkProgress.value=Math.round(e.loaded*100/e.total);
+        if(e.loaded===file.size)apkMessage('Проверяем подпись и версию…');
+      };
+      xhr.onerror=()=>reject(Error('Нет связи с сервером. Проверьте сеть и лимит загрузки Nginx.'));
+      xhr.onload=()=>{
+        if(xhr.status===201&&xhr.response?.url){resolve(xhr.response);return;}
+        const errors={
+          UPLOAD_BUSY:'Дождитесь завершения предыдущей загрузки.',
+          WRONG_SIGNER:'Подпись отличается от предыдущих сборок. Проверьте ключ релиза.',
+          INVALID_RELEASE_APK:'Нужен подписанный релиз com.krasavingg.tankobattler с версией вида 0.6.4. Проверьте APK и подпись.',
+          VERSION_CODE_TAKEN:'Этот код уже занят другой сборкой. Увеличьте versionCode.',
+          APK_TOOLS_MISSING:'Пересоберите контейнер API с apksigner и aapt.',
+          APK_ORIGIN_INVALID:'Проверьте APK_PUBLIC_ORIGIN на сервере.',
+          DISK_FULL:'На сервере закончилось место.'
+        };
+        reject(Error(xhr.status===413?'Лимит загрузки превышен. Проверьте client_max_body_size для APK в Nginx.':
+          errors[xhr.response?.message]||'Не удалось загрузить APK. Код '+xhr.status));
+      };
+      xhr.send(file);
+    });
+    listBuilds([build,...builds.filter(b=>b.code!==build.code)],build.code);
+    apkMessage('Сборка доступна по ссылке. Выберите «Взять APK» в нужном канале и сохраните настройки.');
+  }catch(error){apkMessage(error.message,true);}
+  finally{apkProgress.hidden=true;busy=false;sync();}
+};
 
 function message(text,error=false){
   statusLine.textContent=text;
@@ -47,6 +123,13 @@ function changed(){
 
 function sync(){
   const dirty=changed();
+  apkUpload.disabled=busy||!cards.size;
+  apkSelect.disabled=busy;
+  const build=selectedBuild();
+  if(build){
+    apkLink.href=build.url;
+    document.querySelector('#apk-details').textContent=build.url+'\nSHA-256  '+build.sha256;
+  }
   save.disabled=busy||!dirty;
   reloadButton.disabled=busy;
   for(const {card,fields:f,initial,canPush} of cards.values()){
@@ -56,6 +139,14 @@ function sync(){
     if(link)preview.href=link;
     else preview.removeAttribute('href');
     f.url.setCustomValidity(link?'':'Укажите HTTPS-ссылку с доменным именем без логина, пароля и порта.');
+    const hosted=builds.find(b=>b.url===row.url);
+    if(hosted&&(row.latest!==hosted.code||row.version!==hosted.version)){
+      f.url.setCustomValidity('Код и версия не совпадают с APK. Выберите сборку и нажмите «Взять APK».');
+    }
+    const use=card.querySelector('.use-apk');
+    use.hidden=!build;
+    use.disabled=busy;
+    if(build)use.textContent='Взять APK · '+build.code;
     f.minimum.setCustomValidity(row.minimum>row.latest?'Минимум не может быть выше опубликованного кода.':'');
     f.version.setCustomValidity(row.latest>0&&!row.version?'Укажите версию для игрока.':'');
     const valid=Object.values(f).every(input=>input.validity.valid);
@@ -86,6 +177,15 @@ function render(data){
       input.value=input.name==='url'?data.links[key]:row[input.name];
       fields[input.name]=input;
     }
+    card.querySelector('.use-apk').onclick=()=>{
+      const b=selectedBuild();
+      if(busy||!b)return;
+      fields.latest.value=b.code;
+      fields.version.value=b.version;
+      fields.url.value=b.url;
+      fields.url.dispatchEvent(new Event('input',{bubbles:true}));
+      message('APK выбран для '+name+'. Проверьте минимальный код и сохраните настройки.');
+    };
     card.querySelector('.reset').onclick=()=>{
       fields.url.value=initial;
       fields.url.dispatchEvent(new Event('input',{bubbles:true}));
@@ -134,6 +234,8 @@ reloadButton.onclick=()=>{
   if(changed()&&!confirm('Загрузить настройки с сервера и сбросить несохранённые изменения?'))return;
   execute(async()=>{
     render(await api());
+    try{listBuilds(await api('/apk'));apkMessage('');}
+    catch{apkMessage('Не удалось загрузить список APK. Проверьте версию API и хранилище.',true);}
     message('Настройки загружены');
   });
 };

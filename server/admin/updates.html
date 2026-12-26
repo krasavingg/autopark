@@ -17,6 +17,26 @@
     </div>
     <button type="button" class="outline" id="reload">Обновить данные</button>
   </header>
+  <section class="apk-box" aria-labelledby="apk-title">
+    <div class="apk-row">
+      <div>
+        <h2 id="apk-title">APK на сервере</h2>
+        <p>Подписанный релиз до 256 МБ. Загрузка создаёт публичную ссылку. Игроки увидят её в игре после сохранения настроек канала.</p>
+      </div>
+      <input type="file" accept=".apk,application/vnd.android.package-archive" hidden id="apk-file">
+      <button id="apk-upload" type="button" disabled>Загрузить APK</button>
+    </div>
+    <progress hidden id="apk-progress" max="100" value="0" aria-label="Загрузка APK"></progress>
+    <div id="apk-status" role="status"></div>
+    <div id="apk-builds" hidden>
+      <div class="apk-row">
+        <select id="apk-select" aria-label="Сборка на сервере"></select>
+        <a id="apk-link" download>Скачать APK</a>
+        <button class="outline" type="button" id="apk-copy">Копировать ссылку</button>
+      </div>
+      <details><summary>Ссылка и контрольная сумма</summary><p id="apk-details"></p></details>
+    </div>
+  </section>
   <form id="releases">
     <div id="channels"></div>
     <div class="release-actions">
@@ -45,6 +65,7 @@
     <label>Ссылка на обновление<input name="url" type="url" maxlength="1024" required autocomplete="off" spellcheck="false" placeholder="https://"></label>
     <div class="release-links">
       <a target="_blank" rel="noopener noreferrer">Проверить ссылку ↗</a>
+      <button class="use-apk" type="button" hidden>Взять APK с сервера</button>
       <button class="reset" type="button">Вернуть стандартную</button>
     </div>
     <label>Что нового<textarea name="notes" rows="3" maxlength="500" placeholder="Коротко опишите изменения"></textarea></label>

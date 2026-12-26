@@ -35,3 +35,19 @@ body.updates{display:block}
 .release-help p{color:var(--muted);margin:5px 0}
 @media(max-width:850px){.updates #channels{grid-template-columns:1fr}.updates main{max-width:620px}}
 @media(max-width:520px){.updates #save{width:100%}.updates input,.updates textarea{font-size:16px}.updates .section-title{gap:8px}.updates h2{font-size:17px}.updates label{font-size:12px}.updates .release-pair{grid-template-columns:1fr}.updates main{padding:16px 12px 32px}}
+
+.apk-box{background:var(--panel);border:1px solid var(--border);border-radius:14px;margin:0 0 18px;padding:clamp(16px,2vw,26px)}
+.apk-box h2{margin:0}
+.apk-box p{color:var(--muted);margin:6px 0 0;line-height:1.5}
+.apk-row{display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.apk-row>div{flex:1 1 380px}
+.apk-box progress{display:block;width:100%;height:8px;accent-color:var(--green);margin-top:12px}
+#apk-status:not(:empty){margin-top:12px;overflow-wrap:anywhere;color:var(--green)}
+#apk-status.error{color:var(--red)}
+#apk-builds{border-top:1px solid var(--border);padding-top:16px;margin-top:16px}
+#apk-select{flex:1 1 260px;min-width:0;max-width:100%;font:inherit;padding:10px 12px;color:var(--text);border:1px solid #384749;background:var(--bg);border-radius:8px}
+.apk-box details{margin-top:12px;color:var(--muted);font-size:13px}
+.apk-box summary{cursor:pointer}
+#apk-details{white-space:pre-wrap;overflow-wrap:anywhere}
+.updates .use-apk{background:transparent;color:var(--gold);padding:4px 0}
+@media(max-width:560px){.apk-row>*{width:100%;text-align:center}.apk-row>div{text-align:left}.apk-row{gap:10px}}

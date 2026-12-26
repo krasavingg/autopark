@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import {Body,Controller,Get,Headers,Inject,Module,Post,Req,Res,UnauthorizedException,BadRequestException,ForbiddenException,HttpException} from '@nestjs/common';
+import {Body,Controller,Get,Headers,Inject,Module,Post,Param,Req,Res,UnauthorizedException,BadRequestException,ForbiddenException,HttpException} from '@nestjs/common';
 import {NestFactory} from '@nestjs/core';
 import {ApiBearerAuth,ApiBody,DocumentBuilder,SwaggerModule} from '@nestjs/swagger';
 import {STORE,Store,PgStore,MemoryStore,nickname} from './store';
@@ -9,6 +9,7 @@ import {startPush} from './push';
 import {privacy,terms,deletePage,page} from './legal';
 import {TERMS_VERSION,requiresTerms,validRecovery} from './safety';
 import {C,RULES_VERSION} from './game/catalog';
+import {apkPath} from './apk';
 import {releaseInfo} from './updates';
 
 @Controller()
@@ -47,6 +48,14 @@ class Api{
     if(body?.confirmation!=='DELETE')throw new BadRequestException('CONFIRM_DELETE');
     const result=await this.lobby.accountOperation(p.id,()=>this.store.deleteAccount(p.id),true);
     if(!result)throw new HttpException('ACCOUNT_BUSY',409);return {deleted:true};
+  }
+  @Get('downloads/:name')
+  async download(@Param('name')name:string,@Res()res:any){
+    const path=await apkPath(name);
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('Content-Type','application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition','attachment; filename="'+name+'"');
+    res.sendFile(path,{maxAge:'1d',immutable:true});
   }
   @Get('updates')updates(@Res({passthrough:true})res:any){res.setHeader('Cache-Control','no-store');return releaseInfo(this.lobby.updatePolicy());}
   @Get('health')health(){return {ok:true,rulesVersion:RULES_VERSION};}
@@ -97,7 +106,7 @@ async function bootstrap(){
   const stopPush=await startPush(store);
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.16').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.17').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());

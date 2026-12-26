@@ -36,7 +36,8 @@ func run():
 			else: m[goal[0]]=goal[2]
 		var model_key=g.career.LEGENDS[i][0][0]
 		m[model_key]-=1
-		g.act("career_goal",0)
+		# Completing the previous contract can already have selected this goal.
+		if g.career.active_goal()!=[i,0]: g.act("career_goal",0)
 		assert(g.career.active_goal()==[i,0])
 		g.close()
 		g.show_panel("account")

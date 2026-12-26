@@ -6,6 +6,8 @@ import {STORE,Store} from './store';
 import {Lobby} from './lobby';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
 import {CHANNELS,parseUpdatePolicy,releaseInfo,STORE_URLS} from './updates';
+import {IncomingMessage} from 'node:http';
+import {apkList,uploadApk,validateApkLinks} from './apk';
 import {pushReady} from './push';
 type Response={setHeader(name:string,value:string):void;type(t:string):Response;send(body:string):void;};
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -75,6 +77,17 @@ export class Admin {
   async updatesScript(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
     this.check(h,req.ip??'',res);res.type('text/javascript').send(await readFile(resolve(process.cwd(),'admin/updates.js'),'utf8'));
   }
+  @Get('api/updates/apk')
+  builds(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response){
+    this.check(h,req.ip??'',res);
+    return apkList();
+  }
+  @Post('api/updates/apk')
+  upload(@Headers('authorization')h:string|undefined,@Headers('x-update-action')explicit:string|undefined,@Req()req:IncomingMessage & {ip?:string},@Res({passthrough:true})res:Response){
+    this.check(h,req.ip??'',res);
+    if(explicit!=='1')throw new HttpException('Explicit upload required',400);
+    return uploadApk(req);
+  }
   @Get('api/updates')
   updates(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response){
     this.check(h,req.ip??'',res);return {...releaseInfo(this.lobby.updatePolicy()),defaults:STORE_URLS,pushReady:pushReady()};
@@ -88,6 +101,7 @@ export class Admin {
       const old=this.lobby.updatePolicy()[key].url;
       if(old&&!Object.hasOwn((body as Record<string,object>)[key],'url'))policy[key].url=old;
     }
+    await validateApkLinks(policy);
     await this.lobby.setUpdatePolicy(policy);
     return {...releaseInfo(policy),defaults:STORE_URLS,pushReady:pushReady()};
   }
