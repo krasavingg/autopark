@@ -11,6 +11,8 @@ var taught=false
 # These are local-only. Friend codes serialize me, never the signup secret.
 var signup_key=""
 var rank_cache={}
+var terms_version=0
+var reactions_enabled=true
 
 static func clean_name(raw:String)->String:
 	var edges=RegEx.create_from_string("^[\\p{Z}\\s]+|[\\p{Z}\\s]+$")
@@ -35,7 +37,7 @@ func _init():
 
 func save():
 	var data={}
-	for key in ["me","friends","music","sound","wins","games","taught","signup_key","rank_cache"]: data[key]=get(key)
+	for key in ["me","friends","music","sound","wins","games","taught","signup_key","rank_cache","terms_version","reactions_enabled"]: data[key]=get(key)
 	var temp=PATH+".tmp"
 	var f=FileAccess.open(temp,FileAccess.WRITE)
 	if not f: return false

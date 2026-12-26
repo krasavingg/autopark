@@ -9,6 +9,10 @@ var box=Panel.new()
 var history=RichTextLabel.new()
 var edit=LineEdit.new()
 var send=Button.new()
+var safety_picker=OptionButton.new()
+var report_button=Button.new()
+var block_button=Button.new()
+var evidence:Array[Dictionary]=[]
 var mute=Button.new()
 var transport
 var next_send=0
@@ -26,7 +30,7 @@ func setup(net,font):
 	launcher.pressed.connect(toggle)
 	add_child(box)
 	box.position=Vector2(0,51)
-	box.size=Vector2(570,244)
+	box.size=Vector2(570,302)
 	var bg=StyleBoxFlat.new()
 	bg.bg_color=Color("141a1efa")
 	bg.set_corner_radius_all(8)
@@ -38,7 +42,7 @@ func setup(net,font):
 	title.text="ЧАТ МАТЧА"
 	title.modulate=Color("ffca66")
 	var dismiss=Button.new()
-	for spec in [[title,15,5,184,40],[mute,203,5,240,40],[dismiss,452,5,108,40],[history,14,50,542,133],[edit,10,188,418,46],[send,435,188,125,46]]:
+	for spec in [[title,15,5,184,40],[mute,203,5,240,40],[dismiss,452,5,108,40],[history,14,50,542,133],[edit,10,188,418,46],[send,435,188,125,46],[safety_picker,10,244,268,46],[report_button,284,244,132,46],[block_button,422,244,138,46]]:
 		box.add_child(spec[0])
 		spec[0].position=Vector2(spec[1],spec[2])
 		spec[0].size=Vector2(spec[3],spec[4])
@@ -56,6 +60,20 @@ func setup(net,font):
 	edit.text_submitted.connect(submit)
 	send.text="Отправить"
 	send.pressed.connect(func():submit(edit.text))
+	report_button.text="Жалоба"
+	block_button.text="Блок"
+	safety_picker.item_selected.connect(func(_idx):update_safety())
+	report_button.pressed.connect(func():
+		var m=selected_message()
+		if not m.is_empty():transport.safety_action("report",m.sender,["match",m.id]))
+	block_button.pressed.connect(func():
+		var m=selected_message()
+		if not m.is_empty():transport.safety_action("block",m.sender,true))
+	net.safety_received.connect(func(data):
+		var blocked=data.get("blocked",[])
+		evidence=evidence.filter(func(m):return not blocked.has(m.sender))
+		refresh_picker())
+	refresh_picker()
 	update_text()
 
 func sync(id:String,available:bool,x:float):
@@ -63,12 +81,14 @@ func sync(id:String,available:bool,x:float):
 	if id!=room:
 		room=id
 		lines.clear()
+		evidence.clear()
+		refresh_picker()
 		edit.clear()
 		unread=0
 		next_send=0
 		collapse()
 		update_text()
-	visible=available and room!="" and transport.supports_chat
+	visible=available and room!="" and transport.supports_chat and transport.can_communicate()
 	if not visible and box.visible: collapse()
 	send.disabled=muted or not transport.is_authorized() or Time.get_ticks_msec()<next_send
 
@@ -95,6 +115,10 @@ func submit(value:String):
 func receive(data:Dictionary):
 	if muted or room=="" or data.matchId!=room: return
 	if data.has("text"):
+		if data.get("sender","")!=transport.profile.get("id","") and data.has("id") and data.has("sender"):
+			evidence.append(data)
+			if evidence.size()>30:evidence.pop_front()
+			refresh_picker()
 		lines.append(str(data.name)+"  ·  "+str(data.text))
 	else:
 		lines.append("Сообщение не отправлено. Подождите пару секунд.")
@@ -107,3 +131,21 @@ func update_text():
 	launcher.modulate=Color("ffca66") if unread else Color.WHITE
 	mute.text="Включить чат" if muted else "Отключить чат"
 	history.text="Чат отключён" if muted else ("Здесь видны сообщения участников матча." if lines.is_empty() else "\n".join(lines))
+
+
+
+func selected_message()->Dictionary:
+	var i=safety_picker.selected
+	return evidence[i-1] if i>0 and i<=evidence.size() else {}
+
+func refresh_picker():
+	safety_picker.clear()
+	safety_picker.add_item("Выбрать сообщение")
+	for m in evidence: safety_picker.add_item(str(m.name)+": "+str(m.text).left(21))
+	safety_picker.select(0)
+	update_safety()
+
+func update_safety():
+	var available=transport!=null and transport.supports_safety and not selected_message().is_empty()
+	report_button.disabled=not available
+	block_button.disabled=not available

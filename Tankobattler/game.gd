@@ -43,6 +43,21 @@ var origin=Vector2.ZERO
 var held=0.0
 var chat=preload("res://match_chat.gd").new()
 var name_edit=LineEdit.new()
+var release_code=""
+var safety_target={}
+var safety_back="account"
+var release_status=""
+var release_busy=false
+var release_deadline=0
+var reaction_open=false
+var reaction_room=""
+var reaction_marks={}
+var reaction_next=0
+var bot_reaction_next=0
+var reaction_rng=RandomNumberGenerator.new()
+const REACTION_NAMES=["Привет!","Класс!","Удачи!","Ого!","Славный бой!","Ой!"]
+const REACTION_ICONS=["insignia","trophy","shield","cross","check","timer"]
+
 var library_mode=false
 const KNOWLEDGE_SECTIONS=["library","catalog","schools","economy","help"]
 var catalog_nation="ru"
@@ -147,6 +162,28 @@ var push=preload("res://push_client.gd").new()
 
 func _ready():
 	init_online()
+	reaction_rng.randomize()
+	net.safety_received.connect(func(data):
+		if int(data.get("terms",0))>=1:
+			profile.terms_version=1
+			profile.save()
+			if panel=="legal": panel="identify" if online_profile.get("renameRequired",false) else "account"
+		elif data.get("required",false) and mode=="menu" and panel not in ["recover","delete_account"]:
+			panel="legal"
+		redraw())
+	net.recovery_received.connect(func(code):
+		release_code=code
+		release_status="Сохраните код в безопасном месте. Не передавайте никому."
+		release_busy=false
+		release_deadline=0
+		redraw())
+	net.safety_result.connect(func(data):
+		if data.get("action")=="recovery": release_busy=false
+		release_status=("Жалоба отправлена" if data.get("action")=="report" else "Настройки сохранены") if data.get("ok",false) else "Не удалось выполнить (возможно, жалоба уже отправлена)."
+		notice(release_status)
+		redraw())
+	net.account_result.connect(_release_account_result)
+	net.reaction_received.connect(_reaction_received)
 	push.setup(net)
 	net.notifications_received.connect(func(data):
 		var fresh:Array=data.get("items",[])
@@ -200,7 +237,8 @@ func _ready():
 	name_edit.visible=false
 	name_edit.max_length=24
 	name_edit.text_submitted.connect(func(_value):
-		if name_edit.visible: act(("friend_send" if friend_view=="chat" else ("friend_note_save" if friend_view=="note" else "friend_add")) if panel=="friends" else "nickname",0))
+		if name_edit.visible and panel=="recover": act("recover_submit",0)
+		elif name_edit.visible: act(("friend_send" if friend_view=="chat" else ("friend_note_save" if friend_view=="note" else "friend_add")) if panel=="friends" else "nickname",0))
 	name_edit.position=Vector2(66,225)
 	name_edit.size=Vector2(304,46)
 	name_edit.placeholder_text="Ваш позывной"
@@ -295,14 +333,20 @@ func redraw():
 	var social_ready=panel=="friends" and net.is_authorized() and net.supports_social
 	var searching=social_ready and friend_view=="list"
 	var composing=social_ready and net.supports_direct and friend_view in ["chat","note"]
-	var editing=searching or composing or mode=="menu" and panel in ["identify","rename"] and not online_busy
+	var editing=searching or composing or mode=="menu" and panel in ["identify","rename","recover"] and not online_busy and not release_busy
 	if not editing and name_edit.has_focus(): name_edit.release_focus()
 	name_edit.visible=editing
 	name_edit.position=modal.position+Vector2(182,374)
 	name_edit.placeholder_text="Ваш позывной"
 	name_edit.size=Vector2(494,60)
+	name_edit.secret=panel=="recover"
 	name_edit.max_length=160 if composing and friend_view=="chat" else (100 if composing else 24)
-	if searching:
+	if panel=="recover":
+		name_edit.position=modal.position+Vector2(-115,382)
+		name_edit.size=Vector2(806,60)
+		name_edit.placeholder_text="Код из профиля (32 символа)"
+		name_edit.max_length=32
+	elif searching:
 		name_edit.position=modal.position+Vector2(-214,212)
 		name_edit.size=Vector2(396,48)
 		name_edit.placeholder_text="Точный позывной"
@@ -383,6 +427,11 @@ func _input(event):
 		redraw()
 
 func _process(dt):
+	if release_busy and release_deadline>0 and Time.get_ticks_msec()>=release_deadline:
+		release_busy=false
+		release_deadline=0
+		release_status="Нет ответа сервера. Попробуйте снова."
+		redraw()
 	if tank_idx in career.LEGENDS and (panel in ["legends","paints"] or (panel=="career" and section==0)):
 		if legend_yaw!=legend_target:
 			legend_yaw=move_toward(legend_yaw,legend_target,dt*3.1)
@@ -414,6 +463,7 @@ func _process(dt):
 		holiday.advance(dt)
 		holiday_layer.queue_redraw()
 	tick(minf(dt,.15))
+	_reaction_tick()
 	chat.sync(online_id if online_active else "",mode in ["prep","battle","result"] and panel=="",left)
 	update_tips()
 	if active and mode in ["prep","battle"] and panel=="" and (tutorial or upgrade_time.any(func(v):return v>0) or ui_time>0):
@@ -689,6 +739,16 @@ func inspect(key,k):
 	show_panel("card")
 
 func close():
+	if panel in ["safety","recover","delete_account","legal","player_safety"]:
+		if release_busy:return
+		release_code=""
+		name_edit.clear()
+		if panel=="player_safety": panel=safety_back
+		elif panel=="recover": panel="identify" if net.token.is_empty() else "account"
+		elif panel=="legal": panel="" if profile.valid_name(profile.me.name) else "identify"
+		else: panel="account"
+		redraw()
+		return
 	if panel=="notifications" and not inbox_detail.is_empty():
 		inbox_detail={}
 		redraw()
@@ -802,13 +862,79 @@ func act(key,k):
 		party_notice="Для офлайн-игры выйдите из группы"
 		redraw()
 		return
-	if panel=="identify" and key!="nickname": return
+	if panel=="identify" and key not in ["nickname","legal_link","recover_open","legal_open"]: return
 	if key.begins_with("career_"):
 		dispatch_career(key,k)
 		redraw()
 		return
 	msg=""
 	match key:
+		"legal_link":
+			OS.shell_open(DEFAULT_API+"/"+str(k))
+		"legal_open":
+			panel="legal"
+		"terms_accept":
+			profile.terms_version=1
+			profile.save()
+			if net.is_authorized(): net.safety_action("terms_accept")
+			else:
+				panel="identify" if not profile.valid_name(profile.me.name) else "account"
+				register_profile()
+		"safety_open":
+			panel="safety"
+			release_code=""
+			release_status=""
+			if net.is_authorized(): net.safety_action("safety_get")
+		"recovery_issue":
+			if release_busy:return
+			if net.safety_action("recovery_issue"):
+				release_busy=true
+				release_deadline=Time.get_ticks_msec()+12000
+				release_status="Получаем новый код…"
+		"recovery_copy":
+			if release_code!="": DisplayServer.clipboard_set(release_code)
+		"recover_open":
+			if net.token.is_empty() and not release_busy:
+				panel="recover"
+				release_status=""
+				name_edit.clear()
+		"recover_submit":
+			var code=name_edit.text.strip_edges()
+			if code.length()==32 and net.account_request("recover",code):
+				release_busy=true
+				name_edit.clear()
+				release_status="Восстанавливаем профиль…"
+			else: release_status="Введите корректный код восстановления."
+		"delete_open":
+			panel="delete_account"
+			release_status=""
+		"delete_confirm":
+			if release_busy:return
+			if net.account_request("delete"):
+				release_busy=true
+				release_status="Удаляем профиль…"
+		"player_safety":
+			safety_target=k
+			safety_back=panel
+			panel="player_safety"
+			release_status=""
+		"name_report":
+			net.safety_action("report",str(safety_target.id),["name",""])
+		"direct_report":
+			if k.get("sender")!=net.profile.get("id"): net.safety_action("report",str(k.sender),["direct",str(k.id)])
+		"player_block":
+			net.safety_action("block",str(k),true)
+			if panel=="player_safety": panel=safety_back
+		"player_unblock":
+			net.safety_action("block",str(k),false)
+		"reaction_toggle":
+			reaction_open=not reaction_open
+		"reaction_send":
+			_send_reaction(int(k))
+		"reaction_mute":
+			profile.reactions_enabled=not profile.reactions_enabled
+			profile.save()
+			reaction_marks.clear()
 		"inbox_filter":
 			inbox_filter=k
 			page=0
@@ -875,6 +1001,9 @@ func act(key,k):
 		"max_channel":
 			if OS.shell_open("https://max.ru/channel_tankobattler")!=OK: notice("Не удалось открыть канал")
 		"nickname":
+			if panel=="identify" and not net.is_authorized():
+				profile.terms_version=1
+				profile.save()
 			name_edit.release_focus()
 			submit_nickname(name_edit.text)
 		"account_retry":
@@ -1471,6 +1600,7 @@ func draw_matchups(x,w):
 			txt(leaderboard_nick(label,87,true,15),x+25,cy,87,15,tone,0,true)
 			txt(str(hp) if hp>0 else ("Тень" if ghost else "Вне"),x+w-43,cy,35,13,tone,2,true)
 			bar(x+25,cy+12,w-34,hp/50.,T if i==0 else R)
+			if reaction_marks.has(i): _draw_reaction(i,x,cy,w)
 			if wide_prep() and upgrade_time.size()>i and upgrade_time[i]>0 and hp>0:
 				var event=advances[i]
 				var caption="Ур. %d"%players[i].lv if event.level else ("★3" if event.three else "★2")
@@ -1496,6 +1626,7 @@ func draw_wide_sidebar():
 		if not wide_prep():
 			note="Дуэль" if fields.size()==1 else ("Вторая пара: итог" if strikes[1-view]==0 else "Вторая пара: бой")
 		txt(note,x,sy+18,w,14,D)
+	if mode in ["prep","battle","result"]: _draw_reaction_picker(x,w)
 
 func draw_supply(p):
 	# A floating shop occupies the scouting area only. Own cells never move.
@@ -2052,6 +2183,8 @@ func draw_popup():
 			draw_identity()
 		elif panel=="account":
 			draw_account()
+		elif panel in ["legal","safety","recover","delete_account","player_safety"]:
+			draw_release_panel()
 		elif panel in KNOWLEDGE_SECTIONS:
 			draw_knowledge()
 		elif panel=="leaderboard":
@@ -2151,9 +2284,13 @@ func draw_identity():
 	if online_status!="":
 		lines(online_status,182,460,494,16)
 	else:
-		txt("От 2 до 24 символов. Позывной можно изменить в профиле.",182,466,494,16,D,0)
-	btn(182,516,494,66,"Продолжить" if first else "Сохранить","nickname",0,true,"",22)
-	txt("Позывной сохранится на этом устройстве и на сервере." if first else "Изменение будет видно в следующих матчах.",182,608,494,15,D)
+		txt("При продолжении принимаете правила и политику данных." if first and net.token.is_empty() else "От 2 до 24 символов. Позывной можно изменить в профиле.",182,466,494,15,D,0)
+	btn(182,516,494,60,"Принять и продолжить" if first and net.token.is_empty() else "Сохранить","nickname",0,true,"",20)
+	if first and net.token.is_empty():
+		btn(182,582,156,40,"Правила","legal_link","terms")
+		btn(344,582,164,40,"Данные","legal_link","privacy")
+		btn(514,582,162,40,"Восстановить","recover_open")
+	else: txt("Изменение будет видно в следующих матчах.",182,608,494,15,D)
 
 func draw_account():
 	var x=-172
@@ -2163,7 +2300,8 @@ func draw_account():
 	var live=net.is_authorized() and online_named()
 	var stats=profile.rank_cache
 	rect(x,y,920,516,P,L)
-	wide_header(x,y,920,"Мой профиль","Гостевой аккаунт на этом устройстве","insignia")
+	wide_header(x,y,920,"Мой профиль","Аккаунт командира","insignia")
+	btn(b,y+65,494,43,"Безопасность и данные","safety_open",0,false,"shield",17)
 	var area=Rect2(a,y+100,322,390)
 	var hero=holiday.hero if holiday.enabled else art.hero
 	canvas.draw_texture_rect_region(hero,area,Visuals.cover(hero,area,.48))
@@ -2677,9 +2815,10 @@ func draw_leaderboard():
 				txt(str(i+1),x+49,row_y+29,37,23,medal,1,true)
 			else:
 				txt("#%d"%(i+1),x+18,row_y+29,73,21,D,1,true)
-			var nickname_width=300 if mine else 400
+			var nickname_width=300 if mine else 338
 			var nickname=leaderboard_nick(entry.name,nickname_width,mine)
 			txt(nickname,x+124,row_y+29,nickname_width,22,W,0,mine)
+			if not mine and net.is_authorized() and net.supports_safety: btn(x+470,row_y+7,51,44,"!","player_safety",entry,false,"",20)
 			if mine:
 				var tag_x=x+124+minf(nickname_width,B.get_string_size(nickname,0,-1,22).x)+12
 				rect(tag_x,row_y+17,42,24,Color("36584c"),Z,5)
@@ -3413,6 +3552,7 @@ func draw_friend_detail():
 	var name=friend_selected.get("name","Друг")
 	wide_header(-240,122,1056,name,"Личный чат" if friend_view=="chat" else "Заметка видна только вам" if friend_view=="note" else "Удаление из друзей","friends")
 	btn(-214,211,154,44,"Назад","friend_back",0,false,"arrow",16)
+	if net.supports_safety: btn(-50,211,228,44,"Жалоба / блок","player_safety",friend_selected,false,"",15)
 	if friend_view=="note":
 		txt("Как вы знаете этого игрока?",-214,302,950,22,W,0,true)
 		btn(578,350,210,52,"Сохранить","friend_note_save",0,true)
@@ -3448,6 +3588,7 @@ func draw_friend_detail():
 					line_y+=19
 				line+=c
 			txt(line,xx+12,line_y,740,15,W,0)
+			if not mine and net.supports_safety: btn(xx+700,yy+3,56,28,"!","direct_report",m,false,"",14)
 		if total>4 and end<total: btn(624,211,164,44,"Новые","friend_chat_page",friend_chat_page-1)
 		if start>0: btn(451,211,164,44,"Ранее","friend_chat_page",friend_chat_page+1)
 		if net.is_authorized(): btn(578,664,210,52,"Отправить","friend_send",0,true)
@@ -3611,3 +3752,168 @@ func draw_inbox():
 		lines(push.status if push.status!="" else "Доступно в Android-сборке с Firebase.",578,354,194,16)
 
 
+
+
+func draw_release_panel():
+	var x=-172
+	rect(x,150,920,550,P,L)
+	var title={"legal":"Правила и данные","safety":"Безопасность аккаунта","recover":"Восстановление аккаунта","delete_account":"Удаление аккаунта","player_safety":"Безопасность общения"}[panel]
+	wide_header(x,150,920,title,"Танкобатлер","shield")
+	if panel=="legal":
+		lines("Перед онлайн-игрой примите правила общения и политику конфиденциальности. Запрещены угрозы, травля, оскорбления и спам.",x+32,270,856,20)
+		btn(x+32,365,418,60,"Правила игры","legal_link","terms")
+		btn(x+462,365,426,60,"Конфиденциальность","legal_link","privacy")
+		btn(x+32,505,856,66,"Принимаю правила и политику","terms_accept",0,true,"",21)
+		btn(x+32,584,856,55,"Пока играть офлайн","close")
+	elif panel=="recover":
+		lines("Введите код восстановления со старого устройства. Сессии на других устройствах будут закрыты.",x+32,270,856,20)
+		btn(x+32,465,856,64,"Восстановить","recover_submit",0,true,"",21)
+		lines(release_status,x+32,560,856,17)
+	elif panel=="delete_account":
+		lines("Будут безвозвратно удалены профиль, рейтинг, облики, прогресс, друзья и сообщения. Предварительно завершите рейтинговый матч.",x+32,270,856,20)
+		btn(x+32,434,856,68,"Удалить аккаунт навсегда","delete_confirm",0,false,"",21)
+		btn(x+32,515,856,54,"Отмена","close")
+		lines(release_status,x+32,595,856,17)
+	elif panel=="player_safety":
+		txt(str(safety_target.get("name","Игрок")),x+32,275,856,27,W,0,true)
+		btn(x+32,335,856,60,"Пожаловаться на позывной","name_report")
+		btn(x+32,410,856,60,"Заблокировать игрока","player_block",safety_target.get("id",""))
+		lines(release_status,x+32,500,856,17)
+	else:
+		btn(x+32,236,420,48,"Правила игры","legal_link","terms")
+		btn(x+462,236,426,48,"Конфиденциальность","legal_link","privacy")
+		if net.is_authorized() and net.supports_safety:
+			btn(x+32,297,856,52,"Создать новый код восстановления","recovery_issue",0,true)
+			txt(release_code if release_code!="" else "Новый код отменяет предыдущий.",x+32,375,856,20,G)
+			if release_code!="": btn(x+32,395,856,42,"Копировать код","recovery_copy")
+			var blocked=net.safety.get("blocked",[])
+			if blocked.size()>0:
+				var target=blocked[0]
+				var labels=net.safety.get("blockedNames",{})
+				btn(x+32,451,856,46,"Разблокировать "+str(labels.get(target,"игрока"))+"  (%d)"%blocked.size(),"player_unblock",target)
+			btn(x+32,509,856,55,"Удалить аккаунт","delete_open",0,false)
+		elif net.token.is_empty(): btn(x+32,297,856,55,"Восстановить аккаунт","recover_open",0,true)
+		else: btn(x+32,297,856,55,"Подключиться","account_retry")
+		btn(x+32,576,856,44,"Удаление через сайт","legal_link","delete-account")
+		lines(release_status,x+32,650,856,15)
+
+func _release_account_result(kind:String,ok:bool,data:Dictionary):
+	release_busy=false
+	release_deadline=0
+	if not ok:
+		release_status="Не удалось выполнить. Проверьте код или завершите текущую партию."
+		redraw()
+		return
+	net.disconnect_session()
+	net.token=""
+	net.profile={}
+	net.activity_events=[]
+	for path in [online_session_path,online_session_path+".tmp",career.FILE,career.FILE+".bak",career.FILE+".new",SAVE,net.ACTIVITY_FILE,profile.PATH,profile.PATH+".tmp",profile.PATH+".bak"]:
+		if FileAccess.file_exists(path): DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	var preferences=[profile.music,profile.sound,profile.reactions_enabled]
+	profile=preload("res://profile.gd").new()
+	profile.music=preferences[0]
+	profile.sound=preferences[1]
+	profile.reactions_enabled=preferences[2]
+	career=preload("res://career.gd").new()
+	online_profile={}
+	online_busy=false
+	online_retry=0
+	signup_retry_at=0
+	online_active=false
+	nickname_conflict=false
+	career_account_mismatch=false
+	career_server_ok=false
+	contacts={}
+	friend_messages=[]
+	inbox=[]
+	inbox_detail={}
+	inbox_unread=0
+	release_code=""
+	mode="menu"
+	if kind=="recover":
+		net.token=data.token
+		net.profile=data.profile
+		career.d.server_owner=str(data.profile.id)
+		career_restore_pending=true
+		profile.taught=true
+		profile.terms_version=1
+		panel="account"
+		_guest_created()
+	else:
+		career_restore_pending=false
+		profile.terms_version=0
+		profile.save()
+		panel="identify"
+		notice("Аккаунт удалён")
+	redraw()
+
+func _reaction_room_id()->String:
+	return online_id if online_active else operation
+
+func _reaction_received(data:Dictionary):
+	if not profile.reactions_enabled or not online_active:return
+	var sender=str(data.get("sender",""))
+	var source=net.match_state.get("players",[])
+	for seat in online_global.size():
+		if online_global[seat]<source.size() and str(source[online_global[seat]].get("id",""))==sender:
+			_set_reaction(seat,int(data.get("reaction",-1)))
+			break
+
+func _set_reaction(seat:int,idx:int):
+	if idx<0 or idx>=REACTION_NAMES.size() or not profile.reactions_enabled:return
+	reaction_marks[seat]={"idx":idx,"until":Time.get_ticks_msec()+2500}
+	redraw()
+
+func _send_reaction(idx:int):
+	var now=Time.get_ticks_msec()
+	if now<reaction_next or not profile.reactions_enabled:return
+	if online_active:
+		if not net.reaction(online_id,idx):return
+	else: _set_reaction(0,idx)
+	reaction_next=now+3000
+	reaction_open=false
+
+func _reaction_tick():
+	var room=_reaction_room_id() if mode in ["prep","battle","result"] else ""
+	var now=Time.get_ticks_msec()
+	if room!=reaction_room:
+		reaction_room=room
+		reaction_marks.clear()
+		reaction_open=false
+		bot_reaction_next=now+12000
+	if room=="" or not profile.reactions_enabled:return
+	var changed=false
+	for seat in reaction_marks.keys():
+		if now>=reaction_marks[seat].until:
+			reaction_marks.erase(seat)
+			changed=true
+	if not online_active and mode in ["prep","battle"] and now>=bot_reaction_next:
+		bot_reaction_next=now+reaction_rng.randi_range(12000,27000)
+		var candidates=[]
+		for seat in range(1,players.size()):
+			if players[seat].hp>0: candidates.append(seat)
+		if not candidates.is_empty() and reaction_rng.randf()<0.5:
+			_set_reaction(candidates[reaction_rng.randi_range(0,candidates.size()-1)],reaction_rng.randi_range(0,5))
+	if changed or not reaction_marks.is_empty(): queue_redraw()
+
+func _draw_reaction(seat:int,x:float,cy:float,w:float):
+	var mark=reaction_marks[seat]
+	var idx=int(mark.idx)
+	var left_time=float(mark.until-Time.get_ticks_msec())
+	var slide=clampf((2500.0-left_time)/180.0,0.0,1.0)*6.0
+	var yy=cy-19-slide
+	rect(x+17,yy,w-20,28,Color("263b36"),G,6)
+	icon(REACTION_ICONS[idx],x+20,yy+4,20,G)
+	txt(REACTION_NAMES[idx],x+43,yy+14,w-47,13,W,0,true)
+
+func _draw_reaction_picker(x:float,w:float):
+	if online_active and not net.supports_reactions:return
+	var y=h-100
+	btn(x,y,w,42,"Реакции" if profile.reactions_enabled else "Реакции выкл.","reaction_toggle",0,false,"",15)
+	if not reaction_open:return
+	var top=y-6*42-44
+	rect(x-2,top-5,w+4,6*42+44,P,G,7)
+	for idx in 6:
+		btn(x+3,top+idx*42,w-6,39,REACTION_NAMES[idx],"reaction_send",idx,false,REACTION_ICONS[idx],14)
+	btn(x+3,top+6*42,w-6,40,"Отключить" if profile.reactions_enabled else "Включить","reaction_mute",0,false,"",14)

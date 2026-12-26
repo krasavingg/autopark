@@ -1,17 +1,52 @@
 import 'reflect-metadata';
-import {Body,Controller,Get,Headers,Inject,Module,Post,Req,UnauthorizedException,BadRequestException,ForbiddenException,HttpException} from '@nestjs/common';
+import {Body,Controller,Get,Headers,Inject,Module,Post,Req,Res,UnauthorizedException,BadRequestException,ForbiddenException,HttpException} from '@nestjs/common';
 import {NestFactory} from '@nestjs/core';
 import {ApiBearerAuth,ApiBody,DocumentBuilder,SwaggerModule} from '@nestjs/swagger';
 import {STORE,Store,PgStore,MemoryStore,nickname} from './store';
 import {Lobby} from './lobby';
 import {Admin} from './admin';
 import {startPush} from './push';
+import {privacy,terms,deletePage,page} from './legal';
+import {TERMS_VERSION,requiresTerms,validRecovery} from './safety';
 import {C,RULES_VERSION} from './game/catalog';
 
 @Controller()
 class Api{
   private signupLimits=new Map<string,{count:number;until:number}>();
-  constructor(@Inject(STORE)private store:Store){}
+  constructor(@Inject(STORE)private store:Store,private lobby:Lobby){}
+  private recoveryLimits=new Map<string,{count:number;until:number}>();
+  private limitRecovery(req:{ip?:string}){
+    const ip=req.ip??'unknown',now=Date.now();for(const [k,v] of this.recoveryLimits)if(v.until<=now)this.recoveryLimits.delete(k);
+    const v=this.recoveryLimits.get(ip)??{count:0,until:now+60000};
+    if(++v.count>8)throw new HttpException('Too many requests',429);this.recoveryLimits.set(ip,v);
+  }
+  private legalResponse(res:any,html:string,status=200){res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");res.status(status).type('html').send(html);}
+  @Get('privacy') privacyPage(@Res()res:any){this.legalResponse(res,privacy());}
+  @Get('terms') termsPage(@Res()res:any){this.legalResponse(res,terms());}
+  @Get('delete-account') deleteForm(@Res()res:any){this.legalResponse(res,deletePage());}
+  @Post('delete-account') async deleteWeb(@Body()body:any,@Req()req:{ip?:string},@Res()res:any){
+    this.limitRecovery(req);
+    if(!validRecovery(body?.code)||body?.confirmation!=='УДАЛИТЬ'){this.legalResponse(res,deletePage('Проверьте код и подтверждение.'),400);return;}
+    const id=await this.store.findRecovery(body.code);
+    if(!id){this.legalResponse(res,deletePage('Код недействителен.'),400);return;}
+    const result=await this.lobby.accountOperation(id,async()=>await this.store.findRecovery(body.code)===id&&await this.store.deleteAccount(id),true);
+    if(!result){this.legalResponse(res,deletePage('Не удалось удалить. Завершите рейтинговый матч и повторите попытку.'),409);return;}
+    this.legalResponse(res,page('Аккаунт удалён','<p>Профиль и связанные данные удалены.</p>'));
+  }
+  @Post('auth/recover') async recover(@Body()body:any,@Req()req:{ip?:string}){
+    this.limitRecovery(req);
+    if(!validRecovery(body?.code))throw new UnauthorizedException('INVALID_RECOVERY');
+    const id=await this.store.findRecovery(body.code);
+    if(!id)throw new UnauthorizedException('INVALID_RECOVERY');
+    const result=await this.lobby.accountOperation(id,()=>this.store.recover(body.code));
+    if(!result)throw new UnauthorizedException('INVALID_RECOVERY');return result;
+  }
+  @Post('me/delete') @ApiBearerAuth() async deleteMe(@Headers('authorization')header:string|undefined,@Body()body:any){
+    const p=await this.auth(header);
+    if(body?.confirmation!=='DELETE')throw new BadRequestException('CONFIRM_DELETE');
+    const result=await this.lobby.accountOperation(p.id,()=>this.store.deleteAccount(p.id),true);
+    if(!result)throw new HttpException('ACCOUNT_BUSY',409);return {deleted:true};
+  }
   @Get('health')health(){return {ok:true,rulesVersion:RULES_VERSION};}
   @Get('catalog')catalog(){return {version:RULES_VERSION,...C};}
   @Post('auth/guest')
@@ -23,11 +58,13 @@ class Api{
     const lim=this.signupLimits.get(ip)??{count:0,until:now+60_000};
     if(++lim.count>20)throw new HttpException('Too many requests',429);
     this.signupLimits.set(ip,lim);
+    const accepted=body&&typeof body==='object'&&'termsVersion'in body&&body.termsVersion===TERMS_VERSION;
+    if(requiresTerms()&&!accepted)throw new BadRequestException('TERMS_REQUIRED');
     const name=nickname(body&&typeof body==='object'&&'name'in body?body.name:null);
     if(!name)throw new BadRequestException('NAME_REJECTED');
     const signupKey=body&&typeof body==='object'&&'signupKey'in body?body.signupKey:undefined;
     if(signupKey!==undefined&&(typeof signupKey!=='string'||!/^[a-f0-9]{64}$/.test(signupKey)))throw new BadRequestException('Invalid signup key');
-    try{return await this.store.guest(name,signupKey);}
+    try{const result=await this.store.guest(name,signupKey);if(accepted)await this.store.acceptTerms(result.profile.id);return result;}
     catch(e){if(e instanceof Error&&e.message==='NAME_TAKEN')throw new HttpException('NAME_TAKEN',409);throw e;}
   }
   private async auth(header:string|undefined){
@@ -57,7 +94,7 @@ async function bootstrap(){
   const stopPush=await startPush(store);
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.14').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.15').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());

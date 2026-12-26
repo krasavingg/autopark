@@ -81,6 +81,22 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
     assert(top.slice(0,4).every(p=>p.games>0));
     assert(top.slice(4).every(p=>p.games===0));
     for(let i=0;i<top.length;i++)assert.equal((await store.rank(top[i].id))?.place,i+1);
+    await store.acceptTerms(a.id);
+    assert.equal((await store.safety(a.id)).terms,1);
+    const code=await store.issueRecovery(a.id);
+    const recovered=await store.recover(code);assert(recovered);
+    assert.equal(await store.authenticate(users[0].token),null);
+    assert.equal(recovered.profile.id,a.id);
+    assert(await store.setBlock(b.id,a.id,true));
+    assert(await store.blocked(a.id,b.id));
+    assert(await store.report(b.id,a.id,'name',a.name));
+    assert(await store.moderate((await store.pendingReports())[0].id,'mute'));
+    assert((await store.safety(a.id)).muted);
+    assert(await store.deleteAccount(a.id));
+    assert.equal(await store.profile(a.id),null);
+    assert.equal(await store.findRecovery(code),null);
+    const remaining:any[]=await store.history(b.id);
+    assert(remaining[0].standings.every((p:any)=>p.id!==a.id&&p.name!==a.name));
   }finally{await store.close();}
 });
 

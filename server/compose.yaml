@@ -24,6 +24,9 @@ services:
     environment:
       DATABASE_URL: postgresql://tankobattler:${POSTGRES_PASSWORD:?set password}@db:5432/tankobattler
       ALLOW_GUEST_LOGIN: ${ALLOW_GUEST_LOGIN:-false}
+      REQUIRE_TERMS: ${REQUIRE_TERMS:-true}
+      PUBLIC_OPERATOR_NAME: ${PUBLIC_OPERATOR_NAME:-}
+      PUBLIC_SUPPORT_EMAIL: ${PUBLIC_SUPPORT_EMAIL:-}
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       NODE_OPTIONS: --max-old-space-size=512
@@ -45,3 +48,4 @@ services:
         max-file: "3"
 volumes:
   pgdata:
+

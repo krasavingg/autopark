@@ -35,6 +35,7 @@ var career_sent={}
 var career_last_payload={}
 var career_server_ok=false
 var career_account_mismatch=false
+var career_restore_pending=false
 
 var online_session_path="user://online_session.dat"
 
@@ -92,11 +93,13 @@ func init_identity():
 		panel="identify"
 	else:
 		panel="" if profile.taught else "welcome"
-		if net.token.is_empty() and profile.rank_cache.is_empty(): register_profile()
+		if net.token.is_empty() and profile.rank_cache.is_empty():
+			if profile.terms_version<1: panel="legal"
+			else: register_profile()
 		elif not net.token.is_empty(): connect_profile()
 
 func register_profile():
-	if nickname_conflict: return
+	if nickname_conflict or int(profile.terms_version)<1: return
 	if online_busy or not net.token.is_empty() or not profile.valid_name(profile.me.name): return
 	# Persist the same secret before each retry, including across process death.
 	if profile.signup_key.is_empty(): profile.signup_key=Crypto.new().generate_random_bytes(32).hex_encode()
@@ -107,7 +110,7 @@ func register_profile():
 	signup_retry_at=0
 	online_busy=true
 	online_status="Сохраняем профиль…"
-	net.guest_login(profile.me.name,profile.signup_key)
+	net.guest_login(profile.me.name,profile.signup_key,profile.terms_version)
 	refresh.emit()
 
 func _guest_created():
@@ -252,7 +255,7 @@ func online_join():
 	if not net.is_authorized():
 		online_open_rank()
 		return
-	if not online_named() or online_busy: return
+	if not online_named() or online_busy or not net.can_communicate(): return
 	if not net.party_state.get("members",[]).is_empty() and net.party_state.get("leader","")!=net.profile.get("id",""):
 		notice("Поиск запускает лидер группы")
 		return
@@ -734,7 +737,7 @@ func _career_tick():
 	if now<career_next_sync: return
 	var payload=career.sync_payload()
 	# Sync after changes promptly, and poll for authoritative ranked results.
-	var dirty=not career_server_ok or payload!=career_last_payload
+	var dirty=not career_restore_pending and (not career_server_ok or payload!=career_last_payload)
 	career_next_sync=now+(2000 if dirty else 15000)
 	if (net.sync_career(payload,int(career.d.server_revision)) if dirty else net.get_career()):
 		career_sent=payload
@@ -747,6 +750,7 @@ func _career_received(state):
 	# Do not overwrite a newer local choice made while a request was in flight.
 	var accept=current==career_sent
 	career.merge_server(state,str(net.profile.get("id","")),accept)
+	career_restore_pending=false
 	career_server_ok=true
 	career_pending_at=0
 	if not accept: career_next_sync=0

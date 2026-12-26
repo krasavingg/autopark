@@ -68,9 +68,14 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     c.send({type:'chat',matchId:state.id,name:'spoof',text:'  Всем\nпривет!  '});
     c.send({type:'chat',matchId:state.id,text:'too fast'});
     for(const client of clients){
-      assert.deepEqual(await client.wait('chat'),{matchId:state.id,name:p.name,text:'Всем привет!'});
+      const msg=await client.wait('chat');assert.equal(msg.matchId,state.id);assert.equal(msg.name,p.name);assert.equal(msg.text,'Всем привет!');assert.equal(msg.sender,users[0].profile.id);assert.match(msg.id,/^[a-f0-9-]{36}$/);
     }
     assert.deepEqual(await c.wait('chat_wait'),{matchId:state.id});
+    c.send({type:'reaction',matchId:state.id,reaction:4});
+    for(const client of clients){const event=await client.wait('reaction');assert.equal(event.sender,users[0].profile.id);assert.equal(event.reaction,4);}
+    clients[1].send({type:'block',target:users[0].profile.id,block:true});
+    assert.equal((await clients[1].wait('safety_result')).ok,true);
+
     c.send({type:'set_name',name:'Поздно'});
     assert.equal((await c.wait('error')).code,'NAME_LOCKED');
     c.send({type:'action',action:{type:'buy',slot:0,turn:state.round,revision:p.revision}});

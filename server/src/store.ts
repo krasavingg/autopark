@@ -6,6 +6,7 @@ import {Analytics,PgAnalytics,MemoryAnalytics} from './analytics';
 import {Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {nickname,maskedNickname,publicName} from './moderation';
+import {SafetyState,Report,ReportKind,TERMS_VERSION,uuid,recoveryCode,recoveryHash,validRecovery} from './safety';
 import {CareerState,MatchGoals,emptyCareer,mergeCareer,applyMatchCareer} from './career';
 export {nickname} from './moderation';
 import {FriendChange,GameNotice,NoticeDraft,PendingPush,PushDevice} from './notification-types';
@@ -32,6 +33,18 @@ const safeStandings=(rows:Rated[],profiles:Map<string,StoredProfile>)=>rows.map(
 });
 export interface Store {
   analytics:Analytics;
+  safety(id:string):Promise<SafetyState>;
+  acceptTerms(id:string):Promise<void>;
+  issueRecovery(id:string):Promise<string>;
+  findRecovery(code:string):Promise<string|null>;
+  recover(code:string):Promise<{token:string;profile:Profile}|null>;
+  deleteAccount(id:string):Promise<boolean>;
+  blocked(a:string,b:string):Promise<boolean>;
+  setBlock(owner:string,target:string,block:boolean):Promise<boolean>;
+  report(reporter:string,target:string,kind:ReportKind,evidence:string):Promise<boolean>;
+  reportDirect(reporter:string,target:string,message:string):Promise<boolean>;
+  pendingReports():Promise<Report[]>;
+  moderate(id:string,action:'resolve'|'mute'|'unmute'|'remove'|'rename'):Promise<boolean>;
   social(id:string):Promise<Social>;
   changeFriend(id:string,name:string,remove:boolean,target?:string):Promise<FriendChange>;
   addNotice(owner:string,notice:NoticeDraft):Promise<GameNotice>;
@@ -118,6 +131,7 @@ export class PgStore implements Store{
       await db.query(await readFile(resolve(process.cwd(),'sql/004_analytics.sql'),'utf8'));
       await db.query(await readFile(resolve(process.cwd(),'sql/005_career.sql'),'utf8'));
       await db.query(await readFile(resolve(process.cwd(),'sql/006_commander_number.sql'),'utf8'));
+      await db.query(await readFile(resolve(process.cwd(),'sql/007_release_safety.sql'),'utf8'));
       const all=await db.query('SELECT id,name FROM players');
       for(const row of all.rows)if(!nickname(row.name)){
         await db.query("INSERT INTO notifications(owner,kind,title,body,target) SELECT $1,'system',$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM notifications WHERE owner=$1 AND kind='system' AND target=$4)",[row.id,renameNotice.title,renameNotice.body,renameNotice.target]);
@@ -127,12 +141,96 @@ export class PgStore implements Store{
       await db.query('COMMIT');
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   }
+  async safety(id:string):Promise<SafetyState>{
+    const r=(await this.pool.query('SELECT terms_version,muted,recovery_hash IS NOT NULL AS has_recovery FROM player_safety WHERE player_id=$1',[id])).rows[0];
+    const blocks=(await this.pool.query('SELECT target FROM player_blocks WHERE owner=$1 ORDER BY target',[id])).rows;
+    return {terms:r?.terms_version??0,muted:r?.muted??false,hasRecovery:r?.has_recovery??false,blocked:blocks.map(b=>b.target)};
+  }
+  async acceptTerms(id:string){await this.pool.query('INSERT INTO player_safety(player_id,terms_version) VALUES($1,$2) ON CONFLICT(player_id) DO UPDATE SET terms_version=excluded.terms_version',[id,TERMS_VERSION]);}
+  async issueRecovery(id:string){
+    const code=recoveryCode();await this.pool.query('INSERT INTO player_safety(player_id,recovery_hash) VALUES($1,$2) ON CONFLICT(player_id) DO UPDATE SET recovery_hash=excluded.recovery_hash',[id,recoveryHash(code)]);return code;
+  }
+  async findRecovery(code:string){if(!validRecovery(code))return null;return (await this.pool.query('SELECT player_id FROM player_safety WHERE recovery_hash=$1',[recoveryHash(code)])).rows[0]?.player_id??null;}
+  async recover(code:string){
+    if(!validRecovery(code))return null;
+    const db=await this.pool.connect();
+    try{await db.query('BEGIN');
+      const row=(await db.query<StoredProfile>('SELECT p.* FROM player_safety s JOIN players p ON p.id=s.player_id WHERE s.recovery_hash=$1 FOR UPDATE OF p,s',[recoveryHash(code)])).rows[0];
+      if(!row){await db.query('ROLLBACK');return null;}
+      const token=newToken();
+      await db.query('DELETE FROM sessions WHERE player_id=$1',[row.id]);
+      await db.query('DELETE FROM push_devices WHERE owner=$1',[row.id]);
+      await db.query('INSERT INTO sessions(token_hash,player_id,expires_at) VALUES($1,$2,$3)',[hash(token),row.id,'infinity']);
+      await db.query('COMMIT');
+      return {token,profile:safeProfile<Profile>({id:row.id,name:row.name,rating:row.rating,games:row.games,wins:row.wins,commander_number:row.commander_number})};
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+  async deleteAccount(id:string){
+    const db=await this.pool.connect();
+    try{await db.query('BEGIN');
+      if(!(await db.query('SELECT id FROM players WHERE id=$1 FOR UPDATE',[id])).rowCount){await db.query('ROLLBACK');return false;}
+      // Preserve opponents' results without retaining the deleted player's UUID/name.
+      await db.query(`UPDATE matches m SET standings=(SELECT jsonb_agg(CASE WHEN x.value->>'id'=$1::text THEN jsonb_set(jsonb_set(x.value,'{id}',to_jsonb(gen_random_uuid()::text)),'{name}',to_jsonb('Удалённый игрок'::text)) ELSE x.value END ORDER BY x.ordinality) FROM jsonb_array_elements(m.standings) WITH ORDINALITY AS x(value,ordinality)) WHERE EXISTS (SELECT 1 FROM match_players mp WHERE mp.match_id=m.id AND mp.player_id=$1::uuid)`,[id]);
+      await db.query('DELETE FROM match_players WHERE player_id=$1',[id]);
+      await db.query('DELETE FROM player_identities WHERE player_id=$1',[id]);
+      await db.query('DELETE FROM notifications WHERE target=$1',[id]);
+      await db.query('DELETE FROM players WHERE id=$1',[id]);
+      await db.query('COMMIT');return true;
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+  async blocked(a:string,b:string){
+    if(!uuid(a)||!uuid(b)||a===b)return false;
+    return !!(await this.pool.query('SELECT 1 FROM player_blocks WHERE (owner=$1 AND target=$2) OR (owner=$2 AND target=$1)',[a,b])).rowCount;
+  }
+  async setBlock(owner:string,target:string,block:boolean){
+    if(!uuid(target)||owner===target)return false;
+    const db=await this.pool.connect();
+    try{await db.query('BEGIN');
+      if(block){
+        if(!(await db.query('INSERT INTO player_blocks(owner,target) SELECT $1,id FROM players WHERE id=$2 ON CONFLICT DO NOTHING RETURNING target',[owner,target])).rowCount&&!(await db.query('SELECT 1 FROM player_blocks WHERE owner=$1 AND target=$2',[owner,target])).rowCount){await db.query('ROLLBACK');return false;}
+        await db.query('DELETE FROM friends WHERE (sender=$1 AND recipient=$2) OR (sender=$2 AND recipient=$1)',[owner,target]);
+        await db.query('DELETE FROM notifications WHERE (owner=$1::uuid AND target=$2::text) OR (owner=$2::uuid AND target=$1::text)',[owner,target]);
+      }else await db.query('DELETE FROM player_blocks WHERE owner=$1 AND target=$2',[owner,target]);
+      await db.query('COMMIT');return true;
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
+  async report(reporter:string,target:string,kind:ReportKind,evidence:string){
+    if(!uuid(target)||target===reporter||!evidence)return false;
+    const r=await this.pool.query(`INSERT INTO player_reports(reporter,target,kind,evidence) SELECT $1,id,$3,$4 FROM players WHERE id=$2 AND NOT EXISTS(SELECT 1 FROM player_reports WHERE reporter=$1 AND target=$2 AND kind=$3 AND evidence=$4 AND created_at>now()-interval '1 day') RETURNING id`,[reporter,target,kind,evidence.slice(0,500)]);
+    return !!r.rowCount;
+  }
+  async reportDirect(reporter:string,target:string,message:string){
+    if(!uuid(target)||!uuid(message))return false;
+    const row=(await this.pool.query('SELECT body FROM direct_messages WHERE id=$1 AND sender=$2 AND recipient=$3',[message,target,reporter])).rows[0];
+    return !!row&&this.report(reporter,target,'direct',row.body);
+  }
+  async pendingReports(){return (await this.pool.query<Report>('SELECT * FROM player_reports WHERE resolved_at IS NULL ORDER BY created_at LIMIT 100')).rows;}
+  async moderate(id:string,action:'resolve'|'mute'|'unmute'|'remove'|'rename'){
+    if(!uuid(id))return false;
+    const db=await this.pool.connect();
+    try{await db.query('BEGIN');
+      const row=(await db.query('SELECT target,reporter,kind,evidence FROM player_reports WHERE id=$1 FOR UPDATE',[id])).rows[0];
+      if(!row){await db.query('ROLLBACK');return false;}
+      if(action==='mute'||action==='unmute')await db.query('INSERT INTO player_safety(player_id,muted) VALUES($1,$2) ON CONFLICT(player_id) DO UPDATE SET muted=excluded.muted',[row.target,action==='mute']);
+      if(action==='remove'){
+        if(row.kind!=='direct'){await db.query('ROLLBACK');return false;}
+        await db.query('DELETE FROM direct_messages WHERE sender=$1 AND recipient=$2 AND body=$3',[row.target,row.reporter,row.evidence]);
+      }
+      if(action==='rename'){
+        if(row.kind!=='name'){await db.query('ROLLBACK');return false;}
+        await db.query("UPDATE players SET name='Командир #'||commander_number,name_key='moderated:'||id::text WHERE id=$1",[row.target]);
+        await db.query("INSERT INTO notifications(owner,kind,title,body,target) SELECT $1,'system',$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM notifications WHERE owner=$1 AND target=$4)",[row.target,renameNotice.title,renameNotice.body,renameNotice.target]);
+      }
+      await db.query('UPDATE player_reports SET resolved_at=now() WHERE id=$1',[id]);await db.query('COMMIT');return true;
+    }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
+  }
   async friend(id:string,name:string,remove:boolean,target?:string){return (await this.changeFriend(id,name,remove,target)).status;}
   async changeFriend(id:string,name:string,remove:boolean,target?:string):Promise<FriendChange>{
     const who=await this.pool.query('SELECT id FROM players WHERE name_key=$1',[nameKey(name)]);
     const other=who.rows[0]?.id;
     if(!other||(target&&other!==target))return {status:'NOT_FOUND'};
     if(other===id)return {status:'SELF'};
+    if(!remove&&await this.blocked(id,other))return {status:'NOT_FOUND'};
     const db=await this.pool.connect();
     try{
       await db.query('BEGIN');
@@ -173,7 +271,7 @@ export class PgStore implements Store{
   async finishPush(id:string,retry:boolean){await this.pool.query("UPDATE notifications SET push_due=CASE WHEN $2 AND read_at IS NULL THEN now()+interval '1 minute' ELSE NULL END WHERE id=$1",[id,retry]);}
   async dropDevice(token:string){await this.pool.query('DELETE FROM push_devices WHERE token=$1',[token]);}
   async areFriends(id:string,target:string){
-    if(!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(target)||id===target)return false;
+    if(!uuid(target)||id===target||await this.blocked(id,target))return false;
     return (await this.pool.query('SELECT 1 FROM friends a JOIN friends b ON a.sender=b.recipient AND a.recipient=b.sender WHERE a.sender=$1 AND a.recipient=$2',[id,target])).rowCount===1;
   }
   async setNote(id:string,target:string,note:string){
@@ -202,6 +300,7 @@ export class PgStore implements Store{
       JOIN matches m ON m.id=a.match_id JOIN match_players b ON b.match_id=m.id
       JOIN players p ON p.id=b.player_id WHERE a.player_id=$1 AND p.id<>$1
       GROUP BY p.id ORDER BY max(m.finished_at) DESC,p.name LIMIT 20`,[id])).rows.map(contact);
+    for(const key of ["friends","incoming","outgoing","recent"] as const){const visible=[];for(const p of result[key])if(!await this.blocked(id,p.id))visible.push(p);result[key]=visible;}
     return result;
   }
   async close(){await this.pool.end();}
@@ -298,7 +397,7 @@ export class MemoryStore implements Store{
   private edges=new Set<string>();
   private notes=new Map<string,string>();
   private messages:(DirectMessage&{recipient:string})[]=[];
-  async areFriends(id:string,target:string){return this.edges.has(id+target)&&this.edges.has(target+id);}
+  async areFriends(id:string,target:string){return !await this.blocked(id,target)&&this.edges.has(id+target)&&this.edges.has(target+id);}
   async setNote(id:string,target:string,note:string){if(!await this.areFriends(id,target))return false;this.notes.set(id+target,note);return true;}
   async directHistory(id:string,target:string){
     if(!await this.areFriends(id,target))return null;
@@ -309,11 +408,54 @@ export class MemoryStore implements Store{
     const m={id:randomUUID(),sender:id,text,at:Date.now()};
     this.messages.push({...m,recipient:target});return m;
   }
+  private safetyRows=new Map<string,{terms:number;muted:boolean;recovery:string}>();
+  private blocks=new Set<string>();
+  private reports:Report[]=[];
+  private safetyRow(id:string){let r=this.safetyRows.get(id);if(!r){r={terms:0,muted:false,recovery:''};this.safetyRows.set(id,r);}return r;}
+  async safety(id:string){const r=this.safetyRow(id);return {terms:r.terms,muted:r.muted,hasRecovery:!!r.recovery,blocked:[...this.blocks].filter(k=>k.startsWith(id)).map(k=>k.slice(id.length))};}
+  async acceptTerms(id:string){this.safetyRow(id).terms=TERMS_VERSION;}
+  async issueRecovery(id:string){const code=recoveryCode();this.safetyRow(id).recovery=recoveryHash(code);return code;}
+  async findRecovery(code:string){return validRecovery(code)?[...this.safetyRows].find(([,r])=>r.recovery===recoveryHash(code))?.[0]??null:null;}
+  async recover(code:string){
+    const id=await this.findRecovery(code),p=id?this.players.get(id):undefined;if(!p)return null;
+    for(const [key,session] of this.sessions)if(session.id===p.id)this.sessions.delete(key);
+    for(const [key,d] of this.pushDevices)if(d.owner===p.id)this.pushDevices.delete(key);
+    const token=newToken();this.sessions.set(hash(token),{id:p.id,expires:Infinity});return {token,profile:safeProfile<Profile>(p)};
+  }
+  async deleteAccount(id:string){
+    if(!this.players.delete(id))return false;
+    this.safetyRows.delete(id);this.careers.delete(id);
+    for(const [k,v] of this.sessions)if(v.id===id)this.sessions.delete(k);
+    for(const [k,v] of this.pushDevices)if(v.owner===id)this.pushDevices.delete(k);
+    for(const k of this.edges)if(k.includes(id))this.edges.delete(k);
+    for(const k of this.blocks)if(k.includes(id))this.blocks.delete(k);
+    for(const k of this.notes.keys())if(k.includes(id))this.notes.delete(k);
+    this.messages=this.messages.filter(m=>m.sender!==id&&m.recipient!==id);
+    this.alerts=this.alerts.filter(n=>n.owner!==id&&n.target!==id);
+    this.reports=this.reports.filter(r=>r.reporter!==id&&r.target!==id);
+    this.analytics.activity.delete(id);for(const k of this.analytics.events.keys())if(k.startsWith(id+'/'))this.analytics.events.delete(k);
+    for(const m of this.matches.values()){m.standings=m.standings.map(p=>p.id===id?{...p,id:randomUUID(),name:'Удалённый игрок'}:p);if(m.career)delete m.career[id];}
+    return true;
+  }
+  async blocked(a:string,b:string){return this.blocks.has(a+b)||this.blocks.has(b+a);}
+  async setBlock(owner:string,target:string,block:boolean){
+    if(owner===target||!this.players.has(target))return false;
+    if(block){this.blocks.add(owner+target);this.edges.delete(owner+target);this.edges.delete(target+owner);this.alerts=this.alerts.filter(n=>!(n.owner===owner&&n.target===target||n.owner===target&&n.target===owner));}
+    else this.blocks.delete(owner+target);return true;
+  }
+  async report(reporter:string,target:string,kind:ReportKind,evidence:string){
+    if(reporter===target||!this.players.has(target)||!evidence||this.reports.some(r=>r.reporter===reporter&&r.target===target&&r.evidence===evidence&&r.kind===kind&&Date.now()-new Date(r.created_at).getTime()<86400000))return false;
+    this.reports.push({id:randomUUID(),reporter,target,kind,evidence:evidence.slice(0,500),created_at:new Date(),resolved_at:null});return true;
+  }
+  async reportDirect(reporter:string,target:string,message:string){const m=this.messages.find(m=>m.id===message&&m.sender===target&&m.recipient===reporter);return !!m&&this.report(reporter,target,'direct',m.text);}
+  async pendingReports(){return this.reports.filter(r=>!r.resolved_at).slice(0,100);}
+  async moderate(id:string,action:'resolve'|'mute'|'unmute'|'remove'|'rename'){const r=this.reports.find(r=>r.id===id);if(!r)return false;if(action==='mute'||action==='unmute')this.safetyRow(r.target).muted=action==='mute';if(action==='remove'){if(r.kind!=='direct')return false;this.messages=this.messages.filter(m=>!(m.sender===r.target&&m.recipient===r.reporter&&m.text===r.evidence));}if(action==='rename'){if(r.kind!=='name')return false;const p=this.players.get(r.target);if(p)p.name=maskedNickname(p.commander_number);}r.resolved_at=new Date();return true;}
   async friend(id:string,name:string,remove:boolean,target?:string){return (await this.changeFriend(id,name,remove,target)).status;}
   async changeFriend(id:string,name:string,remove:boolean,target?:string):Promise<FriendChange>{
     const other=[...this.players.values()].find(p=>nameKey(p.name)===nameKey(name))?.id;
     if(!other||(target&&other!==target))return {status:'NOT_FOUND'};
     if(other===id)return {status:'SELF'};
+    if(!remove&&await this.blocked(id,other))return {status:'NOT_FOUND'};
     let kind:FriendChange['kind'];
     if(remove){this.edges.delete(id+other);this.edges.delete(other+id);}
     else if(!this.edges.has(id+other)){this.edges.add(id+other);kind=this.edges.has(other+id)?'friend_accepted':'friend_request';}
@@ -345,7 +487,7 @@ export class MemoryStore implements Store{
     const seen=new Set([id]);
     for(const m of await this.history(id))for(const r of m.standings){
       const p=this.players.get(r.id);
-      if(p&&!seen.has(p.id)&&result.recent.length<20){seen.add(p.id);result.recent.push(contact(p));}
+      if(p&&!seen.has(p.id)&&!await this.blocked(id,p.id)&&result.recent.length<20){seen.add(p.id);result.recent.push(contact(p));}
     }
     return result;
   }

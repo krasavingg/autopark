@@ -1,4 +1,4 @@
-import {Controller,Get,Headers,Inject,Query,Param,Res,Req,NotFoundException,HttpException} from '@nestjs/common';
+import {Controller,Get,Post,Body,Headers,Inject,Query,Param,Res,Req,NotFoundException,HttpException} from '@nestjs/common';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
@@ -65,6 +65,25 @@ export class Admin {
     this.check(h,req.ip??'',res);
     return this.store.analytics.players(typeof q==='string'?q.slice(0,80):'',Math.max(0,Math.min(10000,Math.floor(Number(page)||0)))*50);
   }
+  @Get('moderation')
+  async moderationPage(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
+    this.check(h,req.ip??'',res);res.type('html').send(await readFile(resolve(process.cwd(),'admin/moderation.html'),'utf8'));
+  }
+  @Get('moderation.js')
+  async moderationScript(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
+    this.check(h,req.ip??'',res);res.type('text/javascript').send(await readFile(resolve(process.cwd(),'admin/moderation.js'),'utf8'));
+  }
+  @Get('api/reports')
+  async reports(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response){
+    this.check(h,req.ip??'',res);return this.store.pendingReports();
+  }
+  @Post('api/reports/:id')
+  async moderate(@Headers('authorization')h:string|undefined,@Headers('x-moderation-action')explicit:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Param('id')id:string,@Body()body:any){
+    this.check(h,req.ip??'',res);if(explicit!=='1'||!['resolve','mute','unmute','remove','rename'].includes(body?.action))throw new HttpException('Invalid action',400);
+    const target=(await this.store.pendingReports()).find(r=>r.id===id)?.target;
+    if(!await this.store.moderate(id,body.action))throw new NotFoundException();
+    if(target)await this.lobby.refreshModerated(target);return {ok:true};
+  }
   @Get('api/players/:id')
   async detail(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Param('id')id:string){
     this.check(h,req.ip??'',res);
@@ -74,3 +93,4 @@ export class Admin {
     return result;
   }
 }
+

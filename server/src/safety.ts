@@ -1,0 +1,10 @@
+import {createHash,randomBytes} from 'node:crypto';
+export const TERMS_VERSION=1;
+export const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(v);
+export const recoveryCode=()=>randomBytes(24).toString('base64url');
+export const validRecovery=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{32}$/.test(v);
+export const recoveryHash=(s:string)=>createHash('sha256').update('tankobattler/recovery/v1/').update(s).digest('hex');
+export type SafetyState={terms:number;muted:boolean;hasRecovery:boolean;blocked:string[]};
+export type ReportKind='name'|'direct'|'match';
+export type Report={id:string;reporter:string;target:string;kind:ReportKind;evidence:string;created_at:Date|string;resolved_at:Date|string|null};
+export const requiresTerms=()=>process.env.REQUIRE_TERMS==='true'||(process.env.NODE_ENV==='production'&&process.env.REQUIRE_TERMS!=='false');

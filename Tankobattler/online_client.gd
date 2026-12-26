@@ -1,6 +1,18 @@
 extends Node
 ## Native transport for the authoritative multiplayer alpha.
 signal chat_received(data:Dictionary)
+signal safety_received(data:Dictionary)
+signal safety_result(data:Dictionary)
+signal recovery_received(code:String)
+signal account_result(kind:String,ok:bool,data:Dictionary)
+signal reaction_received(data:Dictionary)
+var supports_safety=false
+var supports_reactions=false
+var safety:Dictionary={}
+var terms_required=false
+var _account_http=HTTPRequest.new()
+var _account_action=""
+
 signal notifications_received(data:Dictionary)
 signal notification_received(data:Dictionary)
 signal push_registered(data:Dictionary)
@@ -86,6 +98,10 @@ func _ready() -> void:
 	if FileAccess.file_exists(ACTIVITY_FILE):
 		var pending:Variant=JSON.parse_string(FileAccess.get_file_as_string(ACTIVITY_FILE))
 		if pending is Array: activity_events=pending.slice(-100)
+	add_child(_account_http)
+	_account_http.timeout=12
+	_account_http.max_redirects=0
+	_account_http.request_completed.connect(_account_completed)
 	add_child(_http)
 	_http.timeout = 10
 	_http.max_redirects = 0
@@ -158,11 +174,11 @@ func is_authorized() -> bool:
 func action_pending() -> bool:
 	return _action_pending
 
-func guest_login(nickname: String, signup_key: String = "") -> void:
+func guest_login(nickname: String, signup_key: String = "", terms_version:int=0) -> void:
 	if not api_url.begins_with("https://") and not api_url.begins_with("http://"):
 		failed.emit("BAD_SERVER_URL")
 		return
-	var payload := {"name":nickname}
+	var payload := {"name":nickname,"termsVersion":terms_version}
 	_signup_only = not signup_key.is_empty()
 	if _signup_only: payload.signupKey = signup_key
 	var err := _http.request(api_url + "/auth/guest", ["Content-Type: application/json"], HTTPClient.METHOD_POST, JSON.stringify(payload))
@@ -194,6 +210,9 @@ func connect_session(access_token: String) -> void:
 	supports_notifications=false
 	supports_telemetry=false
 	supports_career=false
+	supports_safety=false
+	supports_reactions=false
+	safety={}
 	push_ready=null
 	_auth_sent = false
 	_action_pending = false
@@ -230,6 +249,18 @@ func _process(_delta: float) -> void:
 func _handle(message: Dictionary) -> void:
 	var data: Variant = message.get("data")
 	match message.get("type"):
+		"safety":
+			if data is Dictionary:
+				safety=data
+				terms_required=data.get("required",false)
+				safety_received.emit(data)
+		"safety_result":
+			if data is Dictionary: safety_result.emit(data)
+		"recovery_code":
+			if data is Dictionary and data.get("code") is String: recovery_received.emit(data.code)
+		"reaction":
+			if data is Dictionary and data.get("matchId")==match_state.get("id",""):
+				reaction_received.emit(data)
 		"career":
 			if data is Dictionary: career_received.emit(data)
 		"activity_event_ack":
@@ -254,6 +285,9 @@ func _handle(message: Dictionary) -> void:
 		"social":
 			if data is Dictionary: social_received.emit(data)
 		"hello":
+			supports_safety=data is Dictionary and data.get("safety",false)
+			supports_reactions=data is Dictionary and data.get("reactions",false)
+			terms_required=data is Dictionary and data.get("termsRequired",false)
 			supports_notifications=data is Dictionary and data.get("notifications",false)
 			supports_career=data is Dictionary and data.get("career",false)
 			push_ready=data.get("pushReady") if data is Dictionary else null
@@ -377,3 +411,43 @@ func sync_career(data:Dictionary,base:int)->bool:
 
 func get_career()->bool:
 	return supports_career and _authorized and _send({"type":"career_get"})
+
+
+func safety_action(kind:String,target:String="",value:Variant=null)->bool:
+	if not supports_safety or not _authorized: return false
+	var body={"type":kind}
+	if kind=="terms_accept": body.version=1
+	if kind=="block":
+		body.target=target
+		body.block=bool(value)
+	if kind=="report":
+		body.target=target
+		body.kind=value[0]
+		body.message=value[1]
+	return _send(body)
+
+func can_communicate()->bool:
+	return not terms_required or int(safety.get("terms",0))>=1
+
+func reaction(room:String,idx:int)->bool:
+	return supports_reactions and _authorized and can_communicate() and _send({"type":"reaction","matchId":room,"reaction":idx})
+
+func account_request(kind:String,code:String="")->bool:
+	if _account_action!="" or kind not in ["recover","delete"]: return false
+	if kind=="delete" and token.is_empty(): return false
+	_account_action=kind
+	var headers=PackedStringArray(["Content-Type: application/json"])
+	if kind=="delete": headers.append("Authorization: Bearer "+token)
+	var result=_account_http.request(api_url+("/auth/recover" if kind=="recover" else "/me/delete"),headers,HTTPClient.METHOD_POST,JSON.stringify({"code":code} if kind=="recover" else {"confirmation":"DELETE"}))
+	if result!=OK: _account_action=""
+	return result==OK
+
+func _account_completed(result:int,code:int,_headers:PackedStringArray,body:PackedByteArray):
+	var kind=_account_action
+	_account_action=""
+	var data:Variant=JSON.parse_string(body.get_string_from_utf8()) if result==HTTPRequest.RESULT_SUCCESS else null
+	var ok=code==201 and data is Dictionary
+	if kind=="recover":
+		ok=ok and data.get("token") is String and data.token.length()==43 and _is_rank_profile(data.get("profile"))
+	elif kind=="delete": ok=ok and data.get("deleted",false)==true
+	account_result.emit(kind,ok,data if data is Dictionary else {})
