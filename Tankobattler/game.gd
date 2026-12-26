@@ -134,7 +134,7 @@ func report_activity(force=false):
 	var state="background" if app_suspended or not active else ("ranked" if online_active else ("queue" if net.queue_state!=null else ("tutorial" if course_active or tutorial and mode!="menu" else ("menu" if mode=="menu" else "offline"))))
 	var now=Time.get_ticks_msec()
 	if force or state!=activity_state or now>=activity_next:
-		if net.track_activity(state,CLIENT_VERSION):
+		if net.track_activity(state,_installed_version()):
 			activity_state=state
 			activity_next=now+20000
 
@@ -894,8 +894,12 @@ func show_panel(key):
 	page=0
 	redraw()
 
+func _installed_version()->String:
+	return updates.version_name if not updates.version_name.is_empty() else CLIENT_VERSION
+
 func online_join():
 	if updates.required():
+		updates.check(net.api_url,true)
 		panel="app_update"
 		redraw()
 		return
@@ -1935,7 +1939,7 @@ func draw_menu():
 	txt(leaderboard_nick(profile.me.name,221,true),px+77,66,221,21,W,0,true)
 	txt("›",px+306,54,30,30,G,1,true)
 	hot(px,20,344,72,"panel","account")
-	txt("NATIVE  "+CLIENT_VERSION,left+346,h-46,width-370,15,W,2,true)
+	txt("NATIVE  "+_installed_version(),left+346,h-46,width-370,15,W,2,true)
 	top_controls(false)
 	var bx=320
 	rect(bx,2,63,50,Color("3b3020") if inbox_unread else Color("212729"),G if inbox_unread else L,12)
@@ -2313,7 +2317,7 @@ func draw_match_menu():
 	var x=-152.0
 	var y=157.0
 	rect(x,y,880,560,P,L,7)
-	wide_header(x,y,880,"Меню матча","Раунд %d · %s"%[turn,CLIENT_VERSION],"pause")
+	wide_header(x,y,880,"Меню матча","Раунд %d · %s"%[turn,_installed_version()],"pause")
 	var stopped=offline()
 	var status_col=G if stopped else T
 	rect(x+24,y+94,832,71,Color("1a211e") if not stopped else Color("292419"),status_col.darkened(.5),7)
@@ -4094,7 +4098,7 @@ func draw_app_update():
 	rect(x,y,920,472,P,L,9)
 	wide_header(x,y,920,"Обновление игры","Танкобатлер","insignia")
 	var offers=updates.offers()
-	txt("Установлена версия "+(updates.version_name if not updates.version_name.is_empty() else CLIENT_VERSION)+( " · сборка %d"%updates.version_code if updates.version_code>0 else ""),x+32,y+104,856,17,D,0,true)
+	txt("Установлена версия "+_installed_version()+( " · сборка %d"%updates.version_code if updates.version_code>0 else ""),x+32,y+104,856,17,D,0,true)
 	if offers.is_empty():
 		txt("Доступных обновлений пока нет",x+32,y+167,856,22,W,0,true)
 		btn(x+32,y+367,856,52,"Закрыть","update_later",0,false,"",18)
