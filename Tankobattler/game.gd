@@ -412,6 +412,7 @@ func _notification(what):
 		if course_active and panel=="": leave_course()
 		elif chat.box.visible: chat.collapse()
 		elif panel!="": close()
+		elif reaction_open: act("reaction_close",0)
 		elif mode in ["prep","battle","result"]: act("options",0)
 		elif mode=="menu": get_tree().quit()
 
@@ -516,6 +517,7 @@ func _unhandled_input(e):
 		if course_active and panel=="": leave_course()
 		elif chat.box.visible: chat.collapse()
 		elif panel!="": close()
+		elif reaction_open: act("reaction_close",0)
 		elif mode in ["prep","battle"]: act("options",0)
 		elif view: act("watch",0)
 		elif mode=="prep": act("toggle",0)
@@ -559,6 +561,9 @@ func _unhandled_input(e):
 						pulse_time=0
 						queue_redraw()
 				return
+		if reaction_open and e.button_index==MOUSE_BUTTON_LEFT:
+			reaction_open=false
+			redraw()
 	elif press.size() and e.button_index==MOUSE_BUTTON_LEFT:
 		var item=press
 		press=[]
@@ -857,6 +862,8 @@ func request_game(args):
 	else: start.callv(args)
 
 func act(key,k):
+	if not key.begins_with("reaction_"):
+		reaction_open=false
 	if mode=="menu" and key in ["new","resume","career_course","teach"] and not net.party_state.get("members",[]).is_empty():
 		show_panel("friends")
 		party_notice="Для офлайн-игры выйдите из группы"
@@ -928,7 +935,11 @@ func act(key,k):
 		"player_unblock":
 			net.safety_action("block",str(k),false)
 		"reaction_toggle":
-			reaction_open=not reaction_open
+			if _can_open_reactions(): reaction_open=not reaction_open
+		"reaction_close":
+			reaction_open=false
+		"reaction_noop":
+			pass
 		"reaction_send":
 			_send_reaction(int(k))
 		"reaction_mute":
@@ -1318,10 +1329,12 @@ func _draw():
 	var p=players[0]
 	if combat_layout():
 		draw_combat_screen(pair,p)
+		_draw_hq_reactions(pair)
 		if course_active: draw_course_hint()
 		return
 	if wide_prep():
 		draw_wide_prep_screen(pair,p)
+		_draw_hq_reactions(pair)
 		if course_active: draw_course_hint()
 		return
 	icon("insignia",14,15,32,G)
@@ -1626,7 +1639,6 @@ func draw_wide_sidebar():
 		if not wide_prep():
 			note="Дуэль" if fields.size()==1 else ("Вторая пара: итог" if strikes[1-view]==0 else "Вторая пара: бой")
 		txt(note,x,sy+18,w,14,D)
-	if mode in ["prep","battle","result"]: _draw_reaction_picker(x,w)
 
 func draw_supply(p):
 	# A floating shop occupies the scouting area only. Own cells never move.
@@ -3867,9 +3879,12 @@ func _set_reaction(seat:int,idx:int):
 
 func _send_reaction(idx:int):
 	var now=Time.get_ticks_msec()
-	if now<reaction_next or not profile.reactions_enabled:return
+	if not _can_open_reactions() or idx<0 or idx>=REACTION_NAMES.size() or not profile.reactions_enabled:return
+	if now<reaction_next:return
 	if online_active:
-		if not net.reaction(online_id,idx):return
+		if not net.reaction(online_id,idx):
+			notice("Реакция не отправлена. Проверьте соединение и профиль.")
+			return
 	else: _set_reaction(0,idx)
 	reaction_next=now+3000
 	reaction_open=false
@@ -3882,6 +3897,9 @@ func _reaction_tick():
 		reaction_marks.clear()
 		reaction_open=false
 		bot_reaction_next=now+12000
+	if reaction_open and not _can_open_reactions():
+		reaction_open=false
+		queue_redraw()
 	if room=="" or not profile.reactions_enabled:return
 	var changed=false
 	for seat in reaction_marks.keys():
@@ -3907,13 +3925,56 @@ func _draw_reaction(seat:int,x:float,cy:float,w:float):
 	icon(REACTION_ICONS[idx],x+20,yy+4,20,G)
 	txt(REACTION_NAMES[idx],x+43,yy+14,w-47,13,W,0,true)
 
-func _draw_reaction_picker(x:float,w:float):
-	if online_active and not net.supports_reactions:return
-	var y=h-100
-	btn(x,y,w,42,"Реакции" if profile.reactions_enabled else "Реакции выкл.","reaction_toggle",0,false,"",15)
-	if not reaction_open:return
-	var top=y-6*42-44
-	rect(x-2,top-5,w+4,6*42+44,P,G,7)
-	for idx in 6:
-		btn(x+3,top+idx*42,w-6,39,REACTION_NAMES[idx],"reaction_send",idx,false,REACTION_ICONS[idx],14)
-	btn(x+3,top+6*42,w-6,40,"Отключить" if profile.reactions_enabled else "Включить","reaction_mute",0,false,"",14)
+# Only the player's own visible HQ opens the picker. It is not a modal:
+# the preparation countdown and the combat replay continue normally.
+func _can_open_reactions()->bool:
+	return mode in ["prep","battle","result"] and not tutorial and not course_active and panel=="" and not players.is_empty() and not pairs.is_empty() and view==0 and pairs[view][0]==0
+
+func _draw_hq_reactions(pair):
+	if mode not in ["prep","battle","result"] or tutorial or course_active: return
+	if reaction_marks.has(pair[1]) and pair[1]!=pair[0] and not supply_visible():
+		_draw_hq_reaction_bubble(pair[1],hq_point(true))
+	if reaction_marks.has(pair[0]):
+		_draw_hq_reaction_bubble(pair[0],hq_point(false))
+	if not _can_open_reactions(): return
+	var pos=hq_point(false)
+	var label="Реакции" if profile.reactions_enabled else "Реакции выкл."
+	# The entire bunker and the adjacent label are touch targets.
+	var x=pos.x-184.0
+	if not reaction_marks.has(0):
+		rect(x,pos.y-18,124,36,Color("141c20e8"),G if reaction_open else L,6)
+		icon("insignia",x+8,pos.y-10,20,G)
+		txt(label,x+32,pos.y,88,14,W,1,true)
+	hot(x,pos.y-36,240,72,"reaction_toggle")
+	if reaction_open: _draw_reaction_picker(pos)
+
+func _draw_hq_reaction_bubble(seat:int,pos:Vector2):
+	var mark=reaction_marks[seat]
+	var idx=int(mark.idx)
+	var remaining=float(mark.until-Time.get_ticks_msec())
+	var slide=clampf((2500.0-remaining)/180.0,0.0,1.0)*5.0
+	var x=pos.x-200.0-slide
+	var y=pos.y-19.0
+	rect(x,y,142,38,Color("263b36f8"),G,8)
+	icon(REACTION_ICONS[idx],x+8,y+8,22,G)
+	txt(REACTION_NAMES[idx],x+34,y+19,104,15,W,1,true)
+
+func _draw_reaction_picker(pos:Vector2):
+	var total=842.0
+	var x=pos.x-total*.5
+	var y=pos.y-57.0
+	rect(x-5,y-5,total+10,52,Color("141c20fc"),G,8)
+	hot(x-5,y-5,total+10,52,"reaction_noop")
+	# Reactions are unavailable against a server that has not been updated.
+	# Show the reason instead of silently hiding the control.
+	if online_active and not net.supports_reactions:
+		txt("Реакции недоступны: сервер не поддерживает их или связь потеряна.",x+10,y+21,total-65,17,W,1,true)
+	elif not profile.reactions_enabled:
+		txt("Реакции отключены",x+10,y+21,total-210,17,D,1,true)
+		btn(x+total-195,y,141,42,"Включить","reaction_mute",0,true,"",15)
+	else:
+		var step=114.0
+		for idx in 6:
+			btn(x+idx*step,y,step-4,42,REACTION_NAMES[idx],"reaction_send",idx,false,REACTION_ICONS[idx],14)
+		btn(x+6*step,y,104,42,"Отключить","reaction_mute",0,false,"",14)
+	btn(x+total-48,y,48,42,"×","reaction_close",0,false,"",23)
