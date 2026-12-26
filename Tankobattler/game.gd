@@ -385,6 +385,13 @@ func _input(event):
 		redraw()
 
 func _process(dt):
+	if panel=="legends" or (panel=="career" and section==0 and career.legend_equipped(tank_idx)):
+		if legend_yaw!=legend_target:
+			legend_yaw=move_toward(legend_yaw,legend_target,dt*3.1)
+			modal.queue_redraw()
+	elif legend_view!=null:
+		legend_view.queue_free()
+		legend_view=null
 	report_activity()
 	update_party_presence()
 	var now=Time.get_ticks_msec()
@@ -694,7 +701,7 @@ func close():
 		net.social()
 		redraw()
 		return
-	if panel=="paints":
+	if panel in ["paints","legends"]:
 		show_panel("career")
 		return
 	if panel in ["identify","welcome","leaving","orders"]: return
@@ -1306,15 +1313,17 @@ func standings():
 
 func standing_number(seat):
 	if players[seat].hp<=0: return "–"
-	var place=1
-	for p in players:
-		if p.hp>players[seat].hp: place+=1
-	return str(place)
+	return str(standings().find(seat)+1)
+
+func matchup_order():
+	var order=[]
+	for group in matchup_groups(): order.append_array(group.seats)
+	return order
 
 func draw_command_strip():
 	var gap=5
 	var w=(-left-18-gap*(names.size()-1))/names.size()
-	var order=standings()
+	var order=matchup_order()
 	for row_idx in order.size():
 		var i=order[row_idx]
 		var idx=-1
@@ -1323,9 +1332,13 @@ func draw_command_strip():
 		var x=left+9+row_idx*(w+gap)
 		var hp=players[i].hp
 		var watched=idx==view
-		rect(x,5,w,48,P,G if watched else L,6)
+		var accent=G if idx==0 else A
+		rect(x,5,w,48,P,accent if watched else L,6)
+		if idx>=0: canvas.draw_rect(Rect2(x+3,5,w-6,3),accent)
 		txt(standing_number(i)+"   "+names[i],x+7,17,w-14,15,T if i==0 else W,0,true)
-		txt(str(hp)+"/50" if hp else "Выбыл",x+7,34,w-14,13,R if hp==0 else D,0)
+		var status=str(hp)+"/50" if hp else "Выбыл"
+		if hp>0 and i!=0 and idx>=0 and 0 in pairs[idx]: status="Соперник · "+status
+		txt(status,x+7,34,w-14,13,R if hp==0 else D,0)
 		bar(x+7,44,w-14,hp/50.0,T if i==0 else R)
 		if hp>0 and idx>=0: hot(x,5,w,48,"watch",idx)
 		if upgrade_time.size()>i and upgrade_time[i]>0:
@@ -1399,27 +1412,79 @@ func combat_synergy(side:int,x:float,y:float,w:float):
 	hot(x,y,w,ht,"panel",target)
 	return ht
 
+# Preserve simulation order and the actual watch index even with a bye,
+# a surrendered seat, or a spectator whose own field isn't at index zero.
+func matchup_groups():
+	var groups=[]
+	var shown=[]
+	for j in pairs.size():
+		var pair=pairs[j]
+		if pair[0]==pair[1]: continue
+		var seats=[pair[0],pair[1]]
+		if seats[1]==0: seats.reverse()
+		groups.append({"seats":seats,"field":j})
+		shown.append_array(seats)
+	var rest=[]
+	for i in standings():
+		if not i in shown: rest.append(i)
+	for start_idx in range(0,rest.size(),2):
+		var seats=rest.slice(start_idx,start_idx+2)
+		var fallback=pairs.find([0,0]) if 0 in seats else -1
+		groups.append({"seats":seats,"field":fallback})
+	groups.sort_custom(func(a,b):return 0 in a.seats and not 0 in b.seats)
+	return groups
+
+func matchup_label(group):
+	var idx=group.field
+	if idx<0 or pairs[idx][0]==pairs[idx][1]:
+		return "Пропуск раунда" if group.seats.any(func(i):return players[i].hp>0) else "Выбыли"
+	var own=0 in group.seats
+	if mode=="prep":
+		return "Ваш соперник" if own else "Другая пара"
+	if mode!="battle" or (idx<strikes.size() and strikes[idx]==0): return "Бой завершён"
+	if idx<strikes.size() and strikes[idx]>0: return "Обстрел штаба"
+	return "Ваш бой" if own else "Другой бой"
+
+func draw_matchups(x,w):
+	var groups=matchup_groups()
+	for k in groups.size():
+		var group=groups[k]
+		var y=65+k*108
+		var idx=group.field
+		var watching=idx>=0 and idx==view
+		var own=0 in group.seats
+		var actual=idx>=0 and pairs[idx][0]!=pairs[idx][1]
+		var accent=G if own else A
+		rect(x,y,w,103,Color("1a2226f8"),accent if watching else L,6)
+		rect(x+2,y+2,w-4,22,Color("453823") if own else Color("273843"),Z,4)
+		txt(matchup_label(group),x+6,y+13,w-12,13,accent,1,true)
+		for j in group.seats.size():
+			var i=group.seats[j]
+			var cy=y+42+j*38
+			var hp=players[i].hp
+			var ghost=not online_active and actual and hp<=0 and mode in ["prep","battle"]
+			var tone=D if hp<=0 else (T if i==0 else (R if own else W))
+			var label=names[i].trim_suffix(" · Бот")
+			var ready=wide_prep() and online_active and hp>0 and players[i].get("ready",false)
+			if ready: icon("check",x+5,cy-8,16,T)
+			else: txt(standing_number(i),x+4,cy,18,14,D,1,true)
+			txt(leaderboard_nick(label,87,true,15),x+25,cy,87,15,tone,0,true)
+			txt(str(hp) if hp>0 else ("Тень" if ghost else "Вне"),x+w-43,cy,35,13,tone,2,true)
+			bar(x+25,cy+12,w-34,hp/50.,T if i==0 else R)
+			if wide_prep() and upgrade_time.size()>i and upgrade_time[i]>0 and hp>0:
+				var event=advances[i]
+				var caption="Ур. %d"%players[i].lv if event.level else ("★3" if event.three else "★2")
+				rect(x+w-56,cy-10,52,21,BG,G,3)
+				txt(caption,x+w-56,cy,52,13,G,1,true)
+		if actual:
+			canvas.draw_line(Vector2(x+13,y+54),Vector2(x+13,y+69),accent,1.3)
+			canvas.draw_circle(Vector2(x+13,y+61.5),3.0,accent)
+		if idx>=0: hot(x,y,w,103,"watch",idx)
+
 func draw_wide_sidebar():
 	var x=413.0
 	var w=155.0
-	var order=standings()
-	for row_idx in order.size():
-		var i=order[row_idx]
-		var idx=-1
-		for j in pairs.size():
-			if i in pairs[j]: idx=j; break
-		var y=67+row_idx*54
-		var hp=players[i].hp
-		var highlight=i==pairs[view][0]
-		rect(x,y,w,49,Color("292a27") if highlight else Color("1d2022"),G if highlight else L,6)
-		txt(standing_number(i),x+6,y+24,22,21,G if highlight else D,1,true)
-		txt(names[i],x+34,y+15,w-43,16,T if i==0 else W,0,true)
-		var status="Выбыл" if hp<=0 else str(hp)+"/50"
-		if hp>0 and wide_prep() and online_active and players[i].get("ready",false):
-			icon("check",x+9,y+33,15,T)
-		bar(x+34,y+33,64,hp/50.0,T if i==0 else R)
-		txt(status,x+100,y+34,48,12,D,1)
-		if hp>0 and idx>=0: hot(x,y,w,49,"watch",idx)
+	draw_matchups(x,w)
 	var sy=72+names.size()*54
 	sy+=combat_synergy(0,x,sy,w)+6
 	sy+=combat_synergy(1,x,sy,w)+6
@@ -1464,7 +1529,7 @@ func draw_supply(p):
 		icon(d.nation,xx+7,yy+6,25,W)
 		icon("coin",xx+cw-48,yy+7,19,G)
 		txt(d.cost,xx+cw-28,yy+17,21,17,G if p.coins>=d.cost else R,1,true)
-		Arena.tank(canvas,i,Vector2(xx+cw*.5,yy+68),89,.24)
+		draw_armour(i,Vector2(xx+cw*.5,yy+68),89,.24,1,0)
 		if p.slots.count({"i":i,"star":1})>=2: stars(2,xx+cw-13,yy+104)
 		txt(d.name,xx+4,yy+123,cw-8,19,W,1,true)
 		Syn.draw_symbol(canvas,d.role,xx+8,yy+132,19,W)
@@ -1977,6 +2042,8 @@ func draw_popup():
 			draw_social()
 		elif panel=="notifications":
 			draw_inbox()
+		elif panel=="legends":
+			draw_legends()
 		elif panel=="paints":
 			draw_paints()
 		elif panel in ["career","orders","report"]:
@@ -2537,10 +2604,10 @@ func leaderboard_layout(total:int)->Dictionary:
 	var height=228+64*row_count+(62 if page_count>1 else 0)
 	return {"pages":page_count,"rows":row_count,"height":height,"top":443.0-height*.5}
 
-func leaderboard_nick(name_text:String,width:float,bold:bool)->String:
+func leaderboard_nick(name_text:String,width:float,bold:bool,font_size:int=22)->String:
 	var font=B if bold else F
 	var name_fit=name_text
-	while name_fit.length()>1 and font.get_string_size(name_fit+("…" if name_fit!=name_text else ""),0,-1,22).x>width:
+	while name_fit.length()>1 and font.get_string_size(name_fit+("…" if name_fit!=name_text else ""),0,-1,font_size).x>width:
 		name_fit=name_fit.substr(0,name_fit.length()-1)
 	return name_fit+("…" if name_fit!=name_text else "")
 
@@ -2663,17 +2730,8 @@ func demo(index,shift):
 func draw_upgrades():
 	if mode!="prep": return
 	canvas=overlay
-	var order=standings()
-	if wide_prep():
-		for i in range(1,upgrade_time.size()):
-			if upgrade_time[i]<=0 or i>=players.size() or players[i].hp<=0: continue
-			var yy=67+order.find(i)*54
-			var event=advances[i]
-			var caption="Ур. %d"%players[i].lv if event.level else ("★3" if event.three else "★2")
-			canvas.draw_rect(Rect2(413,yy,155,49),Color(G,.55+.4*sin((5-upgrade_time[i])*9)),false,2)
-			rect(447,yy+24,64,20,BG)
-			txt(caption,447,yy+34,64,13,G,1,true)
-		return
+	var order=matchup_order()
+	if wide_prep(): return # Upgrade markers now follow seats inside each pair.
 	var gap=5
 	var w=(-left-18-gap*(names.size()-1))/names.size()
 	for i in range(1,upgrade_time.size()):
@@ -2812,7 +2870,21 @@ func dispatch_career(key,k):
 		"career_select":
 			tank_idx=k
 			career.d.favorite=tank_idx
-		"career_rotate": paint_angle+=PI/2
+		"career_rotate":
+			if panel=="career" and career.legend_equipped(tank_idx): legend_target+=PI/4
+			else: paint_angle+=PI/2
+		"career_legend":
+			if not career.LEGENDS.has(k): return
+			tank_idx=k
+			legend_yaw=-.53
+			legend_target=legend_yaw
+			show_panel("legends")
+		"career_spin": legend_target+=float(k)*PI/4
+		"career_legend_apply":
+			if panel=="legends" and career.legend_unlocked(tank_idx):
+				career.model(tank_idx).legend=not career.legend_equipped(tank_idx)
+				career.d.favorite=tank_idx
+				last_party_presence=-1
 		"career_paint":
 			preview_paint=career.model(tank_idx).paint
 			show_panel("paints")
@@ -2820,6 +2892,8 @@ func dispatch_career(key,k):
 		"career_apply":
 			if preview_paint in career.paints(tank_idx):
 				career.model(tank_idx).paint=preview_paint
+				career.model(tank_idx).legend=false
+				last_party_presence=-1
 				show_panel("career")
 		"career_pin":
 			if k in career.d.pins: career.d.pins.erase(k)
@@ -2947,7 +3021,7 @@ func draw_hangar():
 	if CREW_VOICE_ENABLED:
 		btn(574,128,168,41,"Проверка связи","career_check",0,false,"headphones",14)
 	else:
-		txt("Речь отключена",574,150,168,14,D,1)
+		btn(574,128,168,41,"Легенды","career_legend",tank_idx if tank_idx in career.LEGENDS else 5,true,"insignia",16)
 	small("close",755,127,"close")
 	hangar_bay(Rect2(-230,183,654,320))
 	icon(d.nation,-210,203,36)
@@ -2956,7 +3030,10 @@ func draw_hangar():
 	for j in 3:
 		btn(200+j*71,202,65,39,"★".repeat(j+1),"career_rank",j+1,preview_rank==j+1,"",16)
 	var side=absf(sin(paint_angle))>.75
-	draw_armour(tank_idx,Vector2(94,369),336 if side else 185,paint_angle,preview_rank,0)
+	if career.legend_equipped(tank_idx):
+		legend_preview(tank_idx,Rect2(-153,242,504,246))
+	else:
+		draw_armour(tank_idx,Vector2(94,369),336 if side else 185,paint_angle,preview_rank,0)
 	hot(-223,278,626,170,"career_rotate")
 	btn(262,444,144,41,"Ракурс","career_rotate",0,false,"refresh",15)
 	rect(438,183,368,320,Color("1c272d"),L,6)
@@ -2970,7 +3047,11 @@ func draw_hangar():
 		txt(["Раунды","Победы","Уничтожено","Ремонт"][j],xx,yy,150,14,D,0)
 		txt(str([m.rounds,m.wins,m.kills,m.repair][j]),xx,yy+24,150,21,W,0,true)
 	txt("Урон  %d    /    Лучший ранг  %d"%[m.damage,m.max_star],457,414,326,15,A,0)
-	btn(455,439,334,49,"Все окраски  ·  "+career.PAINT[m.paint],"career_paint",0,false,"arrow",16)
+	if tank_idx in career.LEGENDS:
+		btn(455,439,139,49,"Окраски","career_paint",0,false,"",16)
+		btn(601,439,188,49,LegendModel.SCHEMES[tank_idx][0],"career_legend",tank_idx,true,"",16)
+	else:
+		btn(455,439,334,49,"Все окраски  ·  "+career.PAINT[m.paint],"career_paint",0,false,"arrow",16)
 	for j in 3:
 		var nation=["ru","us","cn"][j]
 		btn(-230+j*189,519,180,47,C.NATIONS[nation].name,"career_select",j*6,tank_idx/6==j,nation,17)
@@ -3100,7 +3181,11 @@ func draw_armour(i,pos,size,angle,rank,seat):
 	var tint=Color.WHITE
 	var marks=0
 	if seat>0 and online_active and players[seat].get("styles",[]).size()==18:
-		var code=clampi(int(players[seat].styles[i]),0,19)
+		var code=clampi(int(players[seat].styles[i]),0,23)
+		if code>=20 and i in career.LEGENDS:
+			Arena.legend(canvas,i,pos,size,angle,rank,code%4)
+			return
+		if code>=20: code=0
 		tint=career.COLORS[code/4]
 		marks=code%4
 	if seat==0:
@@ -3108,6 +3193,9 @@ func draw_armour(i,pos,size,angle,rank,seat):
 		tint=career.COLORS[m.paint]
 		var lv=career.level(i)
 		marks=int(lv>=5)+int(lv>=15)+int(lv>=25)
+		if career.legend_equipped(i):
+			Arena.legend(canvas,i,pos,size,angle,rank,marks)
+			return
 	Arena.tank(canvas,i,pos,size,angle,tint,true,rank,marks)
 
 func draw_damage(pos,size,hp):
@@ -3422,6 +3510,67 @@ func draw_friend_detail():
 		if net.is_authorized(): btn(578,664,210,52,"Отправить","friend_send",0,true)
 		if friend_chat_status!="": txt(friend_chat_status,-208,736,990,14,D)
 
+const LegendView=preload("res://legend_view.gd")
+const LegendModel=preload("res://legend_model.gd")
+var legend_view=null
+var legend_yaw=-.53
+var legend_target=-.53
+
+func legend_preview(i,area):
+	if DisplayServer.get_name()=="headless":
+		Arena.legend(canvas,i,area.get_center(),area.size.y*1.24,PI*.5)
+		return
+	if legend_view==null:
+		legend_view=LegendView.new()
+		add_child(legend_view)
+	legend_view.display(i,legend_yaw)
+	var shadow_size=Vector2(area.size.x*.85,area.size.y*.32)
+	canvas.draw_texture_rect(glow,Rect2(area.get_center()+Vector2(-30,area.size.y*.31)-shadow_size*.5,shadow_size),false,Color("000000df"))
+	canvas.draw_texture_rect(legend_view.get_texture(),area,false)
+
+func draw_legends():
+	var scheme=LegendModel.SCHEMES[tank_idx]
+	var m=career.model(tank_idx)
+	var owned=career.legend_unlocked(tank_idx)
+	var active_skin=career.legend_equipped(tank_idx)
+	rect(-240,122,1056,640,Color("131b20"),L,9)
+	wide_header(-240,122,1056,"Легендарные облики","Задания бессрочные. Засчитываются бои в рейтинге и офлайн.","insignia")
+	hangar_bay(Rect2(-214,217,602,337))
+	var hue=Color(scheme[3])
+	canvas.draw_texture_rect(glow,Rect2(-210,222,595,325),false,Color(hue,.19))
+	txt(C.roster[tank_idx].name,-192,246,165,21,hue,0,true)
+	txt(scheme[0],-192,277,539,28,W,0,true)
+	legend_preview(tank_idx,Rect2(-175,287,522,255))
+	hot(-214,219,602,333,"career_spin",1)
+	btn(-199,489,57,51,"‹","career_spin",-1,false,"",28)
+	btn(315,489,57,51,"›","career_spin",1,false,"",28)
+	rect(404,217,386,337,Color("1c272d"),L,8)
+	txt("Задания на "+C.roster[tank_idx].name,423,246,345,21,W,0,true)
+	for j in 3:
+		var goal=career.LEGENDS[tank_idx][j]
+		var count=mini(m.get(goal[0],0),goal[2])
+		var col=T if count==goal[2] else G
+		var y=292+j*59
+		txt(goal[1],423,y,202,16,D,0)
+		txt("%d / %d"%[count,goal[2]],627,y,141,16,col,2,true)
+		bar(423,y+18,345,float(count)/goal[2],col)
+	if owned:
+		btn(423,475,345,57,"Снять облик" if active_skin else "Установить облик","career_legend_apply",0,not active_skin)
+	else:
+		txt("Выполните все три задания",421,501,346,17,G,1,true)
+	for j in 3:
+		var i=[5,11,17][j]
+		var x=-214+j*338
+		var focus=tank_idx==i
+		rect(x,573,327,154,Color("332d23") if focus else P,G if focus else L,7)
+		Arena.legend(canvas,i,Vector2(x+79,650),137,PI*.625)
+		txt(C.roster[i].name,x+157,607,158,17,D,0,true)
+		txt(LegendModel.SCHEMES[i][0],x+157,643,157,18,W,0,true)
+		var label="Установлен" if career.legend_equipped(i) else ("Доступен" if career.legend_unlocked(i) else "Задания")
+		txt(label,x+157,686,154,15,T if career.legend_unlocked(i) else G,0,true)
+		hot(x,573,327,154,"career_legend",i)
+	txt("Облик меняет внешний вид машины и не влияет на её характеристики.",-214,743,1000,13,D)
+
 var preview_paint=0
 func draw_paints():
 	rect(-240,122,1056,640,P,L,9)
@@ -3433,7 +3582,7 @@ func draw_paints():
 	txt("Нажмите для поворота",-207,512,600,15,D)
 	txt(career.PAINT[preview_paint],423,250,350,27,G,0,true)
 	for j in 3: btn(423+j*120,285,112,45,"★".repeat(j+1),"career_rank",j+1,preview_rank==j+1)
-	var equipped=career.model(tank_idx).paint
+	var equipped=-1 if career.legend_equipped(tank_idx) else career.model(tank_idx).paint
 	lines(["Доступен изначально","Пройдите курс молодого бойца","Достигните уровня мастерства 10","Наберите 300 очков зимнего сезона","Достигните уровня мастерства 30"][preview_paint],426,369,349,17)
 	if preview_paint==equipped: txt("Установлен",421,480,350,22,T)
 	elif preview_paint in unlocked: btn(422,453,354,56,"Применить","career_apply",0,true)

@@ -10,6 +10,28 @@ const UPGRADES=[
 	[preload("res://assets/arena/rear2.webp"),preload("res://assets/arena/front2.webp"),preload("res://assets/arena/flank2.webp")],
 	[preload("res://assets/arena/rear3.webp"),preload("res://assets/arena/front3.webp"),preload("res://assets/arena/flank3.webp")]
 ]
+const LEGEND_ATLAS={
+	5:preload("res://assets/legends/skin5.webp"),
+	11:preload("res://assets/legends/skin11.webp"),
+	17:preload("res://assets/legends/skin17.webp")
+}
+
+static func legend(node,i,at,size,heading,rank=1,marks=0,tint=Color.WHITE):
+	var step=TAU/16.0
+	var frame=roundi(heading/step)
+	var src=Rect2(posmod(frame,4)*160,(posmod(frame,16)/4)*160,160,160)
+	var span=size*1.14*(1.0+.085*(rank-1))
+	var dst=Rect2(-span*.5,-span*.5,span,span)
+	var angle=heading-frame*step
+	node.draw_set_transform(at+Vector2(.065,.085)*size,angle)
+	node.draw_texture_rect_region(LEGEND_ATLAS[i],dst,src,Color(0,0,0,.49*tint.a))
+	node.draw_set_transform(at,angle)
+	node.draw_texture_rect_region(LEGEND_ATLAS[i],dst,src,tint)
+	if marks:
+		node.draw_set_transform(at,heading)
+		for j in marks: node.draw_rect(Rect2(-span*.04,span*(-.30+j*.044),span*.08,span*.02),Color.WHITE)
+	node.draw_set_transform(Vector2.ZERO)
+
 const COLUMN=[167,455,743,1033,1328,1625]
 const LATERAL=[156,445,736,1027,1312,1610]
 

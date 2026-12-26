@@ -13,6 +13,22 @@ const MEDALS=[
 	["Стальной кулак","Вывести три машины III ранга"],["Несокрушимый","Победить с целым штабом"],
 	["Гвардия","Достичь 30 уровня мастерства"],["Коллекционер","Сыграть всеми 18 моделями"],
 	["Полярный фронт","Получить все награды зимы"],["Ветеран","Провести 100 раундов"]]
+# Permanent contracts use the existing per-model counters, including prior progress.
+const LEGENDS={
+	5:[["rounds","Провести раунды",20],["kills","Уничтожить машины",12],["wins","Выиграть раунды",8]],
+	11:[["rounds","Провести раунды",20],["wins","Выиграть раунды",10],["damage","Нанести урон",4000]],
+	17:[["rounds","Провести раунды",20],["kills","Уничтожить машины",10],["damage","Нанести урон",5000]]
+}
+func legend_unlocked(i):
+	if not LEGENDS.has(i): return false
+	var m=model(i)
+	for goal in LEGENDS[i]:
+		if m.get(goal[0],0)<goal[2]: return false
+	return true
+
+func legend_equipped(i):
+	return LEGENDS.has(i) and model(i).get("legend",false) and legend_unlocked(i)
+
 const PAINT=["Заводской","Учебный","Ветеран","Полярный","Элитный"]
 const COLORS=[Color.WHITE,Color("bbc991"),Color("e7b582"),Color("98dafa"),Color("ffde87")]
 var d={"xp":0,"rounds":0,"medals":[],"pins":[],"models":{},"daily":[],"weekly":[],"day":-1,"week":-1,

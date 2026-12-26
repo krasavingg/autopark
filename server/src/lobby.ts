@@ -64,7 +64,7 @@ export class Lobby {
       if(peer){this.send(peer,'notification',item);await this.sendNotices(peer);}
     }catch{this.log.warn('Notification could not be stored');}
   }
-  private styles(raw:unknown){return Array.isArray(raw)&&raw.length===18?raw.map(v=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<20?v:0):undefined;}
+  private styles(raw:unknown){return Array.isArray(raw)&&raw.length===18?raw.map((v,i)=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<([5,11,17].includes(i)?24:20)?v:0):undefined;}
   private clean(raw:unknown,max:number){
     if(typeof raw!=='string'||raw.length>max*2)return null;
     const text=raw.normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim();
@@ -350,8 +350,7 @@ export class Lobby {
           if(!nickname(profile.name)){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
           this.memberships.delete(id);peer.watch=undefined;peer.profile=profile;
           // Cosmetic only. Fixed model order, no user-supplied combat attributes.
-          const styles=Array.isArray(msg.styles)&&msg.styles.length===18
-            ? msg.styles.map((v:unknown)=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<20?v:0):undefined;
+          const styles=this.styles(msg.styles);
           this.queue.join({...profile,bot:false,styles},Date.now());this.sync(peer);
           this.tick(Date.now());
         }finally{peer.loading=false;}

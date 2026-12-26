@@ -215,7 +215,8 @@ func online_styles():
 	var styles=[]
 	for i in 18:
 		var lv=career.level(i)
-		styles.append(career.model(i).paint*4+int(lv>=5)+int(lv>=15)+int(lv>=25))
+		var skin=5 if career.legend_equipped(i) else career.model(i).paint
+		styles.append(skin*4+int(lv>=5)+int(lv>=15)+int(lv>=25))
 	return styles
 
 func update_party_presence():
