@@ -49,7 +49,15 @@ func run():
 	var sticker_buttons=g.buttons.filter(func(b):return b[1]=="reaction_send")
 	assert(sticker_buttons.size()==6)
 	assert(sticker_buttons.map(func(b):return b[2])==[0,1,2,3,4,5])
-	assert(sticker_buttons.all(func(b):return b[0].size.y>=96))
+	assert(sticker_buttons.all(func(b):return b[0].size.y>=64))
+	for i in sticker_buttons.size():
+		var center=sticker_buttons[i][0].get_center()
+		assert(absf(center.distance_to(point)-g.REACTION_ARC_RADIUS)<0.1)
+		assert(center.y<point.y)
+		assert(sticker_buttons[i][0].position.y>306 and sticker_buttons[i][0].end.y<g.h-97)
+		for j in range(i+1,sticker_buttons.size()):
+			assert(not sticker_buttons[i][0].intersects(sticker_buttons[j][0]))
+	assert(sticker_buttons[2][0].position.y<sticker_buttons[0][0].position.y)
 	var atlas=g.REACTION_ATLAS
 	assert(atlas.get_width()%3==0 and atlas.get_height()%2==0)
 	assert(atlas.get_image().get_pixel(0,0).a<0.1)
@@ -61,6 +69,9 @@ func run():
 	g.act("reaction_toggle",0)
 	await process_frame
 	assert(not g.buttons.any(func(b):return b[1]=="reaction_send"))
+	assert(g.buttons.filter(func(b):return b[1]=="reaction_noop").size()==6)
+	assert(g.buttons.any(func(b):return b[1]=="reaction_mute"))
+	assert(g.buttons.any(func(b):return b[1]=="reaction_close"))
 	g._send_reaction(3)
 	assert(g.reaction_history.size()==1)
 	g.reaction_history[0]=Time.get_ticks_msec()-3100
@@ -101,7 +112,7 @@ func run():
 	assert(g.buttons.filter(func(b):return b[1]=="reaction_send").size()==6)
 	g.act("reaction_close",0)
 	assert(not g.reaction_open)
-	print("PASS: reactions lane, shop layout, HQ taps, cooldown, rolling window, bots, spectator guard and uninterrupted timer")
+	print("PASS: radial reaction picker and compact cooldown, lane, shop, HQ taps, rolling window, bots and uninterrupted timer")
 	g.queue_free()
 	await process_frame
 	quit()

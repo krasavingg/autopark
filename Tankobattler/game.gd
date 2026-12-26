@@ -25,6 +25,7 @@ var buttons=[]
 var overlay=Node2D.new()
 var holiday=Winter.new()
 var holiday_layer=Node2D.new()
+var reaction_layer=Node2D.new()
 var next_holiday_check=0
 var modal=Node2D.new()
 var canvas
@@ -65,6 +66,8 @@ const REACTION_NAMES=["Привет!","Класс!","Удачи!","Ого!","С�
 const REACTION_ATLAS=preload("res://assets/reactions/commanders.webp")
 const MATCHUP_X=413.0
 const REACTION_LANE_SIZE=44.0
+const REACTION_ARC_RADIUS=158.0
+const REACTION_BUTTON_SIZE=66.0
 const SUPPLY_RIGHT=341.0
 
 var library_mode=false
@@ -195,7 +198,7 @@ func _ready():
 	net.reaction_received.connect(_reaction_received)
 	net.reaction_wait_received.connect(func(data):
 		reaction_server_until=Time.get_ticks_msec()+clampi(int(data.get("retryAfterMs",0)),0,REACTION_WINDOW_MS)
-		notice("Следующая реакция через %d с"%ceili(float(_player_reaction_wait(Time.get_ticks_msec()))/1000.0))
+		if _can_open_reactions(): reaction_open=true
 		redraw())
 	push.setup(net)
 	net.notifications_received.connect(func(data):
@@ -245,7 +248,7 @@ func _ready():
 	glow.fill_from=Vector2(.5,.5)
 	glow.fill_to=Vector2(1,.5)
 	frame_node.draw.connect(draw_preview)
-	for node in [music,fx,impact,overlay,holiday_layer,modal,frame_node,name_edit,chat]: add_child(node)
+	for node in [music,fx,impact,overlay,holiday_layer,reaction_layer,modal,frame_node,name_edit,chat]: add_child(node)
 	chat.setup(net,F)
 	name_edit.visible=false
 	name_edit.max_length=24
@@ -278,6 +281,7 @@ func _ready():
 	impact.stream=preload("res://assets/audio/impact.wav")
 	overlay.draw.connect(draw_motion)
 	holiday_layer.draw.connect(draw_holiday)
+	reaction_layer.draw.connect(_draw_reaction_menu_layer)
 	holiday_layer.visible=false
 	sync_holiday()
 	modal.draw.connect(draw_popup)
@@ -370,6 +374,7 @@ func redraw():
 	queue_redraw()
 	overlay.queue_redraw()
 	holiday_layer.queue_redraw()
+	reaction_layer.queue_redraw()
 	modal.queue_redraw()
 
 # Cosmetic event uses the client UTC clock with fixed Moscow boundaries.
@@ -1332,6 +1337,7 @@ func bar(x,y,w,value,col):
 func _draw():
 	canvas=self
 	buttons=[]
+	reaction_layer.queue_redraw()
 	draw_rect(Rect2(-position/scale,get_viewport_rect().size/scale),BG)
 	if mode=="menu":
 		draw_menu()
@@ -3930,7 +3936,7 @@ func _reaction_tick():
 		reaction_open=false
 		queue_redraw()
 	if room=="" or not profile.reactions_enabled:return
-	if reaction_open:
+	if _can_open_reactions():
 		var wait=ceili(float(_player_reaction_wait(now))/1000.0)
 		if wait!=reaction_wait_label:
 			reaction_wait_label=wait
@@ -3982,35 +3988,58 @@ func _draw_hq_reaction_menu():
 	if not _can_open_reactions(): return
 	var pos=hq_point(false)
 	var x=pos.x-184.0
+	var wait=ceili(float(_player_reaction_wait(Time.get_ticks_msec()))/1000.0)
+	var label="Реакции"
+	if not profile.reactions_enabled: label="Выкл."
+	elif wait>0: label="%d с"%wait
 	rect(x,pos.y-18,124,36,Color("141c20e8"),G if reaction_open else L,6)
-	_draw_reaction_art(0,Vector2(x+20,pos.y),36)
-	txt("Реакции" if profile.reactions_enabled else "Выкл.",x+38,pos.y,82,14,W,1,true)
+	_draw_reaction_art(0,Vector2(x+20,pos.y),36,.5 if wait>0 else 1.0)
+	txt(label,x+38,pos.y,82,14,G if wait>0 else W,1,true)
 	hot(x,pos.y-36,240,72,"reaction_toggle")
-	if reaction_open: _draw_reaction_picker(pos)
+	if reaction_open: _register_reaction_picker(pos)
 
-func _draw_reaction_picker(pos:Vector2):
-	var total=842.0
-	var x=pos.x-total*.5
-	var y=pos.y-79.0
-	var height=100.0
-	rect(x-5,y-5,total+10,height+10,Color("141c20fc"),G,10)
-	hot(x-5,y-5,total+10,height+10,"reaction_noop")
-	if online_active and not net.supports_reactions:
-		txt("Реакции недоступны: сервер не поддерживает их или связь потеряна.",x+10,y+height*.5,total-65,17,W,1,true)
-	elif not profile.reactions_enabled:
-		txt("Реакции отключены",x+10,y+height*.5,total-210,17,D,1,true)
-		btn(x+total-195,y+27,141,46,"Включить","reaction_mute",0,true,"",15)
-	elif _player_reaction_wait(Time.get_ticks_msec())>0:
-		var seconds=ceili(float(_player_reaction_wait(Time.get_ticks_msec()))/1000.0)
-		txt("Не более 2 реакций в минуту",x+12,y+30,total-190,18,W,1,true)
-		txt("Следующая реакция через %d с"%seconds,x+12,y+65,total-190,17,G,1,true)
-		btn(x+6*114,y+27,104,46,"Отключить","reaction_mute",0,false,"",14)
-	else:
-		var step=114.0
-		for idx in 6:
-			var xx=x+idx*step
-			rect(xx,y,step-4,height,Color("222c2d"),L,8)
-			_draw_reaction_art(idx,Vector2(xx+(step-4)*.5,y+height*.5),108)
-			hot(xx,y,step-4,height,"reaction_send",idx)
-		btn(x+6*step,y+27,104,46,"Отключить","reaction_mute",0,false,"",14)
-	btn(x+total-48,y+27,48,46,"×","reaction_close",0,false,"",23)
+# Six original art medallions on a shallow half-circle over the own HQ.
+# Each button has its own touch target; no blanket overlay over the field.
+func _reaction_arc_point(pos:Vector2,idx:int)->Vector2:
+	var angle=deg_to_rad(lerpf(-162.0,-18.0,idx/5.0))
+	return pos+Vector2(cos(angle),sin(angle))*REACTION_ARC_RADIUS
+
+func _reaction_picker_available()->bool:
+	return profile.reactions_enabled and (not online_active or net.supports_reactions) and _player_reaction_wait(Time.get_ticks_msec())==0
+
+func _register_reaction_picker(pos:Vector2):
+	var allowed=_reaction_picker_available()
+	var half=REACTION_BUTTON_SIZE*.5
+	for idx in 6:
+		var point=_reaction_arc_point(pos,idx)
+		hot(point.x-half,point.y-half,REACTION_BUTTON_SIZE,REACTION_BUTTON_SIZE,"reaction_send" if allowed else "reaction_noop",idx)
+	hot(pos.x-62,pos.y-68,124,36,"reaction_mute")
+	hot(pos.x+68,pos.y-68,36,36,"reaction_close")
+
+# Render the picker ABOVE combat units and snow, but BELOW actual modals.
+# Hitboxes are registered by the main draw pass, never by this layer.
+func _draw_reaction_menu_layer():
+	if not reaction_open or not _can_open_reactions(): return
+	canvas=reaction_layer
+	var pos=hq_point(false)
+	var allowed=_reaction_picker_available()
+	var wait=ceili(float(_player_reaction_wait(Time.get_ticks_msec()))/1000.0)
+	canvas.draw_arc(pos,REACTION_ARC_RADIUS,deg_to_rad(-162),deg_to_rad(-18),48,Color("101719e8"),8.0,true)
+	canvas.draw_arc(pos,REACTION_ARC_RADIUS,deg_to_rad(-162),deg_to_rad(-18),48,Color("a98b52aa"),1.5,true)
+	for idx in 6:
+		var point=_reaction_arc_point(pos,idx)
+		canvas.draw_circle(point,REACTION_BUTTON_SIZE*.5,Color("b6a47b") if allowed else Color("697171"),true,-1.0,true)
+		canvas.draw_circle(point,REACTION_BUTTON_SIZE*.5-2,Color("1e292af8"),true,-1.0,true)
+		_draw_reaction_art(idx,point,REACTION_BUTTON_SIZE-4,1.0 if allowed else .36)
+	var status=""
+	if online_active and not net.supports_reactions: status="Недоступно"
+	elif not profile.reactions_enabled: status="Выключены"
+	elif wait>0: status="%d с"%wait
+	if status!="":
+		rect(pos.x-65,pos.y-108,130,32,Color("141c20f5"),L,6)
+		txt(status,pos.x-63,pos.y-92,126,16,G if wait>0 else D,1,true)
+	rect(pos.x-62,pos.y-68,124,36,P,L,7)
+	txt("Отключить" if profile.reactions_enabled else "Включить",pos.x-60,pos.y-50,120,14,W,1,true)
+	rect(pos.x+68,pos.y-68,36,36,P,L,7)
+	txt("×",pos.x+68,pos.y-50,36,22,W,1,true)
+	canvas=self
