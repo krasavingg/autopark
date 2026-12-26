@@ -73,6 +73,16 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     assert.deepEqual(await c.wait('chat_wait'),{matchId:state.id});
     c.send({type:'reaction',matchId:state.id,reaction:4});
     for(const client of clients){const event=await client.wait('reaction');assert.equal(event.sender,users[0].profile.id);assert.equal(event.reaction,4);}
+    c.send({type:'reaction',matchId:state.id,reaction:3});
+    assert((await c.wait('reaction_wait')).retryAfterMs>0);
+    await pause(3100);
+    c.send({type:'reaction',matchId:state.id,reaction:3});
+    for(const client of clients){const event=await client.wait('reaction');assert.equal(event.reaction,3);}
+    c.send({type:'reaction',matchId:state.id,reaction:2});
+    const limited=await c.wait('reaction_wait');
+    assert(limited.retryAfterMs>50_000&&limited.retryAfterMs<=60_000);
+    clients[2].send({type:'reaction',matchId:state.id,reaction:0});
+    for(const client of clients){const event=await client.wait('reaction');assert.equal(event.sender,users[2].profile.id);assert.equal(event.reaction,0);}
     clients[1].send({type:'block',target:users[0].profile.id,block:true});
     assert.equal((await clients[1].wait('safety_result')).ok,true);
 

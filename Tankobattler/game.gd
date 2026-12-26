@@ -52,12 +52,20 @@ var release_deadline=0
 var reaction_open=false
 var reaction_room=""
 var reaction_marks={}
-var reaction_next=0
+var reaction_history:Array=[]
+var bot_reaction_history={}
+var reaction_server_until=0
+var reaction_wait_label=-1
+const REACTION_WINDOW_MS=60000
+const REACTION_GAP_MS=3000
 var bot_reaction_next=0
 var reaction_rng=RandomNumberGenerator.new()
 const REACTION_NAMES=["Привет!","Класс!","Удачи!","Ого!","Славный бой!","Ой!"]
 # One original transparent 3×2 image atlas, with wire IDs unchanged.
 const REACTION_ATLAS=preload("res://assets/reactions/commanders.webp")
+const MATCHUP_X=413.0
+const REACTION_LANE_SIZE=44.0
+const SUPPLY_RIGHT=341.0
 
 var library_mode=false
 const KNOWLEDGE_SECTIONS=["library","catalog","schools","economy","help"]
@@ -185,6 +193,10 @@ func _ready():
 		redraw())
 	net.account_result.connect(_release_account_result)
 	net.reaction_received.connect(_reaction_received)
+	net.reaction_wait_received.connect(func(data):
+		reaction_server_until=Time.get_ticks_msec()+clampi(int(data.get("retryAfterMs",0)),0,REACTION_WINDOW_MS)
+		notice("Следующая реакция через %d с"%ceili(float(_player_reaction_wait(Time.get_ticks_msec()))/1000.0))
+		redraw())
 	push.setup(net)
 	net.notifications_received.connect(func(data):
 		var fresh:Array=data.get("items",[])
@@ -1330,12 +1342,12 @@ func _draw():
 	var p=players[0]
 	if combat_layout():
 		draw_combat_screen(pair,p)
-		_draw_hq_reactions(pair)
+		_draw_hq_reaction_menu()
 		if course_active: draw_course_hint()
 		return
 	if wide_prep():
 		draw_wide_prep_screen(pair,p)
-		_draw_hq_reactions(pair)
+		_draw_hq_reaction_menu()
 		if course_active: draw_course_hint()
 		return
 	icon("insignia",14,15,32,G)
@@ -1603,7 +1615,7 @@ func draw_matchups(x,w):
 		txt(matchup_label(group),x+6,y+13,w-12,13,accent,1,true)
 		for j in group.seats.size():
 			var i=group.seats[j]
-			var cy=y+42+j*38
+			var cy=y+38+j*44
 			var hp=players[i].hp
 			var ghost=not online_active and actual and hp<=0 and mode in ["prep","battle"]
 			var tone=D if hp<=0 else (T if i==0 else (R if own else W))
@@ -1614,18 +1626,21 @@ func draw_matchups(x,w):
 			txt(leaderboard_nick(label,87,true,15),x+25,cy,87,15,tone,0,true)
 			txt(str(hp) if hp>0 else ("Тень" if ghost else "Вне"),x+w-43,cy,35,13,tone,2,true)
 			bar(x+25,cy+12,w-34,hp/50.,T if i==0 else R)
+			# The sticker has its own lane, aligned to the sender's row.
+			if reaction_marks.has(i) and mode in ["prep","battle","result"] and not tutorial and not course_active:
+				_draw_live_reaction(i,_reaction_lane_point(x,cy),REACTION_LANE_SIZE)
 			if wide_prep() and upgrade_time.size()>i and upgrade_time[i]>0 and hp>0:
 				var event=advances[i]
 				var caption="Ур. %d"%players[i].lv if event.level else ("★3" if event.three else "★2")
 				rect(x+w-56,cy-10,52,21,BG,G,3)
 				txt(caption,x+w-56,cy,52,13,G,1,true)
 		if actual:
-			canvas.draw_line(Vector2(x+13,y+54),Vector2(x+13,y+69),accent,1.3)
-			canvas.draw_circle(Vector2(x+13,y+61.5),3.0,accent)
+			canvas.draw_line(Vector2(x+13,y+49),Vector2(x+13,y+71),accent,1.3)
+			canvas.draw_circle(Vector2(x+13,y+60),3.0,accent)
 		if idx>=0: hot(x,y,w,103,"watch",idx)
 
 func draw_wide_sidebar():
-	var x=413.0
+	var x=MATCHUP_X
 	var w=155.0
 	draw_matchups(x,w)
 	var sy=72+names.size()*54
@@ -1643,7 +1658,7 @@ func draw_wide_sidebar():
 func draw_supply(p):
 	# A floating shop occupies the scouting area only. Own cells never move.
 	var x=left+14
-	var w=391-x
+	var w=SUPPLY_RIGHT-x
 	var y=66
 	var card_w=(w-219)/5.0
 	rect(x,y,w,240,Color("14181af9"),Color("67604d"),7)
@@ -3877,16 +3892,29 @@ func _set_reaction(seat:int,idx:int):
 	reaction_marks[seat]={"idx":idx,"until":Time.get_ticks_msec()+2500}
 	redraw()
 
+# Sliding window: at most two sends in any 60 seconds, and a short gap.
+# The same pure limiter is used by local players and offline bots.
+func _reaction_wait(history:Array,now:int)->int:
+	while not history.is_empty() and now-int(history.front())>=REACTION_WINDOW_MS:
+		history.pop_front()
+	var wait=0
+	if not history.is_empty(): wait=maxi(0,REACTION_GAP_MS+int(history.back())-now)
+	if history.size()>=2: wait=maxi(wait,REACTION_WINDOW_MS+int(history.front())-now)
+	return wait
+
+func _player_reaction_wait(now:int)->int:
+	return maxi(_reaction_wait(reaction_history,now),maxi(0,reaction_server_until-now) if online_active else 0)
+
 func _send_reaction(idx:int):
 	var now=Time.get_ticks_msec()
 	if not _can_open_reactions() or idx<0 or idx>=REACTION_NAMES.size() or not profile.reactions_enabled:return
-	if now<reaction_next:return
+	if _player_reaction_wait(now)>0:return
 	if online_active:
 		if not net.reaction(online_id,idx):
 			notice("Реакция не отправлена. Проверьте соединение и профиль.")
 			return
 	else: _set_reaction(0,idx)
-	reaction_next=now+3000
+	reaction_history.append(now)
 	reaction_open=false
 
 func _reaction_tick():
@@ -3895,12 +3923,18 @@ func _reaction_tick():
 	if room!=reaction_room:
 		reaction_room=room
 		reaction_marks.clear()
+		bot_reaction_history.clear()
 		reaction_open=false
 		bot_reaction_next=now+12000
 	if reaction_open and not _can_open_reactions():
 		reaction_open=false
 		queue_redraw()
 	if room=="" or not profile.reactions_enabled:return
+	if reaction_open:
+		var wait=ceili(float(_player_reaction_wait(now))/1000.0)
+		if wait!=reaction_wait_label:
+			reaction_wait_label=wait
+			queue_redraw()
 	var changed=false
 	for seat in reaction_marks.keys():
 		if now>=reaction_marks[seat].until:
@@ -3910,9 +3944,13 @@ func _reaction_tick():
 		bot_reaction_next=now+reaction_rng.randi_range(12000,27000)
 		var candidates=[]
 		for seat in range(1,players.size()):
-			if players[seat].hp>0: candidates.append(seat)
+			if players[seat].hp>0:
+				if not bot_reaction_history.has(seat): bot_reaction_history[seat]=[]
+				if _reaction_wait(bot_reaction_history[seat],now)==0: candidates.append(seat)
 		if not candidates.is_empty() and reaction_rng.randf()<0.5:
-			_set_reaction(candidates[reaction_rng.randi_range(0,candidates.size()-1)],reaction_rng.randi_range(0,5))
+			var seat=candidates[reaction_rng.randi_range(0,candidates.size()-1)]
+			bot_reaction_history[seat].append(now)
+			_set_reaction(seat,reaction_rng.randi_range(0,5))
 	if changed or not reaction_marks.is_empty(): queue_redraw()
 
 # Draw exactly one cell, keeping the transparent gutter and aspect ratio.
@@ -3927,48 +3965,26 @@ func _draw_live_reaction(seat:int,center:Vector2,size:float):
 	var mark=reaction_marks[seat]
 	var remaining=float(mark.until-Time.get_ticks_msec())
 	var t=clampf((2500.0-remaining)/260.0,0.0,1.0)
-	var bounce=1.0+sin(t*PI)*.18
-	var scale_factor=lerpf(.65,1.0,t)*bounce
-	_draw_reaction_art(int(mark.idx),center+Vector2(0,8*(1-t)),size*scale_factor,clampf(remaining/230.0,0.0,1.0))
+	var scale_factor=lerpf(.65,1.0,t*t*(3.0-2.0*t))
+	_draw_reaction_art(int(mark.idx),center+Vector2(0,3*(1-t)),size*scale_factor,clampf(remaining/230.0,0.0,1.0))
+
+func _reaction_lane_point(sidebar_x:float,row_y:float)->Vector2:
+	return Vector2(sidebar_x-27.0,row_y+3.0)
 
 # Only the player's own visible HQ opens the picker. It is not a modal:
 # the preparation countdown and the combat replay continue normally.
 func _can_open_reactions()->bool:
 	return mode in ["prep","battle","result"] and not tutorial and not course_active and panel=="" and not players.is_empty() and not pairs.is_empty() and view==0 and pairs[view][0]==0
 
-# The commander's emoji is anchored beside their HQ, never over the scoreboard.
-func _draw_hq_reactions(pair):
-	if mode not in ["prep","battle","result"] or tutorial or course_active: return
-	var pos=hq_point(false)
-	var visible_seats=[pair[0]]
-	if pair[1]!=pair[0] and not supply_visible():
-		visible_seats.append(pair[1])
-		if reaction_marks.has(pair[1]):
-			_draw_live_reaction(pair[1],hq_point(true)+Vector2(-120,6),100)
-	if reaction_marks.has(pair[0]):
-		_draw_live_reaction(pair[0],pos+Vector2(-120,0),110)
-	# If another battlefield or the shop hides a sender's HQ, reserve a set
-	# of independent positions in the empty lower ground margins instead.
-	# Nothing is drawn over names, HP bars, standings, shop or reserve.
-	var flanks=[left+70.0,left+195.0,347.0]
-	var hidden=[]
-	for seat in range(players.size()):
-		if not seat in visible_seats: hidden.append(seat)
-	for j in mini(hidden.size(),flanks.size()):
-		var seat=hidden[j]
-		if not reaction_marks.has(seat): continue
-		var point=Vector2(flanks[j],pos.y-8)
-		_draw_live_reaction(seat,point,76)
-		var label=names[seat].trim_suffix(" · Бот")
-		rect(point.x-53,point.y+25,106,20,Color("141c20e8"),Z,4)
-		txt(label,point.x-51,point.y+35,102,13,W,1,true)
+# Only the launcher stays at the HQ. All received emojis appear beside
+# the corresponding player in the same list, including other battlefields.
+func _draw_hq_reaction_menu():
 	if not _can_open_reactions(): return
-	# The entire bunker and the adjacent launcher are touch targets.
+	var pos=hq_point(false)
 	var x=pos.x-184.0
-	if not reaction_marks.has(0):
-		rect(x,pos.y-18,124,36,Color("141c20e8"),G if reaction_open else L,6)
-		_draw_reaction_art(0,Vector2(x+20,pos.y),36)
-		txt("Реакции" if profile.reactions_enabled else "Выкл.",x+38,pos.y,82,14,W,1,true)
+	rect(x,pos.y-18,124,36,Color("141c20e8"),G if reaction_open else L,6)
+	_draw_reaction_art(0,Vector2(x+20,pos.y),36)
+	txt("Реакции" if profile.reactions_enabled else "Выкл.",x+38,pos.y,82,14,W,1,true)
 	hot(x,pos.y-36,240,72,"reaction_toggle")
 	if reaction_open: _draw_reaction_picker(pos)
 
@@ -3984,6 +4000,11 @@ func _draw_reaction_picker(pos:Vector2):
 	elif not profile.reactions_enabled:
 		txt("Реакции отключены",x+10,y+height*.5,total-210,17,D,1,true)
 		btn(x+total-195,y+27,141,46,"Включить","reaction_mute",0,true,"",15)
+	elif _player_reaction_wait(Time.get_ticks_msec())>0:
+		var seconds=ceili(float(_player_reaction_wait(Time.get_ticks_msec()))/1000.0)
+		txt("Не более 2 реакций в минуту",x+12,y+30,total-190,18,W,1,true)
+		txt("Следующая реакция через %d с"%seconds,x+12,y+65,total-190,17,G,1,true)
+		btn(x+6*114,y+27,104,46,"Отключить","reaction_mute",0,false,"",14)
 	else:
 		var step=114.0
 		for idx in 6:

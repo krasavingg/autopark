@@ -34,6 +34,13 @@ func run():
 	g.redraw()
 	await process_frame
 	assert(g.supply_visible())
+	var lane=g._reaction_lane_point(g.MATCHUP_X,103.0)
+	var half=g.REACTION_LANE_SIZE*.5
+	assert(g.SUPPLY_RIGHT<lane.x-half and lane.x+half<g.MATCHUP_X)
+	assert(g.buttons.filter(func(b):return b[1] in ["buy","roll","xp","freeze","store_close"]).all(func(b):return b[0].end.x<=g.SUPPLY_RIGHT))
+	var history=[0,3000]
+	assert(g._reaction_wait(history,6000)==54000)
+	assert(g._reaction_wait(history,60000)==0 and history==[3000])
 	var point=g.hq_point(false)
 	assert(g.buttons.any(func(b):return b[1]=="reaction_toggle" and b[0].has_point(point)))
 	tap(g,point)
@@ -49,6 +56,19 @@ func run():
 	var choice=g.buttons.filter(func(b):return b[1]=="reaction_send" and b[2]==2)[0]
 	tap(g,choice[0].get_center())
 	assert(not g.reaction_open and g.reaction_marks.has(0) and g.reaction_marks[0].idx==2)
+	# A second click cannot bypass the 3s cooldown, and a third cannot
+	# bypass the 60s sliding window.
+	g.act("reaction_toggle",0)
+	await process_frame
+	assert(not g.buttons.any(func(b):return b[1]=="reaction_send"))
+	g._send_reaction(3)
+	assert(g.reaction_history.size()==1)
+	g.reaction_history[0]=Time.get_ticks_msec()-3100
+	g._send_reaction(3)
+	assert(g.reaction_history.size()==2)
+	g._send_reaction(4)
+	assert(g.reaction_history.size()==2 and g.reaction_marks[0].idx==3)
+	g.reaction_open=false
 	g.tick(0.1)
 	assert(g.clock<before)
 	for i in 50:
@@ -74,13 +94,14 @@ func run():
 	g.redraw()
 	await process_frame
 	assert(g.mode=="battle")
+	g.reaction_history.clear()
 	tap(g,g.hq_point(false))
 	assert(g.reaction_open and not g.paused())
 	await process_frame
 	assert(g.buttons.filter(func(b):return b[1]=="reaction_send").size()==6)
 	g.act("reaction_close",0)
 	assert(not g.reaction_open)
-	print("PASS: release UI, HQ tap with shop open/closed and during combat, spectator guard, player/bot reactions and uninterrupted timer")
+	print("PASS: reactions lane, shop layout, HQ taps, cooldown, rolling window, bots, spectator guard and uninterrupted timer")
 	g.queue_free()
 	await process_frame
 	quit()

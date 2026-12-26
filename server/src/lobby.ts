@@ -13,13 +13,16 @@ import {Activity,activityModes,eventKinds,EventKind} from './analytics';
 import {randomUUID} from 'node:crypto';
 import {TERMS_VERSION,requiresTerms,uuid,SafetyState} from './safety';
 import {performance} from 'node:perf_hooks';
+import {ReactionLimiter} from './reaction-limiter';
 interface Party{leader:string;members:string[]}
 interface Invite{from:string;until:number}
-interface Peer{recoveryAt?:number;safety?:SafetyState;reportAt?:number;reactionAt?:number;careerBusy?:boolean;careerAt?:number;telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Peer{recoveryAt?:number;safety?:SafetyState;reportAt?:number;careerBusy?:boolean;careerAt?:number;telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{reactionAt?:number;chatEvidence?:Map<string,{sender:string;text:string;recipients:string[]}>;chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
   private log=new Logger('Lobby');
+  private reactionLimiter=new ReactionLimiter();
+  private reactionPruneAt=0;
   private queue=new Queue();
   private parties=new Map<string,Party>();
   private invites=new Map<string,Invite>();
@@ -247,10 +250,13 @@ export class Lobby {
         this.send(peer,'safety_result',{ok,action:'report'});return;
       }
       case 'reaction':{
-        if(!entry||entry.match.id!==msg.matchId||entry.match.phase==='end'||!Number.isInteger(msg.reaction)||Number(msg.reaction)<0||Number(msg.reaction)>5||Date.now()-(peer.reactionAt??0)<3000)return;
+        if(!entry||entry.match.id!==msg.matchId||entry.match.phase==='end'||!Number.isInteger(msg.reaction)||Number(msg.reaction)<0||Number(msg.reaction)>5 )return;
         if((await this.store.safety(id)).muted)return;
         const seat=entry.match.players.findIndex(p=>p.id===id&&!p.bot);if(seat<0)return;
-        peer.reactionAt=Date.now();await this.sendReaction(entry,id,Number(msg.reaction));return;
+        if(this.peers.get(id)!==peer||this.entry(id)!==entry||this.entry(id)?.match.phase==='end')return;
+        const wait=this.reactionLimiter.take(id,Date.now());
+        if(wait){this.send(peer,'reaction_wait',{matchId:entry.match.id,retryAfterMs:wait});return;}
+        await this.sendReaction(entry,id,Number(msg.reaction));return;
       }
 
       case 'career_get':{
@@ -517,6 +523,7 @@ export class Lobby {
     }).catch(e=>{entry.retryAt=Date.now()+5000;this.log.error('Match persistence retry',e instanceof Error?e.stack:undefined);}).finally(()=>entry.saving=false);
   }
   private tick(now:number){
+    if(now>=this.reactionPruneAt){this.reactionPruneAt=now+60_000;this.reactionLimiter.prune(now);}
     if(!this.sampleBusy&&now>=this.sampleAt){
       this.sampleAt=now+60000;this.sampleBusy=true;
       const count=[...this.peers].filter(([id,p])=>p.ws.readyState===WebSocket.OPEN&&this.status(id,p)!=='background').length;
@@ -543,7 +550,10 @@ export class Lobby {
       if(m.phase!=='end'&&now>=(entry.reactionAt??0)){
         entry.reactionAt=now+12000+Math.random()*18000;
         const bots=m.players.filter(p=>p.bot&&p.hp>0);
-        if(bots.length&&Math.random()<0.45)void this.sendReaction(entry,bots[Math.floor(Math.random()*bots.length)].id,Math.floor(Math.random()*6)).catch(()=>{});
+        if(bots.length&&Math.random()<0.45){
+          const bot=bots[Math.floor(Math.random()*bots.length)];
+          if(!this.reactionLimiter.take(m.id+':'+bot.id,now))void this.sendReaction(entry,bot.id,Math.floor(Math.random()*6)).catch(()=>{});
+        }
       }
       if(m.phase==='end'){
         this.finish(entry,now);

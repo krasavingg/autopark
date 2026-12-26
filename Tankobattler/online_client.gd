@@ -6,6 +6,7 @@ signal safety_result(data:Dictionary)
 signal recovery_received(code:String)
 signal account_result(kind:String,ok:bool,data:Dictionary)
 signal reaction_received(data:Dictionary)
+signal reaction_wait_received(data:Dictionary)
 var supports_safety=false
 var supports_reactions=false
 var safety:Dictionary={}
@@ -261,6 +262,9 @@ func _handle(message: Dictionary) -> void:
 		"reaction":
 			if data is Dictionary and data.get("matchId")==match_state.get("id",""):
 				reaction_received.emit(data)
+		"reaction_wait":
+			if data is Dictionary and data.get("matchId")==match_state.get("id",""):
+				reaction_wait_received.emit(data)
 		"career":
 			if data is Dictionary: career_received.emit(data)
 		"activity_event_ack":
