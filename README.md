@@ -1,10 +1,14 @@
 # Танкобатлер — текущая разработка Native
 
-**Нативный Godot 0.6.2 и серверный multiplayer alpha 0.2.15 (26.12.2026).**
+**Нативный Godot 0.6.3 и серверный multiplayer alpha 0.2.16 (26.12.2026).**
 
 - [Tankobattler/project.godot](Tankobattler/project.godot) — текущий нативный клиент Godot 4.8 (Android).
 - [START.txt](START.txt) — запуск нативной игры и сборка APK.
 - [server/README.md](server/README.md) — сервер, развёртывание на VPS, API, протокол WebSocket и тестирование.
+
+### Native 0.6.3 / Server 0.2.16 · 26 декабря 2026
+
+В `/admin/updates` можно менять HTTPS-ссылки, версии и минимальные коды отдельно для RuStore и Google Play. После «Позже» предложение можно открыть из меню. Для редактируемых ссылок один раз обновите клиент до 0.6.3 или выше. См. [порядок выпуска](RELEASE.md#управляемые-обновления-android).
 
 ### Native 0.6.2 / Server 0.2.15 · 26 декабря 2026
 

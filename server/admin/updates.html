@@ -1,8 +1,56 @@
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Обновления · Танкобатлер</title><link rel="stylesheet" href="/admin/style.css"><script defer src="/admin/updates.js"></script></head><body><main>
-<header><div><h1>Обновления игры</h1><p>Публикации отдельно для каждого магазина</p></div><div class="toolbar"><a href="/admin">Мониторинг</a><button type="button" id="reload">Обновить</button></div></header>
-<p id="status" role="status">Загрузка…</p>
-<p class="hint">Указывайте только уже опубликованный versionCode. 0 — отключено. Минимальный код 0 разрешает любую версию; обязательное обновление запрещает только новый рейтинговый подбор. Матчи и офлайн не прерываются.</p>
-<div id="channels" class="split"></div>
-<button type="button" id="save" disabled>Сохранить настройки</button>
-<p class="hint" id="push-info"></p>
-</main></body></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Обновления · Танкобатлер</title>
+  <link rel="stylesheet" href="/admin/style.css">
+  <script defer src="/admin/updates.js"></script>
+</head>
+<body class="updates">
+<main>
+  <header>
+    <div>
+      <a href="/admin">← Мониторинг</a>
+      <h1>Обновления игры</h1>
+      <p>Укажите сборки, которые игроки уже могут скачать.</p>
+    </div>
+    <button type="button" class="outline" id="reload">Обновить данные</button>
+  </header>
+  <form id="releases">
+    <div id="channels"></div>
+    <div class="release-actions">
+      <div>
+        <div id="status" role="status">Загрузка настроек…</div>
+        <div class="hint" id="push-info"></div>
+      </div>
+      <button type="submit" id="save" disabled>Сохранить настройки</button>
+    </div>
+  </form>
+  <aside class="release-help">
+    <h2>Когда игрок увидит обновление</h2>
+    <p>Игра сравнивает коды сборок (versionCode). Если код игрока ниже опубликованного, в меню появится предложение обновиться. Опубликованный код 0 отключает предложения.</p>
+    <p>Минимальный код 0 оставляет обновление добровольным. Ниже заданного минимума закрывается только новый рейтинговый подбор. Текущий матч и офлайн остаются доступны.</p>
+    <p>Сохраняйте настройки после публикации. Push отправляется отдельно, только устаревшим установкам выбранного канала с разрешёнными системными уведомлениями.</p>
+  </aside>
+</main>
+<template id="release-card">
+  <article>
+    <div class="section-title"><h2></h2><span class="pill"></span></div>
+    <div class="release-pair">
+      <label>Опубликованный код<input name="latest" type="number" min="0" max="2100000000" step="1" required></label>
+      <label>Минимальный код<input name="minimum" type="number" min="0" max="2100000000" step="1" required></label>
+    </div>
+    <label>Версия для игрока<input name="version" type="text" maxlength="32" placeholder="Например, 0.6.3"></label>
+    <label>Ссылка на обновление<input name="url" type="url" maxlength="1024" required autocomplete="off" spellcheck="false" placeholder="https://"></label>
+    <div class="release-links">
+      <a target="_blank" rel="noopener noreferrer">Проверить ссылку ↗</a>
+      <button class="reset" type="button">Вернуть стандартную</button>
+    </div>
+    <label>Что нового<textarea name="notes" rows="3" maxlength="500" placeholder="Коротко опишите изменения"></textarea></label>
+    <div class="audience"></div>
+    <button class="outline announce" type="button" disabled>Отправить push</button>
+  </article>
+</template>
+</body>
+</html>

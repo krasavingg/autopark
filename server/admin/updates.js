@@ -1,26 +1,140 @@
 'use strict';
-const status=document.getElementById('status'),container=document.getElementById('channels'),save=document.getElementById('save');
-const names={rustore:'RuStore',google_play:'Google Play'},fields={};let current=null;
-function element(tag,text){const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;}
-async function api(path,body){const options=body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-Update-Action':'1'},body:JSON.stringify(body)};const response=await fetch('/admin/api/updates'+path,options);if(!response.ok)throw Error('Ошибка '+response.status);return response.json();}
-function render(data){
-  current=data;container.replaceChildren();save.disabled=false;
-  for(const [key,name] of Object.entries(names)){
-    const article=element('article');article.append(element('h2',name));
-    const a=element('a','Открыть страницу магазина');a.href=data.links[key];a.target='_blank';a.rel='noopener noreferrer';article.append(a);
-    const row=data.channels[key];fields[key]={};
-    for(const [field,title,type] of [['latest','Последний опубликованный versionCode','number'],['minimum','Минимальный versionCode','number'],['version','Версия для игрока (например 0.6.3)','text'],['notes','Описание изменений','textarea']]){
-      const group=element('p'),label=element('label',title),input=element(type==='textarea'?'textarea':'input');input.id=key+'-'+field;label.htmlFor=input.id;
-      if(type!=='textarea')input.type=type;if(type==='number'){input.min='0';input.max='2100000000';input.step='1';}else input.maxLength=field==='notes'?500:32;
-      input.value=row[field];fields[key][field]=input;group.append(label,element('br'),input);article.append(group);
-    }
-    const push=element('button','Отправить push об обновлении');push.type='button';push.disabled=!data.pushReady||!row.latest;
-    push.addEventListener('click',async()=>{if(!confirm('Отправить уведомление об опубликованной версии '+row.version+' в '+name+'? Только известные устаревшие установки с разрешёнными системными уведомлениями.'))return;push.disabled=true;try{const result=await api('/announce',{channel:key,code:row.latest});status.textContent='Уведомления поставлены в очередь: '+result.queued;}catch(e){status.textContent=e.message;}finally{push.disabled=false;}});
-    article.append(push);container.append(article);
-  }
-  document.getElementById('push-info').textContent=data.pushReady?'FCM включён. Повторная рассылка этой же версии не дублирует уведомления.':'FCM не настроен: доступны уведомления внутри игры.';
+const form=document.querySelector('#releases');
+const statusLine=document.querySelector('#status');
+const channels=document.querySelector('#channels');
+const save=document.querySelector('#save');
+const reloadButton=document.querySelector('#reload');
+const names={rustore:'RuStore',google_play:'Google Play'};
+const cards=new Map();
+let busy=false;
+
+function message(text,error=false){
+  statusLine.textContent=text;
+  statusLine.classList.toggle('error',error);
 }
-async function load(){save.disabled=true;try{render(await api(''));status.textContent='Настройки загружены';}catch(e){status.textContent=e.message;}}
-save.addEventListener('click',async()=>{const result={};for(const key of Object.keys(names)){const f=fields[key];if(!f.latest.checkValidity()||!f.minimum.checkValidity()||f.latest.value===''||f.minimum.value===''||Number(f.minimum.value)>Number(f.latest.value)||(Number(f.latest.value)>0&&!f.version.value.trim())){status.textContent='Проверьте код и название версии';return;}result[key]={latest:Number(f.latest.value),minimum:Number(f.minimum.value),version:f.version.value,notes:f.notes.value};}
-  if(!confirm('Подтвердите, что указанные версии уже доступны в соответствующих магазинах.'))return;save.disabled=true;try{render(await api('',result));status.textContent='Настройки сохранены';}catch(e){status.textContent=e.message;save.disabled=false;}});
-document.getElementById('reload').addEventListener('click',load);load();
+
+async function api(path='',body){
+  const options={cache:'no-store'};
+  if(body!==undefined){
+    options.method='POST';
+    options.headers={'Content-Type':'application/json','X-Update-Action':'1'};
+    options.body=JSON.stringify(body);
+  }
+  const res=await fetch('/admin/api/updates'+path,options);
+  if(!res.ok)throw Error(res.status===400?'Проверьте данные и адреса источников.':'Ошибка сервера '+res.status);
+  return res.json();
+}
+
+function destination(value){
+  if(value.length>1024||!/^[\x21-\x7e]+$/.test(value)||value.includes('\\'))return null;
+  const host=/^https:\/\/([a-z0-9.-]+)(?:[/?#]|$)/i.exec(value)?.[1];
+  if(!value.startsWith('https://')||!host||!/\.[a-z]{2,63}$/i.test(host)||host.length>253)return null;
+  if(host.split('.').some(label=>!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label)))return null;
+  try{
+    const parsed=new URL(value);
+    return parsed.hostname===host.toLowerCase()&&parsed.href.length<=1024?parsed.href:null;
+  }catch{return null;}
+}
+
+function read(f){
+  return {latest:f.latest.valueAsNumber,minimum:f.minimum.valueAsNumber,
+    version:f.version.value.trim(),url:f.url.value.trim(),notes:f.notes.value.trim()};
+}
+
+function changed(){
+  return [...cards.values()].some(({fields,saved})=>JSON.stringify(read(fields))!==saved);
+}
+
+function sync(){
+  const dirty=changed();
+  save.disabled=busy||!dirty;
+  reloadButton.disabled=busy;
+  for(const {card,fields:f,initial,canPush} of cards.values()){
+    const row=read(f);
+    const link=destination(row.url);
+    const preview=card.querySelector('a');
+    if(link)preview.href=link;
+    else preview.removeAttribute('href');
+    f.url.setCustomValidity(link?'':'Укажите HTTPS-ссылку с доменным именем без логина, пароля и порта.');
+    f.minimum.setCustomValidity(row.minimum>row.latest?'Минимум не может быть выше опубликованного кода.':'');
+    f.version.setCustomValidity(row.latest>0&&!row.version?'Укажите версию для игрока.':'');
+    const valid=Object.values(f).every(input=>input.validity.valid);
+    const pill=card.querySelector('.pill');
+    pill.className='pill';
+    pill.textContent=!valid?'Проверьте поля':!row.latest?'Отключено':row.minimum?'Есть минимум':'Добровольно';
+    if(valid&&row.latest)pill.classList.add(row.minimum?'required':'live');
+    const info=card.querySelector('.audience');
+    info.textContent=!valid?'Исправьте данные для публикации.':!row.latest?'Игроки не получат предложение обновиться.':
+      'Предложение для сборок ниже '+row.latest+'. '+(row.minimum?'Рейтинг закрыт для сборок ниже '+row.minimum+'.':'Рейтинг доступен всем версиям.');
+    card.querySelector('.reset').disabled=busy||initial===row.url;
+    card.querySelector('.announce').disabled=busy||dirty||!canPush;
+    for(const input of Object.values(f))input.readOnly=busy;
+  }
+}
+
+function render(data){
+  cards.clear();
+  channels.replaceChildren();
+  for(const [key,name] of Object.entries(names)){
+    const card=document.querySelector('#release-card').content.firstElementChild.cloneNode(true);
+    card.querySelector('h2').textContent=name;
+    const row=data.channels[key];
+    const initial=data.defaults[key];
+    const fields={};
+    for(const input of card.querySelectorAll('[name]')){
+      input.id=key+'-'+input.name;
+      input.value=input.name==='url'?data.links[key]:row[input.name];
+      fields[input.name]=input;
+    }
+    card.querySelector('.reset').onclick=()=>{
+      fields.url.value=initial;
+      fields.url.dispatchEvent(new Event('input',{bubbles:true}));
+    };
+    const push=card.querySelector('.announce');
+    push.textContent=row.latest?'Отправить push · '+name+' · '+row.latest:'Отправить push · '+name;
+    push.onclick=()=>{
+      if(busy||changed()||!confirm('Отправить push об обновлении '+row.version+' для '+name+'?'))return;
+      execute(async()=>{
+        const result=await api('/announce',{channel:key,code:row.latest});
+        message('Уведомлений в очереди — '+result.queued);
+      });
+    };
+    cards.set(key,{card,fields,initial,canPush:data.pushReady&&row.latest>0,saved:JSON.stringify(read(fields))});
+    channels.append(card);
+  }
+  document.querySelector('#push-info').textContent=data.pushReady?
+    'FCM включён. Повторная рассылка одной сборки не дублируется.':
+    'FCM отключён. Предложения в игре работают без push.';
+}
+
+async function execute(action){
+  if(busy)return;
+  busy=true;
+  sync();
+  try{await action();}
+  catch(error){message(error.message,true);}
+  finally{busy=false;sync();}
+}
+
+form.oninput=()=>{
+  sync();
+  message(changed()?'Есть несохранённые изменения':'Настройки загружены');
+};
+form.onsubmit=event=>{
+  event.preventDefault();
+  if(busy||!changed()||!form.reportValidity())return;
+  const body=Object.fromEntries([...cards].map(([key,{fields}])=>[key,read(fields)]));
+  if(!confirm('Сохранить настройки для обоих каналов? Проверьте доступность указанных сборок. Push не будет отправлен.'))return;
+  execute(async()=>{
+    render(await api('',body));
+    message('Настройки сохранены');
+  });
+};
+reloadButton.onclick=()=>{
+  if(changed()&&!confirm('Загрузить настройки с сервера и сбросить несохранённые изменения?'))return;
+  execute(async()=>{
+    render(await api());
+    message('Настройки загружены');
+  });
+};
+reloadButton.click();

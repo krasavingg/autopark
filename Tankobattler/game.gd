@@ -930,9 +930,10 @@ func act(key,k):
 		"update_later":
 			close()
 		"update_open":
-			if updates.LINKS.has(str(k)):
-				if OS.shell_open(updates.LINKS[str(k)])==OK: close()
-				else: notice("Не удалось открыть магазин")
+			var url=updates.link_for(str(k))
+			if not url.is_empty() and updates.offers().any(func(item):return item.channel==k):
+				if OS.shell_open(url)==OK: close()
+				else: notice("Не удалось открыть ссылку")
 		"update_show":
 			updates.check(net.api_url,true)
 			panel="app_update"
@@ -1939,7 +1940,10 @@ func draw_menu():
 	txt(leaderboard_nick(profile.me.name,221,true),px+77,66,221,21,W,0,true)
 	txt("›",px+306,54,30,30,G,1,true)
 	hot(px,20,344,72,"panel","account")
-	txt("NATIVE  "+_installed_version(),left+346,h-46,width-370,15,W,2,true)
+	if updates.enabled and not updates.offers().is_empty():
+		btn(-224,h-70,200,48,"Обновить игру","update_show",0,true,"",17)
+	else:
+		txt("NATIVE  "+_installed_version(),left+346,h-46,width-370,15,W,2,true)
 	top_controls(false)
 	var bx=320
 	rect(bx,2,63,50,Color("3b3020") if inbox_unread else Color("212729"),G if inbox_unread else L,12)
@@ -4115,6 +4119,7 @@ func draw_app_update():
 		rect(xx,y+165,width,174,BG,L,7)
 		txt(updates.NAMES[item.channel]+" · "+item.version,xx+14,y+187,width-28,19,W,0,true)
 		var notes=str(item.notes).replace("\n"," ").left(120 if count==2 else 230)
-		if not notes.is_empty(): lines(notes,xx+14,y+210,width-28,15)
-		btn(xx+8,y+286,width-16,46,"Открыть "+updates.NAMES[item.channel],"update_open",item.channel,true,"",16)
+		if not notes.is_empty():
+			canvas.draw_multiline_string(F,Vector2(xx+14,y+216),notes,HORIZONTAL_ALIGNMENT_LEFT,width-28,15,3,D)
+		btn(xx+8,y+286,width-16,46,"Открыть "+updates.destination(item.channel),"update_open",item.channel,true,"",16)
 	btn(x+32,y+360,856,54,"Позже · играть офлайн" if updates.required() else "Позже","update_later",0,false,"",18)

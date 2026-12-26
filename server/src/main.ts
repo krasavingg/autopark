@@ -9,7 +9,7 @@ import {startPush} from './push';
 import {privacy,terms,deletePage,page} from './legal';
 import {TERMS_VERSION,requiresTerms,validRecovery} from './safety';
 import {C,RULES_VERSION} from './game/catalog';
-import {STORE_URLS} from './updates';
+import {releaseInfo} from './updates';
 
 @Controller()
 class Api{
@@ -48,7 +48,7 @@ class Api{
     const result=await this.lobby.accountOperation(p.id,()=>this.store.deleteAccount(p.id),true);
     if(!result)throw new HttpException('ACCOUNT_BUSY',409);return {deleted:true};
   }
-  @Get('updates')updates(@Res({passthrough:true})res:any){res.setHeader('Cache-Control','no-store');return {channels:this.lobby.updatePolicy(),links:STORE_URLS};}
+  @Get('updates')updates(@Res({passthrough:true})res:any){res.setHeader('Cache-Control','no-store');return releaseInfo(this.lobby.updatePolicy());}
   @Get('health')health(){return {ok:true,rulesVersion:RULES_VERSION};}
   @Get('catalog')catalog(){return {version:RULES_VERSION,...C};}
   @Post('auth/guest')
@@ -97,7 +97,7 @@ async function bootstrap(){
   const stopPush=await startPush(store);
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.15').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.16').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());

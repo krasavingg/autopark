@@ -5,7 +5,7 @@ import {resolve} from 'node:path';
 import {STORE,Store} from './store';
 import {Lobby} from './lobby';
 import {monitorEventLoopDelay} from 'node:perf_hooks';
-import {parseUpdatePolicy,STORE_URLS} from './updates';
+import {CHANNELS,parseUpdatePolicy,releaseInfo,STORE_URLS} from './updates';
 import {pushReady} from './push';
 type Response={setHeader(name:string,value:string):void;type(t:string):Response;send(body:string):void;};
 const digest=(s:string)=>createHash('sha256').update(s).digest();
@@ -77,13 +77,19 @@ export class Admin {
   }
   @Get('api/updates')
   updates(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response){
-    this.check(h,req.ip??'',res);return {channels:this.lobby.updatePolicy(),links:STORE_URLS,pushReady:pushReady()};
+    this.check(h,req.ip??'',res);return {...releaseInfo(this.lobby.updatePolicy()),defaults:STORE_URLS,pushReady:pushReady()};
   }
   @Post('api/updates')
   async saveUpdates(@Headers('authorization')h:string|undefined,@Headers('x-update-action')explicit:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Body()body:unknown){
     this.check(h,req.ip??'',res);const policy=parseUpdatePolicy(body);
     if(explicit!=='1'||!policy)throw new HttpException('Invalid update policy',400);
-    await this.lobby.setUpdatePolicy(policy);return {channels:policy,links:STORE_URLS,pushReady:pushReady()};
+    // A tab with the old interface must not reset previously saved links.
+    for(const key of CHANNELS){
+      const old=this.lobby.updatePolicy()[key].url;
+      if(old&&!Object.hasOwn((body as Record<string,object>)[key],'url'))policy[key].url=old;
+    }
+    await this.lobby.setUpdatePolicy(policy);
+    return {...releaseInfo(policy),defaults:STORE_URLS,pushReady:pushReady()};
   }
   @Post('api/updates/announce')
   async announce(@Headers('authorization')h:string|undefined,@Headers('x-update-action')explicit:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Body()body:any){

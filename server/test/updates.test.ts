@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MemoryStore} from '../src/store';
-import {clientRelease,emptyUpdatePolicy,parseUpdatePolicy,updateRequired} from '../src/updates';
+import {clientRelease,emptyUpdatePolicy,parseUpdatePolicy,updateRequired,STORE_URLS,updateUrl} from '../src/updates';
 import {dispatchPush} from '../src/push';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -21,6 +21,13 @@ test('separate store policies, validation, unknown legacy fallback',()=>{
   assert(!updateRequired(policy,clientRelease(null,29)));
   assert.deepEqual(parseUpdatePolicy(policy),policy);
   assert.equal(parseUpdatePolicy({...policy,rustore:{...policy.rustore,minimum:31}}),null);
+});
+test('release destinations accept HTTPS pages and reject ambiguous or non-web targets',()=>{
+  for(const bad of ['http://example.org','javascript:alert(1)','file:///app','https://login@host.com',
+    'https://a.b:8080/','https://localhost','https://127.0.0.1/','https://bad.example\\@other.org','https://foo.aa/\n','https://x.com/'+'a'.repeat(1024)]){
+    assert.equal(updateUrl(bad),null,bad);
+  }
+  assert.equal(updateUrl('https://Updates.example.org/release?a=b#c'),'https://updates.example.org/release?a=b#c');
 });
 test('release announcement only queues matching outdated opted-in installs once',async()=>{
   const s=new MemoryStore(),a=(await s.guest('Commander One')).profile,b=(await s.guest('Commander Two')).profile;
@@ -46,6 +53,19 @@ test('public update policy, protected admin save and actual ranked gate', {timeo
     assert.equal((await fetch(base+'/admin/api/updates',{method:'POST',headers,body:JSON.stringify(policy)})).status,201);
     assert.deepEqual((await (await fetch(base+'/updates')).json() as any).channels,policy);
     assert.equal((await fetch(base+'/admin/updates',{headers})).status,200);
+    const save=(url?:string)=>fetch(base+'/admin/api/updates',{method:'POST',headers,
+      body:JSON.stringify({...policy,rustore:{...policy.rustore,url}})});
+    const custom='https://updates.example.org/android?v=30';
+    const result:any=await (await save(custom)).json();
+    assert.deepEqual(result.defaults,STORE_URLS);
+    assert.equal(result.links.rustore,custom);
+    assert.equal((await save('javascript:bad')).status,400);
+    assert.equal((await save()).status,201); // old admin tab without a URL field
+    const current:any=await (await fetch(base+'/updates')).json();
+    assert.deepEqual(current.channels,policy);
+    assert.deepEqual(current.links,{...STORE_URLS,rustore:custom});
+    assert.equal((await save(STORE_URLS.rustore)).status,201);
+    assert.deepEqual((await (await fetch(base+'/admin/api/updates',{headers})).json() as any).links,STORE_URLS);
     for(const [index,channel,code,blocked] of [[1,'rustore',29,true],[2,'google_play',29,false],[3,'rustore',30,false]] as const){
       const guest:any=await (await fetch(base+'/auth/guest',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'Tester '+index})})).json();
       const ws=new WebSocket('ws://127.0.0.1:'+port+'/ws');sockets.push(ws);const inbox:any[]=[];ws.on('message',raw=>inbox.push(JSON.parse(raw.toString())));await once(ws,'open');

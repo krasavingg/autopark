@@ -2,7 +2,7 @@ param(
   [Parameter(Mandatory=$true)][ValidateSet('apk','aab')][string]$Format,
   [Parameter(Mandatory=$true)][ValidateRange(1,2100000000)][int]$VersionCode,
   [string]$PresetName='Android',
-  [ValidatePattern('^\d+\.\d+\.\d+$')][string]$VersionName='0.6.2'
+  [ValidatePattern('^\d+\.\d+\.\d+$')][string]$VersionName='0.6.3'
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
