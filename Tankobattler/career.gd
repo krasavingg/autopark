@@ -56,6 +56,22 @@ func active_goal():
 		return [int(a[0]),int(a[1])]
 	return []
 
+# Track the next unfinished contract, but never start tracking on behalf
+# of a player who deliberately has no active goal.
+func advance_goal()->bool:
+	var a=active_goal()
+	if a.is_empty() or legend_count(a[0],a[1])<LEGENDS[a[0]][a[1]][2]: return false
+	var order=LEGENDS.keys()
+	var start=order.find(a[0])
+	for offset in order.size():
+		var i=order[(start+offset)%order.size()]
+		for j in LEGENDS[i].size():
+			if legend_count(i,j)<LEGENDS[i][j][2]:
+				d.active_legend_goal=[i,j]
+				return true
+	d.active_legend_goal=[]
+	return true
+
 func select_goal(i,j):
 	if not LEGENDS.has(i) or j<0 or j>=LEGENDS[i].size() or legend_count(i,j)>=LEGENDS[i][j][2]: return false
 	d.active_legend_goal=[] if active_goal()==[i,j] else [i,j]
@@ -111,7 +127,9 @@ func _init():
 				break
 	reset_periods()
 	migrate_legends()
+	if advance_goal(): save()
 func save():
+	advance_goal()
 	var f=FileAccess.open(FILE+".new",FileAccess.WRITE)
 	if not f: return
 	f.store_var(d)
@@ -302,4 +320,5 @@ func merge_server(state:Dictionary,owner:String,accept_preferences:bool):
 		if data.get("active_legend_goal") is Array: d.active_legend_goal=data.active_legend_goal.map(func(n):return int(n))
 	d.server_revision=int(state.get("revision",0))
 	d.server_owner=owner
+	advance_goal()
 	if d!=before: save()

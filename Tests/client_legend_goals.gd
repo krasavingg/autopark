@@ -15,6 +15,7 @@ func run():
 		c.record_ranked_match("match"+str(n),7,3,true,1,true)
 	assert(c.legend_count(5,1)==3 and c.legend_count(5,2)==3)
 	assert(c.legend_count(11,1)==3 and c.legend_count(11,2)==3)
+	assert(c.active_goal()==[11,0])
 	assert(c.legend_count(17,1)==3 and c.legend_count(17,2)==3)
 	assert(not c.select_goal(5,1))
 	c.record_ranked_match("absent",8,5,true,0,false)
@@ -27,7 +28,7 @@ func run():
 	assert(c.legend_unlocked(5))
 	c.save()
 	var loaded=C.new()
-	assert(loaded.legend_unlocked(5) and loaded.active_goal()==[11,2])
+	assert(loaded.legend_unlocked(5) and loaded.active_goal()==[11,0])
 	loaded.record_ranked_match("match4",6,1,false,2,true)
 	assert(loaded.d.ranked_goals.rank_lv6==5)
 	# Pre-update player with earned but unequipped skin keeps it.
@@ -42,5 +43,17 @@ func run():
 	assert(migrated.legend_unlocked(17))
 	assert(not migrated.legend_unlocked(5))
 	assert(migrated.legend_count(17,2)==3)
+	# Auto-advance on completed goal, including offline-to-online and next model.
+	assert(migrated.select_goal(5,0)==false)
+	assert(migrated.select_goal(5,1))
+	migrated.d.ranked_goals.rank_wins=3
+	migrated.save()
+	assert(migrated.active_goal()==[5,2])
+	migrated.d.ranked_goals.rank_lv6=5
+	migrated.save()
+	assert(migrated.active_goal()==[11,0])
+	assert(migrated.select_goal(11,0))
+	migrated.save()
+	assert(migrated.active_goal().is_empty())
 	print("PASS: active selection, ranked deduplication, persistence, legacy entitlement")
 	quit()

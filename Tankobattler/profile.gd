@@ -19,11 +19,11 @@ static func clean_name(raw:String)->String:
 static func valid_name(nick:String)->bool:
 	nick=clean_name(nick)
 	if nick.length()<2 or nick.length()>24 or nick.to_lower()=="командир": return false
-	var compact=RegEx.create_from_string("[^\\p{L}\\p{N}]").sub(nick.to_lower(),"",true)
-	var blocked=RegEx.create_from_string("ху[йеяюи]|хуесос|п[ие]зд|бля[дт]|п[ие]д(?:ор|ар|рил|рас)|долбо[её]б|fuck|shit|bitch|pidor|blyat|^кака[0-9]*$")
-	if blocked.search(compact) or RegEx.create_from_string("^командир[-_ ]?[a-f0-9]{8}$").search(nick.to_lower()): return false
+	# The server owns profanity moderation; client checks only input structure.
+	var reserved=RegEx.create_from_string("(?i)^командир(?:[-_ ]?[a-f0-9]{8}|\\s*#\\s*\\d+)?$")
 	var invalid=RegEx.create_from_string("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]")
-	return invalid.search(nick)==null and not nick.strip_edges().is_empty()
+	var content=RegEx.create_from_string("[\\p{L}\\p{N}]")
+	return reserved.search(nick)==null and invalid.search(nick)==null and content.search(nick)!=null
 
 
 func _init():

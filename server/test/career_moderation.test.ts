@@ -1,22 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {MemoryStore,nickname} from '../src/store';
-import {mergeCareer,emptyCareer,legendEarned,allowedStyles} from '../src/career';
+import {mergeCareer,emptyCareer,legendEarned,allowedStyles,applyMatchCareer} from '../src/career';
 import {rate} from '../src/game/rating';
 
 test('profanity, obfuscation, legacy masking and mandatory rename notification',async()=>{
-  for(const name of ['кака','хуесос','хуй','Х у Й','xуeсос','п.i.z.d.а','пидор','f.u.c.k','ＦＵＣＫ'])assert.equal(nickname(name),null,name);
-  for(const name of ['Барс','Тайфун','Yulia','degrando','Т-90_17','Командир77','Пехота'])assert.equal(nickname(name),name);
+  for(const name of ['кака','хуесос','хуй','Х у Й','xуeсос','п.i.z.d.а','пидор','f.u.c.k','ＦＵＣＫ','s.h.i.t','sh1t','сука123','Командир #42','Командир-cabbfd8a'])assert.equal(nickname(name),null,name);
+  for(const name of ['Барс','Тайфун','Yulia','degrando','Т-90_17','Командир77','Пехота','Yoshita','Matsushita','Scunthorpe','Sukachev','Сукачев','Подстрахуй','TyrboSanau19','Serty','mark'])assert.equal(nickname(name),name);
   const store=new MemoryStore(),u=await store.guest('Legitimate');
   const raw=store.players.get(u.profile.id)!;raw.name='хуесос';raw.rating=1234;
   const leaderboard=await store.leaderboard();
   assert.equal(leaderboard[0].renameRequired,true);
-  assert.match(leaderboard[0].name,/^Командир-[a-f0-9]{8}$/);
+  assert.match(leaderboard[0].name,/^Командир #\d+$/);
+  const second=await store.guest("Second");
+  const secondRaw=store.players.get(second.profile.id)!;secondRaw.name="кака";
+  assert.notEqual((await store.profile(second.profile.id))?.name,leaderboard[0].name);
+  assert.equal((await store.rank(raw.id))?.name,leaderboard[0].name);
+  assert.equal("commander_number" in leaderboard[0],false);
   const auth=await store.authenticate(u.token);
   assert.equal(auth?.name,leaderboard[0].name);
   await store.authenticate(u.token);
   assert.equal((await store.notices(raw.id)).items.filter(n=>n.target==='nickname-policy-v1').length,1);
   assert.equal(await store.rename(raw.id,auth!.name,'хуй'),null);
+  raw.name="Matsushita";
+  assert.equal((await store.authenticate(u.token))?.name,"Matsushita");
+  assert.equal((await store.notices(raw.id)).items.length,0);
+  raw.name="хуесос";
+  assert.equal((await store.authenticate(u.token))?.name,auth!.name);
   const renamed=await store.rename(raw.id,auth!.name,'Сталь');
   assert.equal(renamed?.rating,1234);assert.equal(renamed?.name,'Сталь');
   assert.equal((await store.authenticate(u.token))?.renameRequired,undefined);
@@ -47,4 +57,24 @@ test('existing skin and statistics migrate only once',()=>{
   assert(legendEarned(state,5));assert.equal(state.data.models[5].legend,true);
   state=mergeCareer(state,{ranked_goals:{rank_wins:100}},state.revision);
   assert.equal(state.ranked.rank_wins,2);assert.equal(state.legacyAllowed,false);
+});
+
+test('active contract advances after offline progress or server match, respecting manual clear',()=>{
+  let s=mergeCareer(emptyCareer(),{active_legend_goal:[5,0],models:{5:{rounds:20}}},0);
+  assert.deepEqual(s.data.active_legend_goal,[5,1]);
+  for(let n=0;n<3;n++)s=applyMatchCareer(s,{rank_lv6:true},1);
+  assert.deepEqual(s.data.active_legend_goal,[5,2]);
+  for(let n=0;n<2;n++)s=applyMatchCareer(s,{rank_lv6:true},2);
+  assert.deepEqual(s.data.active_legend_goal,[11,0]);
+  s=mergeCareer(s,{active_legend_goal:[]},s.revision);
+  s=mergeCareer(s,{models:{11:{wins:10}}},s.revision-1);
+  assert.deepEqual(s.data.active_legend_goal,[]);
+  s=mergeCareer(s,{active_legend_goal:[11,0],models:{11:{wins:10}}},s.revision);
+  assert.deepEqual(s.data.active_legend_goal,[11,2]);
+  for(let n=0;n<3;n++)s=applyMatchCareer(s,{rank_star3:true},3);
+  assert.deepEqual(s.data.active_legend_goal,[17,0]);
+  s=mergeCareer(s,{active_legend_goal:[17,0],models:{17:{damage:5000}}},s.revision);
+  assert.deepEqual(s.data.active_legend_goal,[17,1]);
+  for(let n=0;n<3;n++)s=applyMatchCareer(s,{rank_lv7:true,rank_streak3:true},3);
+  assert.deepEqual(s.data.active_legend_goal,[]);
 });

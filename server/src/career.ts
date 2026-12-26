@@ -27,6 +27,25 @@ function legacyEarned(m:Model,i:number){
   return count(m.rounds)>=20&&(i===5?count(m.kills)>=12&&count(m.wins)>=8:i===11?count(m.wins)>=10&&count(m.damage)>=4000:count(m.kills)>=10&&count(m.damage)>=5000);
 }
 function retainEarned(s:CareerState){for(const i of validModels)if(legendEarned(s,i)&&!s.earned.includes(i))s.earned.push(i);}
+const contracts:Record<number,readonly [string,number][]>={
+  5:[['rounds',20],['rank_wins',3],['rank_lv6',5]],
+  11:[['wins',10],['rank_top2',5],['rank_star3',3]],
+  17:[['damage',5000],['rank_lv7',3],['rank_streak3',3]]
+};
+function goalDone(s:CareerState,i:number,j:number){
+  const [key,target]=contracts[i][j];
+  return s.earned.includes(i)||count(key.startsWith('rank_')?s.ranked[key as RankKey]:s.data.models?.[i]?.[key])>=target;
+}
+function advanceGoal(s:CareerState){
+  const a=s.data.active_legend_goal;
+  if(!Array.isArray(a)||a.length!==2||!validModels.includes(a[0])||!Number.isInteger(a[1])||a[1]<0||a[1]>=3||!goalDone(s,a[0],a[1]))return;
+  const start=validModels.indexOf(a[0]);
+  for(let offset=0;offset<validModels.length;offset++){
+    const i=validModels[(start+offset)%validModels.length];
+    for(let j=0;j<3;j++)if(!goalDone(s,i,j)){s.data.active_legend_goal=[i,j];return;}
+  }
+  s.data.active_legend_goal=[];
+}
 export function mergeCareer(s:CareerState,raw:unknown,base:unknown):CareerState{
   const v=OBJ(raw),d=s.data;
   const preferences=typeof base==='number'&&base===s.revision;
@@ -67,6 +86,7 @@ export function mergeCareer(s:CareerState,raw:unknown,base:unknown):CareerState{
     for(const k of ['tips','voice'])if(typeof v[k]==='boolean')d[k]=v[k];
     s.revision++;
   }
+  advanceGoal(s);
   return s;
 }
 export function applyMatchCareer(s:CareerState,goals:MatchGoals,place:number){
@@ -75,6 +95,7 @@ export function applyMatchCareer(s:CareerState,goals:MatchGoals,place:number){
     if(ok)s.ranked[key]=count(s.ranked[key])+1;
   }
   retainEarned(s);
+  advanceGoal(s);
   return s;
 }
 export function allowedStyles(s:CareerState,styles?:number[]){

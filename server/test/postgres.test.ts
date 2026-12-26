@@ -16,7 +16,11 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
       await db.query("UPDATE sessions SET expires_at=now()+interval '1 day' WHERE player_id=$1",[legacy.profile.id]);
       await db.query("UPDATE sessions SET expires_at=now()-interval '1 day' WHERE player_id=$1",[expired.profile.id]);
       await db.query("UPDATE players SET rating=1267,name='Командир',name_key='командир' WHERE id=$1",[legacy.profile.id]);
-      await store.init();await store.init();
+      await store.init();
+      const masked=await store.profile(legacy.profile.id);
+      assert.match(masked!.name,/^Командир #\d+$/);
+      await store.init();
+      assert.equal((await store.profile(legacy.profile.id))!.name,masked!.name);
       const persistent=await db.query("SELECT player_id FROM sessions WHERE expires_at='infinity' AND player_id IN ($1,$2)",[legacy.profile.id,users[0].profile.id]);
       assert.equal(persistent.rowCount,2);
       assert.equal(await store.authenticate(expired.token),null);

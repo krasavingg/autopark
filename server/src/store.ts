@@ -10,16 +10,26 @@ import {CareerState,MatchGoals,emptyCareer,mergeCareer,applyMatchCareer} from '.
 export {nickname} from './moderation';
 import {FriendChange,GameNotice,NoticeDraft,PendingPush,PushDevice} from './notification-types';
 export interface Profile {id:string;name:string;rating:number;games:number;wins:number;renameRequired?:boolean}
+type StoredProfile=Profile&{commander_number:number};
 export interface RankedProfile extends Profile {place:number|null}
 export interface Completed {id:string;createdAt:number;finishedAt:number;rounds:number;standings:Rated[];career?:Record<string,MatchGoals>}
 type Contact=Pick<Profile,'id'|'name'|'rating'>&{note?:string};
 export interface DirectMessage {id:string;sender:string;text:string;at:number}
 export interface Social {friends:Contact[];incoming:Contact[];outgoing:Contact[];recent:Contact[]}
 const nameKey=(name:string)=>name.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
-const contact=({id,name,rating}:Profile)=>({id,name:publicName(id,name),rating});
-const safeProfile=<T extends Profile>(p:T):T=>nickname(p.name)?p:{...p,name:maskedNickname(p.id),renameRequired:true};
+const contact=({id,name,rating,commander_number}:StoredProfile)=>({id,name:publicName(name,commander_number),rating});
+const safeProfile=<T extends Profile>(p:T&{commander_number?:number}):T=>{
+  const {commander_number,...profile}=p;
+  return (nickname(p.name)?profile:{...profile,name:maskedNickname(commander_number),renameRequired:true}) as T;
+};
 const renameNotice={kind:'system' as const,title:'Необходимо сменить позывной',body:'Ваш позывной нарушает правила игры. Выберите новый. Рейтинг и прогресс сохранятся.',target:'nickname-policy-v1'};
-const safeStandings=(rows:Rated[])=>rows.map(p=>({...p,name:p.bot?p.name:publicName(p.id,p.name)}));
+const safeStandings=(rows:Rated[],profiles:Map<string,StoredProfile>)=>rows.map(p=>{
+  if(p.bot)return p;
+  const current=profiles.get(p.id);
+  // Previously masked historical entries may refer to a now-restored nickname.
+  const name=nickname(p.name)?p.name:(current&&nickname(current.name)?current.name:maskedNickname(current?.commander_number));
+  return {...p,name};
+});
 export interface Store {
   analytics:Analytics;
   social(id:string):Promise<Social>;
@@ -56,7 +66,7 @@ function newToken(signupKey?:string){
   return createHash('sha256').update('tankobattler/signup/v1/').update(signupKey).digest('base64url');
 }
 const validToken=(token:string)=>/^[a-zA-Z0-9_-]{43}$/.test(token);
-const fields='id,name,rating,games,wins';
+const fields='id,name,rating,games,wins,commander_number';
 const noticeFields='id,kind,title,body,target,(extract(epoch from created_at)*1000)::float8 AS at,(read_at IS NOT NULL) AS read,(extract(epoch from expires_at)*1000)::float8 AS expires';
 const LEADERBOARD_LIMIT=50;
 // Established competitors rank before provisional profiles, regardless of rating.
@@ -107,9 +117,12 @@ export class PgStore implements Store{
       await db.query(await readFile(resolve(process.cwd(),'sql/003_notifications.sql'),'utf8'));
       await db.query(await readFile(resolve(process.cwd(),'sql/004_analytics.sql'),'utf8'));
       await db.query(await readFile(resolve(process.cwd(),'sql/005_career.sql'),'utf8'));
+      await db.query(await readFile(resolve(process.cwd(),'sql/006_commander_number.sql'),'utf8'));
       const all=await db.query('SELECT id,name FROM players');
       for(const row of all.rows)if(!nickname(row.name)){
         await db.query("INSERT INTO notifications(owner,kind,title,body,target) SELECT $1,'system',$2,$3,$4 WHERE NOT EXISTS(SELECT 1 FROM notifications WHERE owner=$1 AND kind='system' AND target=$4)",[row.id,renameNotice.title,renameNotice.body,renameNotice.target]);
+      }else{
+        await db.query("DELETE FROM notifications WHERE owner=$1 AND kind='system' AND target=$2",[row.id,renameNotice.target]);
       }
       await db.query('COMMIT');
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
@@ -179,13 +192,13 @@ export class PgStore implements Store{
   }
   async social(id:string){
     const result:Social={friends:[],incoming:[],outgoing:[],recent:[]};
-    const edges=await this.pool.query(`SELECT p.id,p.name,p.rating,bool_or(f.sender=$1) AS sent,bool_or(f.recipient=$1) AS received
+    const edges=await this.pool.query(`SELECT p.id,p.name,p.rating,p.commander_number,bool_or(f.sender=$1) AS sent,bool_or(f.recipient=$1) AS received
       FROM friends f JOIN players p ON p.id=CASE WHEN f.sender=$1 THEN f.recipient ELSE f.sender END
       WHERE f.sender=$1 OR f.recipient=$1 GROUP BY p.id ORDER BY p.name`,[id]);
     for(const r of edges.rows) result[r.sent?(r.received?'friends':'outgoing'):'incoming'].push(contact(r));
     const notes=await this.pool.query('SELECT target,note FROM friend_notes WHERE owner=$1',[id]);
     for(const f of result.friends)f.note=notes.rows.find(n=>n.target===f.id)?.note??'';
-    result.recent=(await this.pool.query(`SELECT p.id,p.name,p.rating FROM match_players a
+    result.recent=(await this.pool.query(`SELECT p.id,p.name,p.rating,p.commander_number FROM match_players a
       JOIN matches m ON m.id=a.match_id JOIN match_players b ON b.match_id=m.id
       JOIN players p ON p.id=b.player_id WHERE a.player_id=$1 AND p.id<>$1
       GROUP BY p.id ORDER BY max(m.finished_at) DESC,p.name LIMIT 20`,[id])).rows.map(contact);
@@ -196,15 +209,15 @@ export class PgStore implements Store{
     const cleaned=nickname(name);if(!cleaned)throw Error("NAME_REJECTED");name=cleaned;
     const id=randomUUID(),token=newToken(signupKey),db=await this.pool.connect();
     try{await db.query('BEGIN');
-      const p=await db.query<Profile>('INSERT INTO players(id,name,name_key) VALUES($1,$2,$3) RETURNING '+fields,[id,name,nameKey(name)]);
+      const p=await db.query<StoredProfile>('INSERT INTO players(id,name,name_key) VALUES($1,$2,$3) RETURNING '+fields,[id,name,nameKey(name)]);
       await db.query('INSERT INTO sessions(token_hash,player_id,expires_at) VALUES($1,$2,$3)',[hash(token),id,'infinity']);
-      await db.query('COMMIT');return {token,profile:p.rows[0]};
+      await db.query('COMMIT');return {token,profile:safeProfile<Profile>(p.rows[0])};
     }catch(e){
       await db.query('ROLLBACK');
       if(signupKey&&(e as {code?:string}).code==='23505'){
         // A concurrent request won the unique session constraint. The rollback
         // above also undoes our INSERT into players. Reuse this connection.
-        const existing=await db.query<Profile>('SELECT p.id,p.name,p.rating,p.games,p.wins FROM sessions s JOIN players p ON p.id=s.player_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);
+        const existing=await db.query<StoredProfile>('SELECT p.id,p.name,p.rating,p.games,p.wins,p.commander_number FROM sessions s JOIN players p ON p.id=s.player_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);
         if(existing.rows[0])return {token,profile:safeProfile(existing.rows[0])};
       }
       if((e as {constraint?:string}).constraint==="players_unique_name")throw Error("NAME_TAKEN");
@@ -213,28 +226,37 @@ export class PgStore implements Store{
   }
   async rename(id:string,previous:string,name:string){
     if(nickname(name)!==name)return null;
-    const current=(await this.pool.query<Profile>('SELECT '+fields+' FROM players WHERE id=$1',[id])).rows[0];
+    const current=(await this.pool.query<StoredProfile>('SELECT '+fields+' FROM players WHERE id=$1',[id])).rows[0];
     if(!current||safeProfile(current).name!==previous)return null;
-    const updated=await this.pool.query<Profile>('UPDATE players SET name=$3,name_key=$4 WHERE id=$1 AND name=$2 RETURNING '+fields,[id,current.name,name,nameKey(name)]).catch(e=>{
+    const updated=await this.pool.query<StoredProfile>('UPDATE players SET name=$3,name_key=$4 WHERE id=$1 AND name=$2 RETURNING '+fields,[id,current.name,name,nameKey(name)]).catch(e=>{
       if(e.constraint==='players_unique_name')throw Error('NAME_TAKEN');
       throw e;
     });
-    return updated.rows[0]??null;
+    if(!updated.rows[0])return null;
+    await this.pool.query("DELETE FROM notifications WHERE owner=$1 AND kind='system' AND target=$2",[id,renameNotice.target]);
+    return safeProfile<Profile>(updated.rows[0]);
   }
   async authenticate(token:string){
     if(!validToken(token))return null;
-    const p=await this.pool.query<Profile>('SELECT p.id,p.name,p.rating,p.games,p.wins FROM sessions s JOIN players p ON p.id=s.player_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);
+    const p=await this.pool.query<StoredProfile>('SELECT p.id,p.name,p.rating,p.games,p.wins,p.commander_number FROM sessions s JOIN players p ON p.id=s.player_id WHERE s.token_hash=$1 AND s.expires_at>now()',[hash(token)]);
     return p.rows[0]?safeProfile(p.rows[0]):null;
   }
-  async profile(id:string){const p=await this.pool.query<Profile>('SELECT '+fields+' FROM players WHERE id=$1',[id]);return p.rows[0]?safeProfile(p.rows[0]):null;}
-  async leaderboard(){return (await this.pool.query<Profile>('SELECT '+fields+' FROM players ORDER BY (games>0) DESC,rating DESC,id LIMIT $1',[LEADERBOARD_LIMIT])).rows.map(safeProfile);}
+  async profile(id:string){const p=await this.pool.query<StoredProfile>('SELECT '+fields+' FROM players WHERE id=$1',[id]);return p.rows[0]?safeProfile(p.rows[0]):null;}
+  async leaderboard(){return (await this.pool.query<StoredProfile>('SELECT '+fields+' FROM players ORDER BY (games>0) DESC,rating DESC,id LIMIT $1',[LEADERBOARD_LIMIT])).rows.map(safeProfile);}
   async rank(id:string){
-    const p=await this.pool.query<RankedProfile>(
-      'SELECT p.id,p.name,p.rating,p.games,p.wins, (SELECT count(*)::int+1 FROM players r WHERE ((r.games>0) AND NOT (p.games>0)) OR ((r.games>0)=(p.games>0) AND (r.rating>p.rating OR (r.rating=p.rating AND r.id<p.id)))) AS place FROM players p WHERE p.id=$1',[id]);
+    const p=await this.pool.query<RankedProfile&{commander_number:number}>(
+      'SELECT p.id,p.name,p.rating,p.games,p.wins,p.commander_number, (SELECT count(*)::int+1 FROM players r WHERE ((r.games>0) AND NOT (p.games>0)) OR ((r.games>0)=(p.games>0) AND (r.rating>p.rating OR (r.rating=p.rating AND r.id<p.id)))) AS place FROM players p WHERE p.id=$1',[id]);
     return p.rows[0]?safeProfile(p.rows[0]):null;
+  }
+  private async standingProfiles(rows:Rated[],db:Pick<Pool,'query'>=this.pool){
+    const ids=[...new Set(rows.filter(p=>!p.bot).map(p=>p.id))];
+    const result=await db.query<StoredProfile>('SELECT '+fields+' FROM players WHERE id=ANY($1::uuid[])',[ids]);
+    return new Map(result.rows.map(p=>[p.id,p]));
   }
   async history(id:string){
-    return (await this.pool.query('SELECT m.id,m.finished_at,m.rounds,mp.place,mp.rating_delta,m.standings FROM match_players mp JOIN matches m ON m.id=mp.match_id WHERE mp.player_id=$1 ORDER BY m.finished_at DESC LIMIT 20',[id])).rows.map(r=>({...r,standings:safeStandings(r.standings)}));
+    const rows=(await this.pool.query('SELECT m.id,m.finished_at,m.rounds,mp.place,mp.rating_delta,m.standings FROM match_players mp JOIN matches m ON m.id=mp.match_id WHERE mp.player_id=$1 ORDER BY m.finished_at DESC LIMIT 20',[id])).rows;
+    const profiles=await this.standingProfiles(rows.flatMap(r=>r.standings));
+    return rows.map(r=>({...r,standings:safeStandings(r.standings,profiles)}));
   }
   async career(id:string){
     const row=(await this.pool.query('SELECT state FROM player_career WHERE player_id=$1',[id])).rows[0];
@@ -254,7 +276,7 @@ export class PgStore implements Store{
   async complete(m:Completed){
     const db=await this.pool.connect();
     try{await db.query('BEGIN');
-      const inserted=await db.query('INSERT INTO matches(id,rules_version,created_at,finished_at,rounds,standings) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id',[m.id,RULES_VERSION,new Date(m.createdAt),new Date(m.finishedAt),m.rounds,JSON.stringify(safeStandings(m.standings))]);
+      const inserted=await db.query('INSERT INTO matches(id,rules_version,created_at,finished_at,rounds,standings) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING RETURNING id',[m.id,RULES_VERSION,new Date(m.createdAt),new Date(m.finishedAt),m.rounds,JSON.stringify(safeStandings(m.standings,await this.standingProfiles(m.standings,db)))]);
       if(inserted.rowCount)for(const p of m.standings.filter(p=>!p.bot).sort((a,b)=>a.id.localeCompare(b.id))){
         await db.query('INSERT INTO match_players(match_id,player_id,place,rating_delta) VALUES($1,$2,$3,$4)',[m.id,p.id,p.place,p.delta]);
         await db.query('UPDATE players SET rating=GREATEST(0,rating+$2),games=games+1,wins=wins+$3 WHERE id=$1',[p.id,p.delta,Number(p.place===1)]);
@@ -268,7 +290,8 @@ export class PgStore implements Store{
 }
 /** Explicitly selected by tests; never a silent database fallback. */
 export class MemoryStore implements Store{
-  players=new Map<string,Profile>();sessions=new Map<string,{id:string;expires:number}>();matches=new Map<string,Completed>();
+  players=new Map<string,StoredProfile>();
+  private commanderSequence=0;sessions=new Map<string,{id:string;expires:number}>();matches=new Map<string,Completed>();
   analytics=new MemoryAnalytics(this.players);
   private careers=new Map<string,CareerState>();
   async init(){} async close(){}
@@ -328,7 +351,7 @@ export class MemoryStore implements Store{
   }
   async guest(name:string,signupKey?:string){
     const cleaned=nickname(name);if(!cleaned)throw Error("NAME_REJECTED");name=cleaned;
-    const p={id:randomUUID(),name,rating:1000,games:0,wins:0},token=newToken(signupKey);
+    const p={id:randomUUID(),name,rating:1000,games:0,wins:0,commander_number:++this.commanderSequence},token=newToken(signupKey);
     if(signupKey){
       const session=this.sessions.get(hash(token));
       if(session){
@@ -338,17 +361,18 @@ export class MemoryStore implements Store{
       }
     }
     if([...this.players.values()].some(q=>nameKey(q.name)===nameKey(name)))throw Error("NAME_TAKEN");
-    this.players.set(p.id,p);this.sessions.set(hash(token),{id:p.id,expires:Infinity});return {token,profile:{...p}};
+    this.players.set(p.id,p);this.sessions.set(hash(token),{id:p.id,expires:Infinity});return {token,profile:safeProfile<Profile>(p)};
   }
   async rename(id:string,previous:string,name:string){
     const player=this.players.get(id);
     if(!player||safeProfile(player).name!==previous||nickname(name)!==name)return null;
     if([...this.players.values()].some(q=>q.id!==id&&nameKey(q.name)===nameKey(name)))throw Error("NAME_TAKEN");
-    player.name=name;return {...player};
+    player.name=name;this.alerts=this.alerts.filter(n=>n.owner!==id||n.target!==renameNotice.target);return safeProfile<Profile>(player);
   }
   async authenticate(token:string){
     const s=this.sessions.get(hash(token)),p=s&&s.expires>Date.now()?await this.profile(s.id):null;
     if(p?.renameRequired&&!this.alerts.some(n=>n.owner===p.id&&n.target===renameNotice.target))await this.addNotice(p.id,renameNotice);
+    if(p&&!p.renameRequired)this.alerts=this.alerts.filter(n=>n.owner!==p.id||n.target!==renameNotice.target);
     return p;
   }
   async profile(id:string){const p=this.players.get(id);return p?safeProfile({...p}):null;}
@@ -358,7 +382,7 @@ export class MemoryStore implements Store{
     const place=1+[...this.players.values()].filter(r=>compareRanking(r,p)<0).length;
     return safeProfile({...p,place});
   }
-  async history(id:string){return [...this.matches.values()].filter(m=>m.standings.some(p=>p.id===id)).reverse().slice(0,20).map(m=>({...m,standings:safeStandings(m.standings)}));}
+  async history(id:string){return [...this.matches.values()].filter(m=>m.standings.some(p=>p.id===id)).reverse().slice(0,20).map(m=>({...m,standings:safeStandings(m.standings,this.players)}));}
   async career(id:string){return structuredClone(this.careers.get(id)??emptyCareer());}
   async syncCareer(id:string,data:unknown,base:unknown){
     const state=mergeCareer(await this.career(id),data,base);this.careers.set(id,state);return structuredClone(state);
