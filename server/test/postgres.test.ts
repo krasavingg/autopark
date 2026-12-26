@@ -12,15 +12,15 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
     const users=await Promise.all([0,1,2,3].map(i=>store.guest('PG test '+i)));
     const db=new Pool({connectionString:url});
     try{
-      const legacy=await store.guest('Командир'),expired=await store.guest('Expired');
+      const legacy=await store.guest('LegacyCommander'),expired=await store.guest('Expired');
       await db.query("UPDATE sessions SET expires_at=now()+interval '1 day' WHERE player_id=$1",[legacy.profile.id]);
       await db.query("UPDATE sessions SET expires_at=now()-interval '1 day' WHERE player_id=$1",[expired.profile.id]);
-      await db.query('UPDATE players SET rating=1267 WHERE id=$1',[legacy.profile.id]);
+      await db.query("UPDATE players SET rating=1267,name='Командир',name_key='командир' WHERE id=$1",[legacy.profile.id]);
       await store.init();await store.init();
       const persistent=await db.query("SELECT player_id FROM sessions WHERE expires_at='infinity' AND player_id IN ($1,$2)",[legacy.profile.id,users[0].profile.id]);
       assert.equal(persistent.rowCount,2);
       assert.equal(await store.authenticate(expired.token),null);
-      const renamed=await store.rename(legacy.profile.id,'Командир','Ангара');
+      const renamed=await store.rename(legacy.profile.id,(await store.profile(legacy.profile.id))!.name,'Ангара');
       assert.deepEqual(renamed,{...legacy.profile,name:'Ангара',rating:1267});
       assert.equal(await store.rename(legacy.profile.id,'Командир','Дубль'),null);
       assert.deepEqual(await store.authenticate(legacy.token),renamed);
@@ -32,6 +32,11 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
       assert.equal((await db.query("SELECT id FROM players WHERE name='Повтор'")).rowCount,1);
     }finally{await db.end();}
     const a=users[0].profile,b=users[1].profile;
+    const cloud=await store.syncCareer(a.id,{xp:17,models:{5:{rounds:20}},active_legend_goal:[5,1]},0);
+    assert.equal(cloud.data.xp,17);
+    await store.init();
+    assert.deepEqual((await store.career(a.id)).data.active_legend_goal,[5,1]);
+
     const alert=await store.addNotice(a.id,{kind:'system',title:'PG test',body:'Persistent notice'});
     await store.putDevice(a.id,{installation:randomUUID(),token:randomUUID(),social:true,system:false});
     await store.init();
@@ -74,3 +79,4 @@ test('PostgreSQL migration, token lookup, history and idempotent finalization', 
     for(let i=0;i<top.length;i++)assert.equal((await store.rank(top[i].id))?.place,i+1);
   }finally{await store.close();}
 });
+

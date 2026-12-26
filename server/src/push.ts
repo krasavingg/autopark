@@ -57,6 +57,8 @@ export async function dispatchPush(store:Store,transport:Pick<FcmTransport,'send
     await store.finishPush(n.id,retry);
   }
 }
+let enabled=false;
+export const pushReady=()=>enabled;
 export async function startPush(store:Store):Promise<()=>void>{
   const log=new Logger('Push');
   const file=process.env.GOOGLE_APPLICATION_CREDENTIALS;
@@ -69,6 +71,7 @@ export async function startPush(store:Store):Promise<()=>void>{
       if(busy)return;busy=true;
       try{await dispatchPush(store,transport);}catch{log.warn('Push queue temporarily unavailable');}finally{busy=false;}
     },4000);
-    timer.unref();log.log('FCM worker enabled');return ()=>clearInterval(timer);
+    timer.unref();enabled=true;log.log('FCM worker enabled');return ()=>{enabled=false;clearInterval(timer);};
   }catch{log.warn('FCM credentials unavailable; in-game notifications remain available');return ()=>{};}
 }
+

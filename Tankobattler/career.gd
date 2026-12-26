@@ -97,7 +97,7 @@ const PAINT=["Заводской","Учебный","Ветеран","Поляр�
 const COLORS=[Color.WHITE,Color("bbc991"),Color("e7b582"),Color("98dafa"),Color("ffde87")]
 var d={"xp":0,"rounds":0,"medals":[],"pins":[],"models":{},"daily":[],"weekly":[],"day":-1,"week":-1,
 	"winter":0,"rewards":0,"tips":true,"voice":true,"shown":[],"build":-1,"receipts":[],"favorite":0,
-	"legend_contract_version":0,"legend_grandfathered":[],"active_legend_goal":[],"ranked_goals":{},"ranked_goal_receipts":{}}
+	"legend_contract_version":0,"legend_grandfathered":[],"active_legend_goal":[],"ranked_goals":{},"ranked_goal_receipts":{},"server_owner":"","server_revision":0}
 var rows=[]
 var notes=[]
 var best=""
@@ -259,3 +259,47 @@ func standings_for(side,metric=""):
 		return diff>0 if diff!=0 else rows.find(a)<rows.find(b))
 	return ordered
 
+
+
+# Only progression and cosmetic preferences travel to the server. Local
+# receipt history, device settings and account tokens never leave the device.
+func sync_payload():
+	var out={}
+	for key in ["xp","rounds","medals","pins","models","daily","weekly","day","week","winter","rewards","shown","build","favorite","active_legend_goal","legend_grandfathered","ranked_goals"]:
+		out[key]=d[key]
+	return out.duplicate(true)
+
+func merge_server(state:Dictionary,owner:String,accept_preferences:bool):
+	var before=d.duplicate(true)
+	var data=state.get("data",{})
+	if not data is Dictionary or not state.get("ranked",{}) is Dictionary: return
+	for k in ["xp","rounds","winter","rewards"]:
+		d[k]=maxi(int(d[k]),int(data.get(k,0)))
+	for k in ["medals","shown"]:
+		for n in data.get(k,[]):
+			if int(n) not in d[k]: d[k].append(int(n))
+	for pair in [["day","daily"],["week","weekly"]]:
+		var stamp=int(data.get(pair[0],-1))
+		var values=data.get(pair[1],[])
+		if stamp>=d[pair[0]] and values is Array and values.size()==3:
+			d[pair[1]]=values.map(func(n):return int(n)) if stamp>d[pair[0]] else [maxi(d[pair[1]][0],int(values[0])),maxi(d[pair[1]][1],int(values[1])),maxi(d[pair[1]][2],int(values[2]))]
+			d[pair[0]]=stamp
+	var remote_models=data.get("models",{})
+	for i in 18:
+		var r=remote_models.get(str(i),{})
+		if not r is Dictionary: continue
+		var m=model(i)
+		for k in ["xp","rounds","kills","damage","wins","repair","max_star"]: m[k]=maxi(int(m.get(k,0)),int(r.get(k,0)))
+		if accept_preferences:
+			m.paint=clampi(int(r.get("paint",m.paint)),0,4)
+			m.legend=bool(r.get("legend",m.get("legend",false)))
+	d.ranked_goals={}
+	for k in state.get("ranked",{}): d.ranked_goals[k]=int(state.ranked[k])
+	d.legend_grandfathered=state.get("earned",[]).map(func(n):return int(n))
+	if accept_preferences:
+		for k in ["favorite","build"]: d[k]=int(data.get(k,d[k]))
+		if data.get("pins") is Array: d.pins=data.pins.map(func(n):return int(n))
+		if data.get("active_legend_goal") is Array: d.active_legend_goal=data.active_legend_goal.map(func(n):return int(n))
+	d.server_revision=int(state.get("revision",0))
+	d.server_owner=owner
+	if d!=before: save()

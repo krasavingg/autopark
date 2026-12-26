@@ -11,16 +11,12 @@ func run():
 	await process_frame
 	assert(not g.buttons.any(func(b):return b[1]=="teach"))
 	assert(g.buttons.any(func(b):return b[1]=="career_course"))
-	# The crew voice feature is suspended even for existing profiles with speech on.
-	assert(not g.CREW_VOICE_ENABLED)
+	# Disabled narration is now removed from runtime. Legacy saved preference
+	# remains harmless; no player or eager-loaded clip survives.
+	assert(not g.get_property_list().any(func(p):return p.name=="radio"))
 	g.career.d.voice=true
-	g.act("career_check",0)
-	assert(not g.radio.playing and g.radio.stream==null)
-	for event in g.CALLS:
-		g.crew_line(event)
-		assert(not g.radio.playing and g.radio.stream==null)
 	g.act("career_option","voice")
-	assert(g.career.d.voice and not g.radio.playing)
+	assert(g.career.d.voice)
 	g.act("career_course",0)
 	assert(g.course_active and g.wide_prep())
 	for round_no in [1,2]:
@@ -67,10 +63,16 @@ func run():
 	await process_frame
 	assert(g.choices.size()==3 and g.panel=="orders")
 	var choice=g.choices[1]
+	assert(not g.paused())
+	var before=g.clock
+	g.tick(0.1)
+	assert(is_equal_approx(g.clock,before-0.1))
 	g.resume()
 	assert(g.panel=="orders" and g.choices[1]==choice)
+	before=g.clock
 	g.act("career_order",choice)
 	assert(g.panel=="" and g.orders[0]==[choice])
+	assert(is_equal_approx(g.clock,before))
 	g.opened=false
 	g.selected=0
 	g.players[0].slots[0]={"i":2,"star":3}
@@ -97,7 +99,17 @@ func run():
 	var xp=c.d.winter
 	c.record(g.fields[0].units,false,6,0,40,false,"post",g.Winter.END_UNIX)
 	assert(c.d.winter==xp)
-	print("PASS: winter, medals, hangar, course, doctrine resume, report, deduplication")
+	g.start()
+	g.turn=4
+	g.prepare()
+	var fallback=g.choices[0]
+	g.clock=0.05
+	g.tick(0.1)
+	assert(g.mode=="battle" and g.panel=="" and g.choices.is_empty())
+	assert(g.orders[0]==[fallback])
+	for side in range(1,4): assert(g.orders[side].size()==1)
+	print("PASS: winter, medals, hangar, course, doctrine timer/resume/timeout, report, deduplication")
 	g.queue_free()
 	await process_frame
 	quit()
+

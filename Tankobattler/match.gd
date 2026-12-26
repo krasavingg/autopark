@@ -45,14 +45,15 @@ func offer_orders():
 	choices=pool.filter(func(i):return i not in orders[0]).slice(0,3)
 	panel="orders"
 
-func select_order(i):
-	if not trial or panel!="orders" or i not in choices: return
+func select_order(i, automatic=false):
+	if not trial or mode!="prep" or (panel!="orders" and not automatic) or i not in choices: return
 	orders[0].append(i)
-	for side in range(1,4):
+	for side in range(1,players.size()):
+		if players[side].hp<=0: continue
 		var valid=choices.filter(func(j):return j not in orders[side])
 		orders[side].append(valid.pick_random())
 	choices=[]
-	panel=""
+	if panel=="orders": panel=""
 	save()
 	refresh.emit()
 
@@ -61,6 +62,7 @@ func offline():
 	return not ranked and not rival
 
 func paused():
+	if mode=="prep" and not choices.is_empty(): return false
 	return offline() and (menu_open or (mode=="prep" and panel!="" and not tutorial))
 
 func seen(id):
@@ -412,6 +414,7 @@ func launch(auto=false):
 			if p.slots[i] and count_field(p)<p.lv:
 				p.slots[p.slots.find(null)]=p.slots[i]
 				p.slots[i]=null
+	if not choices.is_empty(): select_order(choices[0],true)
 	save()
 	if not course_active: profile.remember(p.slots,turn)
 	mode="battle"
@@ -539,3 +542,4 @@ func tick(dt):
 		if j==view and floori((SALVO_DURATION-old)/1.05)<floori((SALVO_DURATION-strikes[j])/1.05): play_fx(preload("res://assets/audio/salvo.wav"))
 		if strikes[j]==0: refresh.emit()
 	if strikes.all(func(v):return v==0): finish()
+

@@ -4,6 +4,9 @@ signal chat_received(data:Dictionary)
 signal notifications_received(data:Dictionary)
 signal notification_received(data:Dictionary)
 signal push_registered(data:Dictionary)
+signal career_received(data:Dictionary)
+var supports_career=false
+var push_ready:Variant=null
 var supports_notifications=false
 var supports_telemetry=false
 var activity_events:Array=[]
@@ -190,6 +193,8 @@ func connect_session(access_token: String) -> void:
 	supports_direct=false
 	supports_notifications=false
 	supports_telemetry=false
+	supports_career=false
+	push_ready=null
 	_auth_sent = false
 	_action_pending = false
 	_sync_deadline=0
@@ -225,6 +230,8 @@ func _process(_delta: float) -> void:
 func _handle(message: Dictionary) -> void:
 	var data: Variant = message.get("data")
 	match message.get("type"):
+		"career":
+			if data is Dictionary: career_received.emit(data)
 		"activity_event_ack":
 			if data is Dictionary:
 				activity_events=activity_events.filter(func(e):return not e is Dictionary or e.get("owner")!=token.sha256_text() or e.get("operation")!=data.get("operation") or e.get("kind")!=data.get("kind"))
@@ -248,6 +255,8 @@ func _handle(message: Dictionary) -> void:
 			if data is Dictionary: social_received.emit(data)
 		"hello":
 			supports_notifications=data is Dictionary and data.get("notifications",false)
+			supports_career=data is Dictionary and data.get("career",false)
+			push_ready=data.get("pushReady") if data is Dictionary else null
 			supports_telemetry=data is Dictionary and data.get("telemetry",false)
 			supports_party=data is Dictionary and data.get("party",false)
 			supports_direct=data is Dictionary and data.get("direct",false)
@@ -361,3 +370,10 @@ func read_notification(id:String)->bool:
 
 func register_push(installation:String,device_token:String,social:bool,system:bool)->bool:
 	return supports_notifications and _authorized and _send({"type":"push_register","installation":installation,"token":device_token,"social":social,"system":system})
+
+
+func sync_career(data:Dictionary,base:int)->bool:
+	return supports_career and _authorized and _send({"type":"career_sync","data":data,"base":base})
+
+func get_career()->bool:
+	return supports_career and _authorized and _send({"type":"career_get"})

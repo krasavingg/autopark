@@ -6,12 +6,14 @@ import {Queue} from './game/queue';
 import {rate,Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {Profile,STORE,Store,nickname} from './store';
+import {allowedStyles} from './career';
+import {pushReady} from './push';
 import {NoticeDraft} from './notification-types';
 import {Activity,activityModes,eventKinds,EventKind} from './analytics';
 import {performance} from 'node:perf_hooks';
 interface Party{leader:string;members:string[]}
 interface Invite{from:string;until:number}
-interface Peer{telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Peer{careerBusy?:boolean;careerAt?:number;telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
@@ -21,7 +23,7 @@ export class Lobby {
   private invites=new Map<string,Invite>();
   private idle(id:string){
     const p=this.peers.get(id),entry=this.entry(id);
-    return !!p&&p.ws.readyState===WebSocket.OPEN&&p.available===true&&!p.loading&&!this.queue.has(id)&&(!entry||entry.persisted);
+    return !!p&&p.ws.readyState===WebSocket.OPEN&&p.available===true&&!p.profile?.renameRequired&&!p.loading&&!this.queue.has(id)&&(!entry||entry.persisted);
   }
   private partyState(id:string){
     const party=this.parties.get(id),invite=this.invites.get(id);
@@ -139,7 +141,7 @@ export class Lobby {
       if(!data||typeof data!=='object'||Array.isArray(data)){this.send(peer,'error',{code:'BAD_MESSAGE'});return;}
       void this.message(peer,data as Record<string,unknown>).catch(e=>{this.log.warn('Request failed: '+(e instanceof Error?e.message:'unknown'));this.send(peer,'error',{code:'SERVER_ERROR'});});
     });
-    this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,notifications:true,telemetry:true,rulesVersion:RULES_VERSION});
+    this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,notifications:true,telemetry:true,career:true,pushReady:pushReady(),rulesVersion:RULES_VERSION});
   }
   private send(peer:Peer,type:string,data:unknown){
     if(peer.ws.readyState!==WebSocket.OPEN)return;
@@ -177,7 +179,24 @@ export class Lobby {
     }
     const id=peer.profile.id,entry=this.entry(id);
     if(this.peers.get(id)!==peer)return;
+    if(peer.profile.renameRequired&&!['set_name','career_sync','career_get','sync','notifications','notification_read','push_register','activity','activity_event','leave','watch','action','presence'].includes(String(msg.type))){
+      this.send(peer,'error',{code:'NAME_REQUIRED'});return;
+    }
     switch(msg.type){
+      case 'career_get':{
+        if(Date.now()-(peer.careerAt??0)<750)return;peer.careerAt=Date.now();
+        this.send(peer,'career',await this.store.career(id));return;
+      }
+      case 'career_sync':{
+        if(peer.careerBusy||Date.now()-(peer.careerAt??0)<750)return;
+        if(!msg.data||typeof msg.data!=='object'||Array.isArray(msg.data))return;
+        peer.careerBusy=true;peer.careerAt=Date.now();
+        try{
+          const state=await this.store.syncCareer(id,msg.data,msg.base);
+          this.send(peer,'career',state);
+        }finally{peer.careerBusy=false;}
+        return;
+      }
       case 'activity': {
         if(!peer.telemetry||typeof msg.mode!=='string'||!activityModes.includes(msg.mode as Activity['mode']))return;
         if(typeof msg.version!=='string'||!/^\d{1,4}(\.\d{1,4}){1,3}$/.test(msg.version))return;
@@ -313,7 +332,7 @@ export class Lobby {
           const current=this.peers.get(id);
           if(updated&&current?.profile){
             // A completed match can update the rating alongside the rename.
-            current.profile=current.profile.games>updated.games?{...current.profile,name}:updated;
+            current.profile=current.profile.games>updated.games?{...current.profile,name,renameRequired:false}:updated;
             this.send(current,'profile',current.profile);
           }else this.send(peer,'error',{code:'NAME_LOCKED'});
         }catch(e){
@@ -335,8 +354,9 @@ export class Lobby {
             const profiles=await Promise.all(members.map(member=>this.store.profile(member)));
             if(this.parties.get(id)!==party||party.members.join()!==members.join()||generation!==peer.joinGeneration||this.peers.get(id)!==peer)return;
             peer.loading=false;
-            if(!members.every(member=>this.idle(member))||profiles.some(p=>!p||!nickname(p.name))){this.send(peer,'error',{code:'PARTY_BUSY'});return;}
-            const identities=profiles.map(p=>({...p!,bot:false,styles:this.peers.get(p!.id)?.styles}));
+            if(!members.every(member=>this.idle(member))||profiles.some(p=>!p||p.renameRequired||!nickname(p.name))){this.send(peer,'error',{code:'PARTY_BUSY'});return;}
+            const identities=await Promise.all(profiles.map(async p=>({...p!,bot:false,styles:allowedStyles(await this.store.career(p!.id),this.peers.get(p!.id)?.styles)})));
+            if(this.parties.get(id)!==party||party.members.join()!==members.join()||generation!==peer.joinGeneration||this.peers.get(id)!==peer)return;
             if(!this.queue.joinGroup(identities,Date.now()))return;
             for(const profile of profiles){const p=this.peers.get(profile!.id)!;this.memberships.delete(profile!.id);p.watch=undefined;p.profile=profile!;this.sync(p);}
             this.tick(Date.now());
@@ -347,10 +367,11 @@ export class Lobby {
         try{
           const profile=await this.store.profile(id);
           if(!profile||this.peers.get(id)!==peer||peer.ws.readyState!==WebSocket.OPEN||generation!==peer.joinGeneration)return;
-          if(!nickname(profile.name)){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
+          if(profile.renameRequired||!nickname(profile.name)){this.send(peer,'error',{code:'NAME_REQUIRED'});return;}
           this.memberships.delete(id);peer.watch=undefined;peer.profile=profile;
           // Cosmetic only. Fixed model order, no user-supplied combat attributes.
-          const styles=this.styles(msg.styles);
+          const styles=allowedStyles(await this.store.career(id),this.styles(msg.styles));
+          if(this.peers.get(id)!==peer||generation!==peer.joinGeneration)return;
           this.queue.join({...profile,bot:false,styles},Date.now());this.sync(peer);
           this.tick(Date.now());
         }finally{peer.loading=false;}
@@ -400,7 +421,7 @@ export class Lobby {
     if(entry.persisted||entry.saving||now<entry.retryAt)return;
     entry.saving=true;entry.ratings??=rate(entry.match.placements());
     const m=entry.match;
-    void this.store.complete({id:m.id,createdAt:m.createdAt,finishedAt:m.finishedAt,rounds:m.turn,standings:entry.ratings}).then(async()=>{
+    void this.store.complete({id:m.id,createdAt:m.createdAt,finishedAt:m.finishedAt,rounds:m.turn,standings:entry.ratings,career:m.career}).then(async()=>{
       entry.persisted=true;
       for(const p of m.players.filter(p=>!p.bot)){
         const peer=this.peers.get(p.id);if(!peer)continue;
@@ -446,3 +467,4 @@ export class Lobby {
     }
   }
 }
+

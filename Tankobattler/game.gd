@@ -130,7 +130,7 @@ func lock_landscape():
 		DisplayServer.screen_set_orientation(DisplayServer.SCREEN_LANDSCAPE)
 
 func _exit_tree():
-	for player in [radio,music,fx,impact]:
+	for player in [music,fx,impact]:
 		player.stop()
 		player.stream=null
 
@@ -186,9 +186,8 @@ func _ready():
 		party_notice={"INVITED":"Приглашение отправлено","PARTY_BUSY":"Игрок занят или не в сети","PARTY_FULL":"Группа заполнена или вы не лидер","INVITE_EXPIRED":"Приглашение устарело","FRIEND_REQUIRED":"Приглашайте только друзей"}.get(data.get("status",""),"")
 		redraw())
 	net.direct_received.connect(_direct_received)
-	for k in ["hero","terrain"]: art[k]=load("res://assets/art/"+k+".webp")
-	for k in ["wordmark","insignia","coin","sound","music","menu","help","level","timer","shield","cross","refresh","lock","down","close","school","book","friends","trophy","link","arrow","box"]:
-		art[k]=load("res://assets/icons/"+k+".svg")
+	art.hero=load("res://assets/art/hero.webp")
+	art.wordmark=load("res://assets/icons/wordmark.svg")
 	texture_filter=CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	glow.gradient=Gradient.new()
 	glow.gradient.colors=PackedColorArray([Color("ffffff60"),Color("ffffff00")])
@@ -196,7 +195,7 @@ func _ready():
 	glow.fill_from=Vector2(.5,.5)
 	glow.fill_to=Vector2(1,.5)
 	frame_node.draw.connect(draw_preview)
-	for node in [music,fx,impact,radio,overlay,holiday_layer,modal,frame_node,name_edit,chat]: add_child(node)
+	for node in [music,fx,impact,overlay,holiday_layer,modal,frame_node,name_edit,chat]: add_child(node)
 	chat.setup(net,F)
 	name_edit.visible=false
 	name_edit.max_length=24
@@ -343,7 +342,6 @@ func _notification(what):
 	if what==NOTIFICATION_APPLICATION_PAUSED:
 		app_suspended=true
 		report_activity(true)
-		radio.stop()
 		active=false
 		reset_input()
 		save()
@@ -417,7 +415,7 @@ func _process(dt):
 		holiday_layer.queue_redraw()
 	tick(minf(dt,.15))
 	chat.sync(online_id if online_active else "",mode in ["prep","battle","result"] and panel=="",left)
-	crew_update()
+	update_tips()
 	if active and mode in ["prep","battle"] and panel=="" and (tutorial or upgrade_time.any(func(v):return v>0) or ui_time>0):
 		ui_time=ui_time+dt if tutorial or upgrade_time.any(func(v):return v>0) else 0.0
 		overlay.queue_redraw()
@@ -1126,7 +1124,7 @@ func txt(s,x,y,w,size=16,color=W,align=1,bold=false):
 func icon(k,x,y,s,c=W):
 	if k in Visuals.ICONS:
 		Visuals.icon(canvas,k,x,y,s,c)
-	else: canvas.draw_texture_rect(art[k],Rect2(x,y,s,s),false,c)
+	elif art.has(k): canvas.draw_texture_rect(art[k],Rect2(x,y,s,s),false,c)
 
 func hot(x,y,w,ht,key,k=0):
 	buttons.append([Rect2(Vector2(x,y)+(modal.position if canvas==modal else Vector2.ZERO),Vector2(w,ht)),key,k])
@@ -2119,11 +2117,7 @@ func draw_match_menu():
 	txt("Действия",b,y+190,416,21,W,0,true)
 	audio_toggle(a,y+213,392,"Музыка","music",profile.music)
 	audio_toggle(a,y+291,392,"Эффекты","sound",profile.sound)
-	if CREW_VOICE_ENABLED:
-		btn(a,y+368,190,49,"Речь "+("Вкл" if career.d.voice else "Выкл"),"career_option","voice")
-	else:
-		txt("Речь временно отключена",a,y+394,190,14,D,1)
-	btn(a+200,y+368,190,49,"Советы "+("Вкл" if career.d.tips else "Выкл"),"career_option","tips")
+	btn(a,y+368,392,49,"Советы "+("Вкл" if career.d.tips else "Выкл"),"career_option","tips")
 	var save_allowed=offline() and mode in ["prep","result"]
 	if save_allowed:
 		btn(b,y+213,416,67,"Сохранить и выйти","menu",0,false,"box",19)
@@ -2148,8 +2142,8 @@ func draw_identity():
 	canvas.draw_line(Vector2(149,228),Vector2(149,638),Color("ae8c51"),2)
 	if not first and not online_busy: small("close",653,245,"close")
 	txt("ПРОФИЛЬ КОМАНДИРА",182,266,420,14,G,0,true)
-	txt("Выберите позывной" if first else "Сменить позывной",182,305,470,30,W,0,true)
-	txt("Под этим именем вас увидят друзья и соперники." if first else "Рейтинг, победы и история матчей сохранятся.",182,344,494,17,D,0)
+	txt("Смените позывной" if online_profile.get("renameRequired",false) else ("Выберите позывной" if first else "Сменить позывной"),182,305,470,30,W,0,true)
+	txt("Рейтинг, победы и история матчей сохранятся." if online_profile.get("renameRequired",false) or not first else "Под этим именем вас увидят друзья и соперники.",182,344,494,17,D,0)
 	if online_busy:
 		rect(182,374,494,60,BG,L)
 		txt("Загружаем профиль…" if first else "Сохраняем позывной…",182,404,494,19,T,1,true)
@@ -2216,7 +2210,8 @@ func draw_account():
 		txt("Облик: "+LegendModel.SCHEMES[i][0]+"  ·  %d/%d"%[count,goal[2]],b+111,y+416,366,14,D,0)
 		bar(b+111,y+439,366,float(count)/goal[2],T if count>=goal[2] else G)
 	hot(b,y+347,494,112,"career_goal_open")
-	var note="Прогресс заданий хранится на устройстве. Не удаляйте данные игры."
+	var note="Прогресс сохранён на сервере." if career_server_ok else ("Ожидаем синхронизацию прогресса." if net.supports_career else "Прогресс пока на устройстве.")
+	if career_account_mismatch: note="Прогресс принадлежит другому аккаунту."
 	if not live: note="Для смены имени подключитесь к интернету."
 	if online_status!="" and not online_busy: note=online_status
 	lines(note,b,y+479,494,13)
@@ -2829,28 +2824,6 @@ const BUILDS=[
 var section=0
 var tank_idx=0
 var paint_angle=PI/2
-# Temporarily disable crew speech without changing the saved voice preference.
-const CREW_VOICE_ENABLED=false
-var radio=AudioStreamPlayer.new()
-var radio_next={}
-var last_call=0
-var friendly_losses=0
-const CALLS={
-	"start":[preload("res://assets/crew/start0.ogg"),preload("res://assets/crew/start1.ogg"),preload("res://assets/crew/start2.ogg")],
-	"check":[preload("res://assets/crew/check0.ogg"),preload("res://assets/crew/check1.ogg")],
-	"lost":[preload("res://assets/crew/lost0.ogg"),preload("res://assets/crew/lost1.ogg")],
-	"kill":[preload("res://assets/crew/kill0.ogg"),preload("res://assets/crew/kill1.ogg"),preload("res://assets/crew/kill2.ogg")],
-	"buy":[preload("res://assets/crew/buy0.ogg"),preload("res://assets/crew/buy1.ogg")],
-	"merge":[preload("res://assets/crew/merge0.ogg"),preload("res://assets/crew/merge1.ogg")],
-	"critical":[preload("res://assets/crew/critical0.ogg")],
-	"win":[preload("res://assets/crew/win0.ogg"),preload("res://assets/crew/win1.ogg")],
-	"defeat":[preload("res://assets/crew/defeat0.ogg")],
-	"course":[preload("res://assets/crew/course0.ogg")],
-	"finish":[preload("res://assets/crew/finish0.ogg")],
-}
-var crew_state=""
-var last_roster=""
-var last_kills=0
 var last_help=0
 
 func dispatch_career(key,k):
@@ -2874,15 +2847,7 @@ func dispatch_career(key,k):
 				if online_can_edit() and k in choices: net.action("doctrine",{"slot":k})
 			else: select_order(k)
 		"career_option":
-			if k=="voice" and not CREW_VOICE_ENABLED: return
-			career.d[k]=not career.d[k]
-			if k=="voice":
-				if career.d.voice: crew_line("check")
-				else: radio.stop()
-		"career_check":
-			if not CREW_VOICE_ENABLED: return
-			career.d.voice=true
-			crew_line("check")
+			if k=="tips": career.d.tips=not career.d.tips
 		"career_build": career.d.build=k if career.d.build!=k else -1
 		"career_rank": preview_rank=k
 		"career_select":
@@ -2949,8 +2914,8 @@ func draw_extension():
 			icon(["shield","cross","timer","heavy","main","support","artillery","recon","insignia"][id],xx+125,310,72,G)
 			txt(Doctrine.ITEMS[id][0],xx+6,417,310,21,W,1,true)
 			txt(Doctrine.ITEMS[id][1],xx+4,456,314,16,T)
-			btn(xx+18,491,286,58,"Принять","career_order",id,n==0)
-		txt("При истечении времени — первый вариант  ·  %d с"%ceili(clock) if online_active else "Подготовка приостановлена",x+28,612,1000,18,G)
+			btn(xx+18,491,286,58,"Принять","career_order",id,false)
+		txt("До боя: %d с  ·  Если не выбрать — первый вариант"%ceili(clock),x+28,612,1000,18,G)
 		txt("Уже действуют  ·  "+order_names(),x+28,682,1000,18,D)
 		return
 	wide_header(x,122,1056,career.rank_name(),"Опыт %d   /   Раундов %d   /   Прогресс на этом устройстве"%[career.d.xp,career.d.rounds],"insignia")
@@ -3046,10 +3011,7 @@ func draw_hangar():
 	txt("АНГАР",x+62,148,146,23,W,0,true)
 	for j in 4:
 		btn(x+206+j*151,128,142,41,["Медали","Задания","Сборки","Сезон"][j],"career_tab",j+1,false,"",16)
-	if CREW_VOICE_ENABLED:
-		btn(574,128,168,41,"Проверка связи","career_check",0,false,"headphones",14)
-	else:
-		btn(574,128,168,41,"Легенды","career_legend",tank_idx if tank_idx in career.LEGENDS else 5,true,"insignia",16)
+	btn(574,128,168,41,"Легенды","career_legend",tank_idx if tank_idx in career.LEGENDS else 5,true,"insignia",16)
 	small("close",755,127,"close")
 	hangar_bay(Rect2(-230,183,654,320))
 	icon(d.nation,-210,203,36)
@@ -3237,54 +3199,9 @@ func draw_damage(pos,size,hp):
 		if hp<=12: Visuals.effect(canvas,1,p,size*(.31 if hp else .74),.78)
 	if hp==0: canvas.draw_circle(pos,size*.24,Color("100f11a0"))
 
-func crew_line(event):
-	if not CREW_VOICE_ENABLED or not career.d.voice or not active: return
-	var now=Time.get_ticks_msec()
-	if event not in ["check","merge","critical","win","defeat","finish","course"] and (radio.playing or now<last_call): return
-	var clips=CALLS[event]
-	var n=radio_next.get(event,0)
-	radio_next[event]=(n+1)%clips.size()
-	radio.stream=clips[n]
-	radio.volume_db=-2.0
-	radio.pitch_scale=.94
-	radio.play()
-	last_call=now+int(radio.stream.get_length()*1000)+900
-
-func crew_update():
-	if mode=="menu":
-		if crew_state!="": radio.stop()
-		crew_state=""
-		return
-	if not active or players.is_empty(): return
-	var stamp="%s/%d"%[mode,turn]
+func update_tips():
+	if not active or players.is_empty() or mode!="prep" or panel!="" or tutorial or view or players[0].hp<=0: return
 	var p=players[0]
-	if crew_state!=stamp:
-		crew_state=stamp
-		last_roster=""
-		last_kills=0
-		friendly_losses=0
-		if mode=="battle" and not (online_active and online_bye) and p.hp>0: crew_line("start")
-		elif mode=="end": crew_line("win" if p.hp>0 else "defeat")
-		elif mode=="prep" and p.hp>0 and p.hp<=12: crew_line("critical")
-	if mode=="battle" and p.hp>0 and view==0 and not (online_active and online_bye) and fields.size() and not fields[0] is Dictionary:
-		var losses=fields[0].units.filter(func(u):return u.hp<=0 and not u.aux and u.side==1).size()
-		var ours=fields[0].units.filter(func(u):return u.hp<=0 and not u.aux and u.side==0).size()
-		if losses>last_kills: crew_line("kill")
-		elif ours>friendly_losses: crew_line("lost")
-		friendly_losses=ours
-		last_kills=losses
-	if mode!="prep" or panel!="" or tutorial or view or p.hp<=0: return
-	var value=0
-	var amount=0
-	for card in p.slots:
-		if card:
-			amount+=1
-			value+=[0,1,3,9][card.star]
-	var stamp_roster="%d/%d"%[value,amount]
-	if stamp_roster!=last_roster and last_roster!="":
-		var prev=last_roster.split("/")
-		if value>int(prev[0]): crew_line("merge" if amount<=int(prev[1]) else "buy")
-	last_roster=stamp_roster
 	if course_active or not career.d.tips or msg!="" or Time.get_ticks_msec()<last_help: return
 	last_help=Time.get_ticks_msec()+750
 	var tips=["8 монет в запасе дают +1 к доходу.","Третья копия повышает ранг машины.","Ромб в магазине отмечает выбранную сборку.","Скройте магазин для прогноза цели при переносе."]
@@ -3309,7 +3226,6 @@ func begin_course():
 	net.track_event(operation,"course_start")
 	players[0].coins=12
 	course_setup()
-	crew_line("course")
 
 func course_setup():
 	shop=[0,0,0,1,6] if turn==1 else [3,0,6,1,12]
@@ -3335,7 +3251,6 @@ func leave_course():
 	career.clear_report()
 	profile.taught=true
 	profile.save()
-	radio.stop()
 	redraw()
 
 func course_goal():
@@ -3693,5 +3608,6 @@ func draw_inbox():
 		btn(578,467,196,50,"Включены" if push.system else "Выключены","inbox_push","system",push.system)
 		lines(push.status,578,552,194,15)
 	else:
-		lines("Доступно в Android-сборке с Firebase.",578,354,194,16)
+		lines(push.status if push.status!="" else "Доступно в Android-сборке с Firebase.",578,354,194,16)
+
 

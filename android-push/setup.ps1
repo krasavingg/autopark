@@ -87,4 +87,14 @@ if (!$activity.SelectSingleNode('intent-filter')) {
   $activity.AppendChild($filter) | Out-Null
 }
 $doc.Save($manifest)
-Write-Host 'Firebase configured. Enable Gradle Build in Android export and keep the EXISTING package/signing key.'
+# The standard non-Gradle export silently omits this custom bridge. Enable the
+# existing Android preset only; never change package, version or signing keys.
+$preset = Join-Path $root 'Tankobattler/export_presets.cfg'
+if (!(Test-Path $preset)) { throw 'Create the Android export preset in Godot first.' }
+$cfg = [IO.File]::ReadAllText($preset)
+if (!$cfg.Contains('gradle_build/use_gradle_build=')) { throw 'Android export preset not found.' }
+$cfg = [regex]::Replace($cfg, '(?m)^gradle_build/use_gradle_build\s*=\s*(true|false)\s*$', 'gradle_build/use_gradle_build=true')
+$cfg = [regex]::Replace($cfg, '(?m)^permissions/post_notifications\s*=\s*(true|false)\s*$', 'permissions/post_notifications=true')
+[IO.File]::WriteAllText($preset, $cfg, $utf8)
+Write-Host 'Firebase configured. Gradle export enabled. Keep the EXISTING package/signing key; restart Godot if the export dialog was open.' 
+

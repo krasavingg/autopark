@@ -19,6 +19,9 @@ static func clean_name(raw:String)->String:
 static func valid_name(nick:String)->bool:
 	nick=clean_name(nick)
 	if nick.length()<2 or nick.length()>24 or nick.to_lower()=="командир": return false
+	var compact=RegEx.create_from_string("[^\\p{L}\\p{N}]").sub(nick.to_lower(),"",true)
+	var blocked=RegEx.create_from_string("ху[йеяюи]|хуесос|п[ие]зд|бля[дт]|п[ие]д(?:ор|ар|рил|рас)|долбо[её]б|fuck|shit|bitch|pidor|blyat|^кака[0-9]*$")
+	if blocked.search(compact) or RegEx.create_from_string("^командир[-_ ]?[a-f0-9]{8}$").search(nick.to_lower()): return false
 	var invalid=RegEx.create_from_string("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]")
 	return invalid.search(nick)==null and not nick.strip_edges().is_empty()
 
@@ -90,3 +93,4 @@ func ranked():
 	var pool=friends.filter(func(f):return f.snaps.size()>0)
 	pool.sort_custom(func(a,b):return abs(a.rating-me.rating)<abs(b.rating-me.rating))
 	return null if pool.is_empty() else pool[0]
+

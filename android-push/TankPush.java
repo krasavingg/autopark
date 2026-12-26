@@ -19,6 +19,7 @@ public final class TankPush extends GodotPlugin {
     private static final String CHANNEL = "tankobattler";
     private static final String PREFS = "tank_push";
     private volatile boolean fetching = false;
+    private volatile String tokenStatus = "WAITING";
     public TankPush(Godot godot) { super(godot); }
     @Override public String getPluginName() { return "TankPush"; }
 
@@ -26,6 +27,7 @@ public final class TankPush extends GodotPlugin {
         Activity a = getActivity();
         if (a == null || fetching) return;
         fetching = true;
+        tokenStatus = "WAITING";
         a.runOnUiThread(() -> {
             try {
                 NotificationManager mgr = a.getSystemService(NotificationManager.class);
@@ -34,12 +36,18 @@ public final class TankPush extends GodotPlugin {
                 }
                 FirebaseMessaging.getInstance().getToken().addOnCompleteListener(result -> {
                     fetching = false;
-                    if (result.isSuccessful() && result.getResult() != null)
+                    if (result.isSuccessful() && result.getResult() != null) {
                         a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("token", result.getResult()).apply();
+                        tokenStatus = "READY";
+                    } else {
+                        tokenStatus = "TOKEN_FAILED";
+                        android.util.Log.w("TankPush", "FCM token request failed");
+                    }
                 });
-            } catch (RuntimeException e) { fetching = false; }
+            } catch (RuntimeException e) { fetching = false; tokenStatus = "INIT_FAILED"; android.util.Log.w("TankPush", "Firebase initialization failed"); }
         });
     }
+    @UsedByGodot public String tokenState() { return tokenStatus; }
     @UsedByGodot public String currentToken() {
         Activity a = getActivity();
         return a == null ? "" : a.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("token", "");
@@ -72,3 +80,4 @@ public final class TankPush extends GodotPlugin {
         return id;
     }
 }
+

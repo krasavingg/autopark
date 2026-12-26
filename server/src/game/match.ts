@@ -1,5 +1,6 @@
 import {randomBytes,randomUUID} from 'node:crypto';
 import {Battle} from './battle';
+import {MatchGoals} from '../career';
 import {C, Card, COPIES, RNG, RULES_VERSION, SHOP_ODDS, Slot, STAR, XP_REQ, clamp} from './catalog';
 export interface Identity {id:string;name:string;rating:number;bot:boolean;styles?:number[]}
 export interface Player extends Identity {
@@ -27,6 +28,7 @@ export function botsFor(players:Identity[]):Identity[]{
 }
 export class Match {
   readonly id=randomUUID();readonly createdAt:number;readonly players:Player[];
+  readonly career:Record<string,MatchGoals>={};
   // One shuffled deck for all seats, isolated from the economy and combat RNG.
   private deck=Array.from({length:9},(_,i)=>i);
   private orders:number[][]=[[],[],[],[]];
@@ -222,6 +224,13 @@ export class Match {
         const p=this.players[seat];if(p.hp<=0)continue;p.roundDamage=Math.max(0,-score);p.hp=Math.max(0,p.hp-p.roundDamage);
         if(p.hp===0){p.eliminatedRound=this.turn;p.eliminationOrder=eliminationOrder;p.shop=[];p.frozen=false;}
         else this.reward(p,score);
+        if(!p.bot){
+          const goals=this.career[p.id]??={};
+          if(p.lv>=6)goals.rank_lv6=true;
+          if(p.lv>=7)goals.rank_lv7=true;
+          if(p.streak>=3)goals.rank_streak3=true;
+          if(this.battles[i].report().some(u=>u.side===Number(seat===b)&&!u.aux&&u.star>=3))goals.rank_star3=true;
+        }
       }
     }
     for(const seat of this.bye)if(this.players[seat].hp>0)this.reward(this.players[seat],0,true);
@@ -274,3 +283,4 @@ export class Match {
   }
   get finishedAt(){return this.endAt;}
 }
+

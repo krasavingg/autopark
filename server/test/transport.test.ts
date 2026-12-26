@@ -60,7 +60,7 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     assert(states.every(s=>s.id===states[0].id&&s.players.every((p:any)=>!p.bot)));
     // Validate model constraints on every peer's copy, including opponents.
     for(const state of states)for(const peer of state.players){
-      assert.deepEqual(peer.styles,styles.map((v,i)=>[0,5,11].includes(i)?v:0));
+      assert.deepEqual(peer.styles,styles.map((v,i)=>i===0?v:[5,11].includes(i)?v%4:0));
     }
     const state=states[0],p=state.players[state.me],c=clients[0];
     c.send({type:'chat',matchId:'other',text:'wrong room'});
@@ -110,9 +110,9 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
 });
 
 test('nickname required, editable between games on the same account, locked in queue',{timeout:5000},async()=>{
-  const store=new MemoryStore(),guest=await store.guest('Командир');
+  const store=new MemoryStore(),guest=await store.guest('LegacyCommander');
   const player=store.players.get(guest.profile.id)!;
-  Object.assign(player,{rating:1174,games:16,wins:4});
+  Object.assign(player,{name:'Командир',rating:1174,games:16,wins:4});
   const http=createHttpServer(),lobby=new Lobby(store);
   lobby.attach(http);
   http.listen(0,'127.0.0.1');await once(http,'listening');
@@ -127,8 +127,10 @@ test('nickname required, editable between games on the same account, locked in q
   try{
     await next('hello');
     send({type:'auth',token:guest.token,rulesVersion:RULES_VERSION});
-    assert.deepEqual(await next('authenticated'),player);await next('queue');
+    const legacy=await next('authenticated');assert.equal(legacy.renameRequired,true);assert.notEqual(legacy.name,player.name);await next('queue');
     send({type:'join'});assert.equal((await next('error')).code,'NAME_REQUIRED');
+    send({type:'career_sync',base:0,data:{xp:17,active_legend_goal:[5,1]}});
+    const synced=await next('career');assert.equal(synced.data.xp,17);assert.deepEqual(synced.data.active_legend_goal,[5,1]);
     send({type:'set_name',name:' командир '});assert.equal((await next('error')).code,'NAME_REQUIRED');
     send({type:'set_name',name:' Байкал '});
     const renamed=await next('profile');
@@ -141,3 +143,4 @@ test('nickname required, editable between games on the same account, locked in q
     send({type:'set_name',name:'Поздно'});assert.equal((await next('error')).code,'NAME_LOCKED');
   }finally{ws.terminate();lobby.close();http.close();}
 });
+

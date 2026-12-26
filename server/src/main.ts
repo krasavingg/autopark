@@ -24,7 +24,7 @@ class Api{
     if(++lim.count>20)throw new HttpException('Too many requests',429);
     this.signupLimits.set(ip,lim);
     const name=nickname(body&&typeof body==='object'&&'name'in body?body.name:null);
-    if(!name)throw new BadRequestException('Choose a nickname of 2–24 characters');
+    if(!name)throw new BadRequestException('NAME_REJECTED');
     const signupKey=body&&typeof body==='object'&&'signupKey'in body?body.signupKey:undefined;
     if(signupKey!==undefined&&(typeof signupKey!=='string'||!/^[a-f0-9]{64}$/.test(signupKey)))throw new BadRequestException('Invalid signup key');
     try{return await this.store.guest(name,signupKey);}
@@ -36,6 +36,7 @@ class Api{
     const profile=await this.store.authenticate(match[1]);if(!profile)throw new UnauthorizedException();return profile;
   }
   @Get('me')@ApiBearerAuth()me(@Headers('authorization')header?:string){return this.auth(header);}
+  @Get('me/career')@ApiBearerAuth()async career(@Headers('authorization')header?:string){return this.store.career((await this.auth(header)).id);}
   @Get('me/history')@ApiBearerAuth()async history(@Headers('authorization')header?:string){return this.store.history((await this.auth(header)).id);}
   @Get('me/rank')@ApiBearerAuth()async rank(@Headers('authorization')header?:string){return this.store.rank((await this.auth(header)).id);}
   @Get('leaderboard')leaderboard(){return this.store.leaderboard();}
@@ -56,7 +57,7 @@ async function bootstrap(){
   const stopPush=await startPush(store);
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.12').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.13').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());
@@ -66,3 +67,4 @@ async function bootstrap(){
   process.once('SIGTERM',()=>void shutdown());process.once('SIGINT',()=>void shutdown());
 }
 void bootstrap().catch(err=>{console.error(err);process.exit(1);});
+

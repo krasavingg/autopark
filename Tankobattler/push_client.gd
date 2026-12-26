@@ -27,13 +27,16 @@ func setup(net):
 	if OS.get_name()=="Android" and Engine.has_singleton("TankPush"):
 		bridge=Engine.get_singleton("TankPush")
 		bridge.refreshToken()
+	elif OS.get_name()=="Android":
+		status="В APK нет TankPush. Соберите через Gradle после setup.ps1."
+	else: status="Доступно на Android с Firebase."
 	network.authenticated.connect(func(_profile):last_signature="";next_poll=0)
 	network.push_registered.connect(func(data):
 		if bridge and bool(data.get("social",false))==(social and bool(bridge.notificationsAllowed())) and bool(data.get("system",false))==(system and bool(bridge.notificationsAllowed())):
 			last_signature=pending_signature
 			last_owner=pending_owner
 			register_at=Time.get_ticks_msec()+600000
-			status="Настройки синхронизированы")
+			status="FCM на сервере не настроен" if network.push_ready==false else "Настройки синхронизированы")
 func save():
 	config.set_value("push","installation",installation)
 	config.set_value("push","social",social)
@@ -63,9 +66,12 @@ func poll():
 		refresh_at=now+(60000 if token=="" else 900000)
 		bridge.refreshToken()
 	if token=="":
-		status="Ожидаем Firebase"
+		var reason=str(bridge.tokenState()) if bridge.has_method("tokenState") else "WAITING"
+		status="Ошибка Firebase: проверьте настройки проекта" if reason=="INIT_FAILED" else ("Не удалось получить FCM-токен. Проверьте Google Play Services и сеть." if reason=="TOKEN_FAILED" else "Ожидаем Firebase")
 	elif not network.is_authorized() or not network.supports_notifications:
 		status="Нет подключения к серверу"
+	elif network.push_ready==false:
+		status="FCM на сервере не настроен"
 	elif social or system:
 		status="Уведомления разрешены" if allowed else "Разрешите уведомления в настройках Android"
 	else:status="Push отключены"
@@ -77,3 +83,4 @@ func poll():
 				pending_signature=signature
 				pending_owner=owner
 	return old!=status or clicked!=""
+

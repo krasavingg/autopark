@@ -29,6 +29,13 @@ var online_strike_end=[]
 var online_reconnecting=false
 var signup_retry_at=0
 var renaming=false
+var career_pending_at=0
+var career_next_sync=0
+var career_sent={}
+var career_last_payload={}
+var career_server_ok=false
+var career_account_mismatch=false
+
 var online_session_path="user://online_session.dat"
 
 func init_online():
@@ -44,6 +51,7 @@ func init_online():
 	net.match_left.connect(_online_left)
 	net.rating_changed.connect(_online_rating)
 	net.profile_changed.connect(_online_profile_changed)
+	net.career_received.connect(_career_received)
 	net.leaderboard_changed.connect(func():
 		if panel=="leaderboard": refresh.emit())
 	net.failed.connect(_online_error)
@@ -114,6 +122,12 @@ func _guest_created():
 
 func _cache_profile(p):
 	online_profile=p
+	if p.get("renameRequired",false):
+		profile.rank_cache=p.duplicate()
+		profile.me.name=str(p.name)
+		profile.save()
+		if mode=="menu": panel="identify"
+		return
 	if not online_named(): return
 	if profile.rank_cache!=p or profile.me.name!=p.name:
 		profile.me.name=p.name
@@ -130,7 +144,7 @@ func _online_profile_changed(p):
 	refresh.emit()
 
 func online_named():
-	return profile.valid_name(str(online_profile.get("name","")))
+	return not online_profile.get("renameRequired",false) and profile.valid_name(str(online_profile.get("name","")))
 
 func connect_profile():
 	if online_busy: return
@@ -151,6 +165,13 @@ func submit_nickname(raw):
 	var nick=profile.clean_name(raw)
 	if not profile.valid_name(nick):
 		_online_error("NAME_REQUIRED")
+		return
+	if online_profile.get("renameRequired",false):
+		if not net.is_authorized():
+			online_status="Подключитесь к интернету, чтобы сменить позывной."
+			refresh.emit()
+			return
+		_send_rename(nick)
 		return
 	if panel=="rename":
 		if not net.is_authorized():
@@ -223,7 +244,7 @@ func update_party_presence():
 	if not net.is_authorized() or not net.supports_party:
 		last_party_presence=-1
 		return
-	var available=mode=="menu" or online_active
+	var available=(mode=="menu" or online_active) and not online_profile.get("renameRequired",false)
 	if last_party_presence!=int(available) and net.presence(available,online_styles()):
 		last_party_presence=int(available)
 
@@ -252,6 +273,11 @@ func online_cancel():
 
 func _online_authenticated(p):
 	_cache_profile(p)
+	career_pending_at=0
+	career_next_sync=0
+	career_server_ok=false
+	career_account_mismatch=not str(career.d.server_owner).is_empty() and career.d.server_owner!=p.id
+
 	if panel=="friends": net.social()
 	last_party_presence=-1
 	update_party_presence()
@@ -264,7 +290,9 @@ func _online_authenticated(p):
 		if not profile.signup_key.is_empty():
 			profile.signup_key=""
 			profile.save()
-	if not online_named() and profile.valid_name(profile.me.name):
+	if p.get("renameRequired",false):
+		online_status="Ваш позывной нарушает правила игры. Выберите новый."
+	elif not online_named() and profile.valid_name(profile.me.name):
 		_send_rename(profile.me.name)
 	if not online_leave_pending.is_empty():
 		_send_online_leave()
@@ -317,18 +345,18 @@ func _online_disconnected(code):
 
 var nickname_conflict=false
 func _online_error(code):
-	if code=="GUEST_LOGIN_FAILED_409":
+	if code in ["GUEST_LOGIN_FAILED_409","GUEST_LOGIN_FAILED_400"]:
 		nickname_conflict=true
 		signup_retry_at=0
 		if mode=="menu": panel="identify"
-		code="NAME_TAKEN"
+		code="NAME_TAKEN" if code=="GUEST_LOGIN_FAILED_409" else "NAME_REQUIRED"
 	online_busy=false
 	renaming=false
 	if net.token.is_empty() and not profile.signup_key.is_empty() and code not in ["NAME_REQUIRED","NAME_TAKEN"]:
 		signup_retry_at=Time.get_ticks_msec()+60000
 	var labels={
 		"NAME_TAKEN":"Позывной уже занят. Выберите другой.",
-		"NAME_REQUIRED":"Выберите позывной от 2 до 24 символов. «Командир» использовать нельзя.",
+		"NAME_REQUIRED":"Выберите допустимый позывной от 2 до 24 символов, без оскорблений и ненормативной лексики.",
 		"PARTY_LEADER":"Поиск запускает лидер группы.",
 		"PARTY_BUSY":"Участники должны быть в меню и не находиться в другом матче.",
 		"NAME_LOCKED":"Сменить имя можно между матчами, вне очереди.",
@@ -542,7 +570,7 @@ func _online_state(state):
 		var star3=false
 		if participated and state.get("report") is Array:
 			star3=state.report.any(func(u):return int(u.get("side",-1))==report_side and not u.get("aux",false) and int(u.get("star",0))>=3)
-		career.record_ranked_match(online_id,int(own.lv),int(own.streak),star3,online_place if mode=="end" else 0,participated)
+		if not net.supports_career: career.record_ranked_match(online_id,int(own.lv),int(own.streak),star3,online_place if mode=="end" else 0,participated)
 		# Keep the battle timer display valid even after reconnecting straight to results.
 		view=clampi(view,0,pairs.size()-1)
 	if mode=="prep" and panel=="" and not choices.is_empty() and not players[0].ready: panel="orders"
@@ -653,6 +681,11 @@ func online_leave_end():
 	online_request_leave()
 
 func tick(dt):
+	if mode=="menu" and online_profile.get("renameRequired",false) and panel!="identify":
+		panel="identify"
+		online_status="Ваш позывной нарушает правила игры. Выберите новый."
+		refresh.emit()
+	_career_tick()
 	if nickname_conflict and mode=="menu" and panel!="identify":
 		panel="identify"
 		online_status="Позывной уже занят. Выберите другой."
@@ -692,3 +725,31 @@ func tick(dt):
 		result_wait=maxf(0.0,(online_deadline-now)/1000.0)
 		if before!=ceili(result_wait): refresh.emit()
 
+
+
+func _career_tick():
+	if not net.is_authorized() or not net.supports_career or career_account_mismatch: return
+	var now=Time.get_ticks_msec()
+	if career_pending_at>0 and now-career_pending_at<10000: return
+	if now<career_next_sync: return
+	var payload=career.sync_payload()
+	# Sync after changes promptly, and poll for authoritative ranked results.
+	var dirty=not career_server_ok or payload!=career_last_payload
+	career_next_sync=now+(2000 if dirty else 15000)
+	if (net.sync_career(payload,int(career.d.server_revision)) if dirty else net.get_career()):
+		career_sent=payload
+		career_pending_at=now
+		career_last_payload=payload
+
+func _career_received(state):
+	if career_account_mismatch: return
+	var current=career.sync_payload()
+	# Do not overwrite a newer local choice made while a request was in flight.
+	var accept=current==career_sent
+	career.merge_server(state,str(net.profile.get("id","")),accept)
+	career_server_ok=true
+	career_pending_at=0
+	if not accept: career_next_sync=0
+	else: career_last_payload=career.sync_payload()
+	last_party_presence=-1
+	refresh.emit()
