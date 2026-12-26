@@ -385,7 +385,7 @@ func _input(event):
 		redraw()
 
 func _process(dt):
-	if panel=="legends" or (panel=="career" and section==0 and career.legend_equipped(tank_idx)):
+	if tank_idx in career.LEGENDS and (panel in ["legends","paints"] or (panel=="career" and section==0)):
 		if legend_yaw!=legend_target:
 			legend_yaw=move_toward(legend_yaw,legend_target,dt*3.1)
 			modal.queue_redraw()
@@ -2871,7 +2871,7 @@ func dispatch_career(key,k):
 			tank_idx=k
 			career.d.favorite=tank_idx
 		"career_rotate":
-			if panel=="career" and career.legend_equipped(tank_idx): legend_target+=PI/4
+			if tank_idx in career.LEGENDS: legend_target+=PI/4
 			else: paint_angle+=PI/2
 		"career_legend":
 			if not career.LEGENDS.has(k): return
@@ -3030,8 +3030,8 @@ func draw_hangar():
 	for j in 3:
 		btn(200+j*71,202,65,39,"★".repeat(j+1),"career_rank",j+1,preview_rank==j+1,"",16)
 	var side=absf(sin(paint_angle))>.75
-	if career.legend_equipped(tank_idx):
-		legend_preview(tank_idx,Rect2(-153,242,504,246))
+	if tank_idx in career.LEGENDS:
+		legend_preview(tank_idx,Rect2(-153,242,504,246),career.legend_equipped(tank_idx),m.paint,preview_rank)
 	else:
 		draw_armour(tank_idx,Vector2(94,369),336 if side else 185,paint_angle,preview_rank,0)
 	hot(-223,278,626,170,"career_rotate")
@@ -3516,17 +3516,18 @@ var legend_view=null
 var legend_yaw=-.53
 var legend_target=-.53
 
-func legend_preview(i,area):
+func legend_preview(i,area,kit=true,paint=0,rank=1):
+	var tint=Color.WHITE if kit else career.COLORS[paint]
 	if DisplayServer.get_name()=="headless":
-		Arena.legend(canvas,i,area.get_center(),area.size.y*1.24,PI*.5)
+		Arena.legend(canvas,i,area.get_center(),area.size.y*1.24,PI*.5,rank,0,tint,kit)
 		return
 	if legend_view==null:
 		legend_view=LegendView.new()
 		add_child(legend_view)
-	legend_view.display(i,legend_yaw)
+	legend_view.display(i,legend_yaw,false,kit,rank)
 	var shadow_size=Vector2(area.size.x*.85,area.size.y*.32)
 	canvas.draw_texture_rect(glow,Rect2(area.get_center()+Vector2(-30,area.size.y*.31)-shadow_size*.5,shadow_size),false,Color("000000df"))
-	canvas.draw_texture_rect(legend_view.get_texture(),area,false)
+	canvas.draw_texture_rect(legend_view.get_texture(),area,false,tint)
 
 func draw_legends():
 	var scheme=LegendModel.SCHEMES[tank_idx]
@@ -3572,16 +3573,23 @@ func draw_legends():
 	txt("Облик меняет внешний вид машины и не влияет на её характеристики.",-214,743,1000,13,D)
 
 var preview_paint=0
+func paint_label(paint):
+	# The T-90 contract and the level-10 paint would otherwise share a name.
+	return "Бронзовый" if tank_idx==5 and paint==2 else career.PAINT[paint]
+
 func draw_paints():
 	rect(-240,122,1056,640,P,L,9)
 	wide_header(-240,122,1056,C.roster[tank_idx].name+"   /   Окраски","Примеряйте любой вариант. В бой попадёт только выбранная окраска.","box")
 	btn(584,136,153,51,"‹  Назад","close",0,false,"",19)
 	var unlocked=career.paints(tank_idx)
 	hangar_bay(Rect2(-214,216,615,319))
-	Arena.tank(canvas,tank_idx,Vector2(88,373),350 if absf(sin(paint_angle))>.75 else 210,paint_angle,career.COLORS[preview_paint],true,preview_rank)
+	if tank_idx in career.LEGENDS:
+		legend_preview(tank_idx,Rect2(-182,229,547,267),false,preview_paint,preview_rank)
+	else:
+		Arena.tank(canvas,tank_idx,Vector2(88,373),350 if absf(sin(paint_angle))>.75 else 210,paint_angle,career.COLORS[preview_paint],true,preview_rank)
 	hot(-214,216,615,319,"career_rotate")
 	txt("Нажмите для поворота",-207,512,600,15,D)
-	txt(career.PAINT[preview_paint],423,250,350,27,G,0,true)
+	txt(paint_label(preview_paint),423,250,350,27,G,0,true)
 	for j in 3: btn(423+j*120,285,112,45,"★".repeat(j+1),"career_rank",j+1,preview_rank==j+1)
 	var equipped=-1 if career.legend_equipped(tank_idx) else career.model(tank_idx).paint
 	lines(["Доступен изначально","Пройдите курс молодого бойца","Достигните уровня мастерства 10","Наберите 300 очков зимнего сезона","Достигните уровня мастерства 30"][preview_paint],426,369,349,17)
@@ -3592,7 +3600,7 @@ func draw_paints():
 		var x=-214+j*202
 		rect(x,552,194,185,BG,G if preview_paint==j else L)
 		Arena.tank(canvas,tank_idx,Vector2(x+97,616),134,PI/2,career.COLORS[j],true,preview_rank)
-		txt(career.PAINT[j],x,684,194,18,W,1,true)
+		txt(paint_label(j),x,684,194,18,W,1,true)
 		txt("Установлен" if equipped==j else ("Доступен" if j in unlocked else "Закрыт"),x,711,194,14,T if j in unlocked else D)
 		hot(x,552,194,185,"career_swatch",j)
 

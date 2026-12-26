@@ -8,7 +8,27 @@ func run():
 	g.net.configure("http://127.0.0.1:1")
 	g.panel=""
 	g.act("career_tab",0)
-	for i in [5,11,17]:
+	var view=g.LegendView.new()
+	root.add_child(view)
+	for i in g.C.roster.size():
+		if g.C.roster[i].cost!=5: continue
+		assert(i in g.career.LEGENDS and i in g.LegendModel.SCHEMES)
+		assert(g.Arena.LEGEND_ATLAS[i].get_size()==Vector2(640,1280))
+		view.display(i,0,false,false)
+		var factory=view.tank.mesh
+		assert(factory.get_surface_count()==1 and factory.get_aabb().size.x>9)
+		view.display(i,PI/4,false,false)
+		assert(view.tank.mesh==factory)
+		view.display(i,PI/4,false,true)
+		assert(view.tank.mesh.surface_get_array_index_len(0)>factory.surface_get_array_index_len(0))
+		g.act("career_select",i)
+		var old_target=g.legend_target
+		g.act("career_rotate",0)
+		assert(g.legend_target>old_target)
+		g.act("career_paint",0)
+		g.act("career_rotate",0)
+		assert(g.legend_target>old_target+0.9)
+		g.close()
 		g.act("career_legend",i)
 		var m=g.career.model(i)
 		for goal in g.career.LEGENDS[i]: m[goal[0]]=goal[2]
@@ -18,9 +38,15 @@ func run():
 		m.rounds+=1
 		g.act("career_legend_apply",0)
 		assert(g.career.legend_equipped(i) and g.online_styles()[i]==20)
+		m.paint=1
+		g.act("career_legend_apply",0)
+		assert(not g.career.legend_equipped(i) and g.online_styles()[i]==4)
+		g.act("career_legend_apply",0)
+		assert(g.career.legend_equipped(i) and g.online_styles()[i]==20)
 		g.act("career_spin",-1)
 		assert(g.legend_target<g.legend_yaw)
 		g.close()
+	view.queue_free()
 	var saved=load("res://career.gd").new()
 	for i in [5,11,17]: assert(saved.legend_equipped(i))
 	assert(not saved.legend_unlocked(1))

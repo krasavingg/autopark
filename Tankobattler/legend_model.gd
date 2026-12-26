@@ -1,34 +1,28 @@
 extends RefCounted
-## Low-poly hangar models, in local axes +X forward, +Y up, Z across.
-## Each colour group is baked into a single surface, independent of part count.
+## +X forward, +Y up, Z across. One indexed surface per vehicle.
 const SCHEMES={
-	5:["Жар-птица","831626","eb3924","ffb741","ff620b","330f1d"],
-	11:["Полярный волк","93aabc","e4e9ec","4086af","24eaff","20324b"],
-	17:["Нефритовый дракон","007568","28bf97","ffce58","82ffd3","092f31"]
+	5: ["Ветеран","6c7051","625f43","debd81"],
+	11: ["Буря в пустыне","968c72","c8a572","ecc589"],
+	17: ["Спецрезерв","5d6b52","4a5855","a7c7bc"]
 }
-const RUBBER=Color("151924")
-const IRON=Color("333e4b")
-const STEEL=Color("718294")
-const EDGE=Color("b1bec8")
-var parts={}
+const RUBBER=Color("2a2926")
+const IRON=Color("474640")
+const STEEL=Color("827b6b")
+const GLASS=Color("233639")
+const CLOTH=Color("8b7453")
+const WHITE=Color("dcd4b6")
 var hull:Color
-var accent:Color
-var trim:Color
-var lamp:Color
 var dark:Color
-
+var trim:Color
+var field:bool
+var rng=RandomNumberGenerator.new()
+var surface=SurfaceTool.new()
 func face(a:Vector3,b:Vector3,c:Vector3,col:Color):
-	var key=col==lamp
-	if not parts.has(key):
-		var s=SurfaceTool.new()
-		s.begin(Mesh.PRIMITIVE_TRIANGLES)
-		parts[key]=s
-	var surface=parts[key]
 	var norm=(b-a).cross(c-a).normalized()
 	if norm.is_zero_approx(): return
 	for p in [a,c,b]:
 		surface.set_normal(norm)
-		surface.set_color(col)
+		surface.set_color(Color(col,1.0 if col in [hull,trim,dark] else 0.0))
 		surface.add_vertex(p)
 
 func quad(a,b,c,d,col):
@@ -92,191 +86,287 @@ func wing(points:Array,side:int,y,h,col,scale_top=1.,shift=0.):
 	if area<0: ring.reverse()
 	extrude(ring,y,h,col,scale_top,shift)
 
-func chassis(i):
-	var wheels=7 if i==11 else 6
-	box(-.14,.91,0,6.45,.95,3.04,IRON,.48,.94,.045)
-	box(-.05,1.31,0,6.84,.53,3.58,dark,.31,.92,.034)
-	for s in [-1,1]:
-		var z=1.53*s
-		box(-.12,.66,z,6.09,.98,.79,RUBBER,.25)
-		for j in wheels:
-			var x=lerpf(-2.66,2.52,float(j)/(wheels-1))
-			var r=.42 if i==11 else .485
-			wheel(x,.626,z,r,.79,RUBBER)
-			wheel(x,.626,z+s*.404,r*.81,.05,IRON)
-			wheel(x,.626,z+s*.441,r*.6,.046,dark)
-			wheel(x,.626,z+s*.47,r*.34,.035,trim if j in [0,wheels-1] else STEEL)
-			wheel(x,.626,z+s*.5,r*.17,.045,IRON)
-			for k in 6:
-				var pos=Vector2.from_angle(k*PI/3)*r*.52
-				wheel(x+pos.x,.626+pos.y,z+s*.482,.032,.02,STEEL)
-		for j in 28:
-			var x=-3.07+.22*j
-			box(x,.102,z,.18,.15,.87,IRON)
-			box(x,.053,z,.116,.095,.64,RUBBER)
-		for end in [-1,1]:
-			for j in 10:
-				var a=(j+.5)*PI/10
-				var x=-.12+end*(2.94+.5*sin(a))
-				var y=.67+.52*cos(a)
-				box(x,y,z,.17,.165,.86,IRON)
-				box(x+end*.08*sin(a),y+.08*cos(a),z,.086,.084,.56,STEEL)
-		box(-.12,1.31,z,6.93,.19,1.01,STEEL,.16)
-		for k in 7:
-			var x=-2.98+k*.961
-			box(x,1.18,s*1.98,.93,.60,.21,dark,.047,.98,.06)
-			box(x+.03,1.27,s*2.087,.825,.39,.042,hull if k%3!=0 else accent)
-			box(x,1.47,s*1.61,.91,.16,.89,hull,.064,.94,.04)
-			box(x+.29,1.575,s*1.61,.066,.048,.73,trim)
-			for j in [-1,1]: wheel(x+j*.31,1.35,s*2.116,.038,.03,STEEL)
-		# Luminous running lights flank a wedge of glacis armour.
-		box(3.27,1.46,1.46*s,.28,.35,.73,IRON,.09,.97,.05)
-		box(3.432,1.48,1.46*s,.06,.147,.55,lamp)
-		box(3.47,1.48,1.46*s,.052,.17,.05,IRON)
-		box(-3.52,1.35,s*1.42,.27,.15,.39,trim)
-		for j in 3:
-			var tz=s*(.18+.32*j)
-			box(3.21,1.14,tz,.234,.365,.282,IRON,.032)
-			box(3.335,1.17,tz,.025,.225,.21,hull)
-		rod(Vector3(3.17,.85,.77*s),Vector3(3.36,.85,.77*s),.135,STEEL)
-		for k in 6:
-			var x=-2.7+.966*k
-			box(x,.972,2.088*s,.46,.085,.029,trim if k in [0,5] else STEEL)
-		for k in 3:
-			var x=-1.42+.96*k
-			if i==5:
-				rod(Vector3(x-.28,1.42,2.121*s),Vector3(x+.14,1.12,2.121*s),.048,trim,.011,5)
-				rod(Vector3(x-.10,1.42,2.121*s),Vector3(x+.31,1.12,2.121*s),.044,trim,.01,5)
-			elif i==11:
-				box(x,1.27,2.128*s,.316,.305,.026,dark)
-				box(x,1.27,2.153*s,.163,.167,.023,lamp)
-			else:
-				rod(Vector3(x-.29,1.25,2.129*s),Vector3(x,1.42,2.129*s),.044,trim,-1.,5)
-				rod(Vector3(x,1.42,2.129*s),Vector3(x+.29,1.25,2.129*s),.044,trim,-1.,5)
-		for k in 3:
-			xplate(2.16+.42*k,s)
-		for k in 9:
-			box(-3.18+k*.138,1.639,.66*s,.077,.095,.9,IRON)
-		box(-2.68,1.655,1.16*s,1.22,.065,.044,trim)
-	box(-.03,1.594,0,6.4,.15,2.35,hull,.3,.985,.025)
-	box(2.45,1.707,0,1.37,.11,.73,dark,.19)
-	for k in 3:
-		for s in [-1,1]:
-			var x=3.12-.285*k
-			wing([[x,0],[x-.2,.33],[x-.32,.33],[x-.12,0]],s,1.767,.025,trim if k==0 else accent)
-	disk(0,1.65,0,1.46,.17,IRON)
-	disk(0,1.82,0,1.435,.075,trim)
-	disk(0,1.895,0,1.44,.095,dark)
+# A plate in an arbitrary local basis. Its long and short edges may slope.
+func plate(p:Vector3,u:Vector3,v:Vector3,h:float,col:Color):
+	var n=u.cross(v).normalized()*h
+	var a=p-(u+v)*.5
+	var b=a+u
+	var c=b+v
+	var d=a+v
+	quad(a,d,c,b,col)
+	quad(a+n,b+n,c+n,d+n,col)
+	for pair in [[a,b],[b,c],[c,d],[d,a]]:
+		quad(pair[0],pair[1],pair[1]+n,pair[0]+n,col.darkened(.16))
 
-func xplate(x,s):
-	box(x,1.675,.794*s,.387,.128,.81,hull,.08,.92,.05)
-	box(x+.118,1.746,.794*s,.05,.024,.72,accent)
+func running_gear(i,s):
+	var z=1.48*s
+	var count=7 if i==11 else 6
+	var r=.405 if count==7 else .46
+	var metal=Color("645a49") if field else IRON
+	for k in count:
+		var x=lerpf(-2.51,2.4,float(k)/(count-1))
+		wheel(x,.57,z,r,.69,RUBBER)
+		wheel(x,.57,z+s*.348,r*.8,.055,dark)
+		wheel(x,.57,z+s*.38,r*.69,.03,hull)
+		wheel(x,.57,z+s*.406,r*.34,.066,dark)
+		wheel(x,.57,z+s*.45,r*.21,.054,trim)
+		for j in 8:
+			var p=Vector2.from_angle(j*PI/4)*r*.48
+			rod(Vector3(x+p.x,.57+p.y,z+s*.396),Vector3(x+p.x,.57+p.y,z+s*.421),.027,metal,-1,6)
+	for end in [-1,1]:
+		wheel(end*3.0,.76,z,.374,.67,metal)
+		wheel(end*3.0,.76,z+s*.353,.30,.043,dark)
+		wheel(end*3.0,.76,z+s*.388,.17,.054,STEEL)
+	# Individual shoes on a continuous path around the idler and sprocket.
+	var path=[]
+	for k in 27: path.append(Vector2(-2.66+k*.2,.069))
+	for k in 10: path.append(Vector2(2.94+.49*sin(k*PI/9),.67-.55*cos(k*PI/9)))
+	for k in 28: path.append(Vector2(2.70-k*.2,1.22))
+	for k in 10: path.append(Vector2(-2.94-.49*sin(k*PI/9),.67+.55*cos(k*PI/9)))
+	for k in path.size():
+		var a=path[k-1]
+		var b=path[k]
+		var p=Vector3((a.x+b.x)*.5,(a.y+b.y)*.5,z)
+		var u=Vector3(b.x-a.x,b.y-a.y,0)
+		var n=u.cross(Vector3.BACK).normalized()
+		plate(p-n*.05,u,Vector3.BACK*.78,.105,metal)
+		plate(p+n*.055,u*.62,Vector3.BACK*.58,.038,RUBBER)
+		rod(p+u*.44-Vector3.BACK*.41,p+u*.44+Vector3.BACK*.41,.036,STEEL,-1,5)
+
+func chassis(i):
+	box(-.28,.82,0,6.03,.86,2.65,dark,.24)
+	box(-.68,1.31,0,5.63,.43,2.65,hull,.14,.98,.021)
+	# Upper glacis, lower nose and the driver's hatch.
+	var slope=Vector3(1.59,-.48,0)
+	plate(Vector3(2.65,1.21,0),slope,Vector3.FORWARD*2.52,.11,hull)
+	plate(Vector3(3.06,.77,0),Vector3(.78,.54,0),Vector3.FORWARD*2.38,.1,dark)
+	disk(1.72,1.51,0,.378,.09,dark)
+	disk(1.72,1.60,0,.322,.035,hull)
+	box(2.01,1.64,0,.134,.13,.47,dark,.02)
+	box(2.08,1.66,0,.02,.079,.35,GLASS)
+	for s in [-1,1]:
+		running_gear(i,s)
+		box(-.21,1.305,1.51*s,6.65,.17,.936,dark,.08)
+		plate(Vector3(3.23,1.24,1.52*s),Vector3(.52,-.30,0),Vector3.FORWARD*.9,.09,hull)
+		plate(Vector3(3.49,.96,1.52*s),Vector3(.056,-.35,0),Vector3.FORWARD*.88,.04,RUBBER)
+		for k in 7:
+			var x=-3.03+k*.937
+			box(x,1.111,1.944*s,.919,.625,.102,dark,.02)
+			box(x,1.407,1.535*s,.914,.155,.827,hull,.047,.99,.023)
+			box(x-.32,1.497,1.566*s,.092,.044,.65,trim)
+			for j in [-1,1]:
+				disk(x+.31,1.481,s*(1.548+j*.275),.034,.029,STEEL)
+			var reinforced=field and (i!=5 or k>=2)
+			if reinforced or i==11:
+				box(x,1.136,2.03*s,.893,.604,.174,hull,.034,.965,.026)
+				if reinforced:
+					for j in [-1,1]:
+						box(x+j*.219,1.15,2.14*s,.419,.51,.089,trim if i==17 else hull,.03,.96,.04)
+			for j in [-1,1]:
+				wheel(x+.34*j,1.31,(2.19 if reinforced else (2.12 if i==11 else 2.0))*s,.037,.036,STEEL)
+		for k in 3:
+			var u=(k+.5)/3.
+			for j in (3 if i!=11 else 1):
+				var center=Vector3(1.86,1.48,s*(.214+.41*j))+slope*u+Vector3.UP*.115
+				if i!=11: plate(center,slope*.32,Vector3.FORWARD*.39,.068,hull)
+			box(-3.16+.407*k,1.553,.63*s,.387,.058,1.143,dark,.015)
+			for j in 5: box(-3.31+.407*k+.073*j,1.594,.63*s,.033,.036,1.04,trim)
+		rod(Vector3(3.057,1.428,1.34*s),Vector3(3.25,1.428,1.34*s),.125,dark)
+		rod(Vector3(3.25,1.428,1.34*s),Vector3(3.26,1.428,1.34*s),.086,WHITE)
+		rod(Vector3(2.98,.8,.93*s),Vector3(3.35,.86,.93*s),.066,STEEL)
+		box(-3.477,1.451,1.54*s,.074,.105,.32,Color("713627"))
+		if field and i==5:
+			for k in 3:
+				plate(Vector3(3.246,1.264,s*(.16+.29*k)),slope*.22,Vector3.FORWARD*.26,.059,IRON)
+	disk(-.19,1.5,0,1.31,.16,IRON)
 
 func turret(i):
-	var ring
+	var shape
 	if i==5:
-		ring=[[-1.85,-.83],[-1.10,-1.47],[.52,-1.55],[1.83,-.69],[1.9,.69],[.52,1.55],[-1.1,1.47],[-1.85,.83]]
+		shape=[[-1.88,-.82],[-1.04,-1.38],[.34,-1.32],[1.55,-.62],[1.55,.62],[.34,1.32],[-1.04,1.38],[-1.88,.82]]
 	elif i==11:
-		ring=[[-2.49,-1.28],[.60,-1.52],[2.12,-.93],[2.12,.93],[.60,1.52],[-2.49,1.28]]
+		shape=[[-2.64,-1.32],[.55,-1.64],[1.85,-1.08],[1.91,.54],[.84,1.61],[-2.64,1.32]]
 	else:
-		ring=[[-2.04,-.87],[-1.44,-1.43],[.06,-1.59],[2.36,-.62],[2.36,.62],[.06,1.59],[-1.44,1.43],[-2.04,.87]]
-	extrude(ring,1.94,.76,dark,.86,-.14,.07)
-	extrude(ring,2.25,.49,hull,.8,-.19,.06)
+		shape=[[-2.19,-1.07],[-.76,-1.44],[.12,-1.48],[1.86,-.49],[1.86,.49],[.12,1.48],[-.76,1.44],[-2.19,1.07]]
+	extrude(shape,1.63,.32,dark,1.04)
+	extrude(shape,1.93,.62,hull,.876,-.18,.032)
 	for s in [-1,1]:
-		var reach=2.44 if i==17 else (2.16 if i==11 else 1.94)
-		wing([[reach,.33],[reach-.04,.82],[.29,1.78],[-.36,1.48],[-.15,.84]],s,2.04,.53,accent,.76,-.19)
-		wing([[reach-.12,.41],[reach-.1,.72],[.28,1.69],[-.25,1.43],[.05,.9]],s,2.55,.15,trim,.85,-.04)
-		wing([[reach-.18,.49],[reach-.14,.68],[.13,1.59],[-.2,1.49],[.01,1.06]],s,2.699,.06,dark)
-		rod(Vector3(reach-.09,2.4,.80*s),Vector3(.32,2.4,s*1.78),.054,lamp,-1.,6)
-		for k in 3:
-			var x=.36+.39*k
-			box(x,2.757,(1.365-.21*k)*s,.19,.076,.19,trim,.03)
-		for k in 4:
-			var x=-.34-k*.29
-			rod(Vector3(x,2.27,1.48*s),Vector3(x+.09,2.58,1.76*s),.125,IRON)
-			rod(Vector3(x+.09,2.58,1.76*s),Vector3(x+.11,2.63,1.80*s),.123,trim)
-			rod(Vector3(x+.11,2.63,1.80*s),Vector3(x+.12,2.64,1.81*s),.09,RUBBER)
-		box(1.59,2.55,.55*s,.48,.38,.45,IRON,.074,.97,.065)
-		box(1.841,2.575,.55*s,.06,.185,.34,lamp)
 		if i==5:
-			# Brass-edged overlapping flight feathers.
-			for k in 4:
-				var x=-.22-.30*k
-				var z=1.09-.17*k
-				var tip=-1.98-.26*k
-				wing([[x+.55,z-.05],[x+.22,z+.45],[tip,z+1.02],[tip+.36,z+.43]],s,2.66+.084*k,.151,trim,.86,-.18)
-				wing([[x+.34,z+.09],[x+.13,z+.38],[tip+.09,z+.91],[tip+.45,z+.48]],s,2.811+.084*k,.061,accent if k%2==0 else hull,.91,-.085)
-				rod(Vector3(x+.04,2.89+.084*k,(z+.27)*s),Vector3(tip+.41,2.89+.084*k,(z+.69)*s),.038,lamp,.009,6)
-		elif i==11:
-			box(-1.27,2.67,1.19*s,2.34,.4,.76,hull,.145,.92,.045)
-			for k in 4:
-				box(-.53-k*.5,2.9,s*1.21,.38,.1,.59,dark,.05)
-				box(-.58-k*.5,2.96,s*1.24,.12,.033,.44,lamp)
-			wing([[1.72,.38],[.54,1.32],[-.47,1.59],[.04,.88]],s,2.78,.12,accent,.94)
-			wing([[1.73,.46],[.89,1.06],[.28,1.14],[.64,.72]],s,2.903,.049,dark)
-			wing([[1.38,.64],[.83,.96],[.51,.99],[.84,.81]],s,2.953,.025,lamp)
-			wing([[-.1,.71],[-.65,1.23],[-1.45,1.54],[-1.05,.82]],s,2.92,.47,hull,.32,-.54)
-		else:
+			# Fan of separate wedge-shaped armour cassettes and the optical windows.
 			for k in 5:
-				var x=.45-.48*k
-				wing([[x+.43,.77],[x,1.34],[x-.88,1.74],[x-.45,.79]],s,2.59+k*.049,.244,trim,.92,-.21)
-				wing([[x+.32,.85],[x-.10,1.30],[x-1.,1.64],[x-.59,.86]],s,2.835+k*.049,.072,hull if k%2 else accent,.91,-.06)
-			rod(Vector3(.29,2.91,.73*s),Vector3(-.75,3.28,1.21*s),.215,trim,.144,7)
-			rod(Vector3(-.75,3.28,1.21*s),Vector3(-2.71,3.47,1.39*s),.154,trim,.006,7)
-			rod(Vector3(-1.17,3.32,1.26*s),Vector3(-1.91,3.56,1.71*s),.099,trim,.003,7)
-	# Cupola, optics and rear radio module.
-	disk(-.56,2.74,.19,.69,.156,IRON)
-	disk(-.56,2.89,.19,.59,.126,trim)
-	disk(-.56,3.01,.19,.456,.067,dark)
-	for j in 6:
-		var a=TAU*j/6
-		disk(-.56+.522*cos(a),3.02,.19+.522*sin(a),.037,.04,STEEL)
-	box(-.48,3.145,.19,.48,.15,.20,IRON,.033)
-	box(.15,2.95,-.46,.49,.42,.49,dark,.081,.9,.05)
-	box(.38,2.99,-.46,.06,.177,.34,lamp)
-	for x in [-1.76,-1.5]:
-		disk(x,2.63,-.52,.109,.33,STEEL)
-		rod(Vector3(x,2.93,-.52),Vector3(x-.24,3.87 if x< -1.6 else 3.58,-.52),.029,IRON,.012,6)
+				var a=.37+.239*k
+				var n=Vector3(cos(a),0,s*sin(a))
+				var p=n*1.393+Vector3(-.14,2.423,0)
+				var u=Vector3(-sin(a),0,s*cos(a))*.375*s
+				plate(p,u,n*.59-Vector3.UP*.43,.118,hull)
+				plate(p-Vector3.UP*.66,u,n*.54+Vector3.UP*.24,.09,dark)
+				for j in [-1,1]:
+					disk(p.x+u.x*.34*j,p.y+.153,p.z+u.z*.34*j,.029,.024,STEEL)
+			box(1.48,2.143,s*.604,.63,.528,.49,hull,.037,.97,.034)
+			box(1.803,2.143,s*.604,.045,.396,.413,RUBBER)
+			box(1.83,2.143,s*.604,.016,.321,.329,Color("52282a"))
+			box(-1.35,2.015,s*1.108,.88,.479,.655,hull,.095,.99,.037)
+		elif i==11:
+			wing([[-2.72,.87],[.48,1.05],[.45,1.64],[-2.61,1.57]],s,1.89,.478,hull,.965,-.056)
+			box(-1.73,2.552,.606*s,1.22,.065,.981,trim,.04)
+			for k in 5: box(-1.06,2.593,(.255+k*.162)*s,.079,.049,.097,dark)
+			for k in 3:
+				rod(Vector3(-2.62,1.94+k*.189,1.623*s),Vector3(-.46,1.94+k*.189,1.68*s),.029,IRON,-1,6)
+		else:
+			for k in 3:
+				var x=2.267-k*.65
+				var z=.33+k*.405
+				wing([[x,z],[x-.635,z+.39],[x-1.42,z+.244],[x-.84,z-.175]],s,1.967,.52,hull,.84,-.35)
+				wing([[x,z],[x-.635,z+.39],[x-1.42,z+.244],[x-.84,z-.175]],s,1.794,.17,dark,.99,.04)
+			for k in 4:
+				box(-.46-k*.461,2.167,1.46*s,.437,.596,.399,hull,.042,.92,.026)
+				box(-.48-k*.461,2.48,1.462*s,.285,.038,.251,trim)
+			if field:
+				wing([[2.53,.39],[.26,1.88],[-.37,1.74],[1.52,.46]],s,1.959,.384,dark,.83,-.27)
+				for j in 3: box(-.63-j*.526,2.092,1.739*s,.5,.5,.245,trim,.019,.88)
+		for j in 4:
+			var p=Vector3(.013-.208*j,2.18,s*(1.56 if i==5 else 1.71))
+			var end=p+Vector3(.12,.217+.045*(j%2),s*.139)
+			rod(p,end,.096,IRON)
+			rod(end,end+(end-p)*.08,.076,RUBBER)
+		# Twin hatches with separate periscopes.
+		var cx=-.633 if s>0 else -.268
+		var z=.611*s
+		disk(cx,2.528,z,.466,.106,dark)
+		disk(cx,2.63,z,.407,.071,trim)
+		disk(cx,2.7,z,.338,.043,hull)
+		for j in 7:
+			var a=j*TAU/7.
+			disk(cx+.373*cos(a),2.697,z+.373*sin(a),.024,.029,STEEL)
+		box(cx-.244,2.761,z,.09,.062,.357,dark)
+		var xx=-1.24 if i==5 else -1.958
+		disk(xx,2.502,.73*s,.082,.173,IRON)
+		rod(Vector3(xx,2.65,.73*s),Vector3(xx-.119,3.911 if s<0 else 3.48,.73*s),.018,IRON,.009,5)
+	var h=.613 if i==11 else .36
+	box(.52,2.521+h/2,-.55,.496,h,.524,dark,.043,.903,.028)
+	box(.76,2.508+h*.69,-.55,.04,.17,.367,GLASS)
+	box(.785,2.528+h*.69,-.55,.012,.056,.25,Color("568182"))
+	disk(-.239,2.59,.48,.118,.334,IRON)
+	box(-.031,2.981,.48,.656,.191,.167,IRON,.029)
+	box(.296,2.992,.48,.04,.235,.204,dark)
+	box(-.284,3.092,.48,.142,.094,.108,RUBBER)
+	box(-.036,2.967,.745,.4,.34,.347,dark,.038,.97,.058)
+	rod(Vector3(.284,3.01,.48),Vector3(1.151,3.01,.48),.043,RUBBER)
+	rod(Vector3(1.12,3.01,.48),Vector3(1.234,3.01,.48),.062,IRON)
+	if i==17:
+		box(-1.476,2.757,0,.57,.427,.675,dark,.051)
+		box(-1.174,2.821,0,.054,.21,.558,GLASS)
 
 func barrel(i):
-	var y=2.39
-	box(1.67,y,0,1.27,.91,.91,IRON,.18,.89,.06)
-	var sections=[[1.95,2.42,.372,hull],[2.4,2.54,.369,trim],[2.54,3.29,.252,IRON],[3.29,3.88,.31,dark],[3.88,4.01,.29,trim],[4.,5.72,.196,hull],[5.72,6.21,.266,IRON],[6.21,6.39,.269,trim]]
-	for section in sections:
-		rod(Vector3(section[0],y,0),Vector3(section[1],y,0),section[2],section[3],-1.,12)
-	for x in [2.67,2.88,3.09,4.23,5.51]:
-		rod(Vector3(x,y,0),Vector3(x+.064,y,0),.265 if x<3.2 else .21,STEEL)
-	for s in [-1,1]:
-		box(4.81,y,.194*s,1.22,.062,.032,lamp)
-	if i==11: box(5.96,y,0,.59,.6,.62,dark,.085,.975,.064)
-	rod(Vector3(6.39,y,0),Vector3(6.41,y,0),.183,RUBBER)
-	rod(Vector3(6.412,y,0),Vector3(6.422,y,0),.119,lamp)
+	var y=2.088
+	box(1.578,y,0,.851,.668,.691,dark,.079,.93,.033)
+	for part in [[1.87,2.215,.281,dark],[2.215,3.56,.171,hull],[3.56,4.118,.211,trim],[4.118,6.213,.142,hull],[6.213,6.376,.169,dark],[6.376,6.39,.112,RUBBER]]:
+		rod(Vector3(part[0],y,0),Vector3(part[1],y,0),part[2],part[3],-1,18)
+	for x in [2.28,2.64,3.45,4.24,5.08,6.12]:
+		rod(Vector3(x,y,0),Vector3(x+.034,y,0),.186 if x<3.51 else .151,dark)
+	if i==11: box(6.216,y+.16,0,.267,.131,.239,dark,.027)
+	if field:
+		for j in 2:
+			var x=5.614+j*.207
+			rod(Vector3(x,y,0),Vector3(x+.103,y,0),.146,WHITE if i==5 else IRON,-1,18)
 
-func build(i:int):
-	parts.clear()
-	var scheme=SCHEMES[i]
-	hull=Color(scheme[1])
-	accent=Color(scheme[2])
-	trim=Color(scheme[3])
-	lamp=Color(scheme[4])
-	dark=Color(scheme[5])
+func pack(x,y,z,length):
+	box(x,y,z,length,.41,.429,CLOTH,.086,.92,.07)
+	for k in [-1,1]:
+		box(x+length*.29*k,y,z,.058,.426,.44,IRON,.016,.92)
+		box(x+length*.29*k,y+.22,z,.084,.013,.081,STEEL)
+
+# White stencil on the exposed flank. Segments are raised slightly off the plate.
+func stencil(p:Vector3):
+	for j in 2:
+		var z=p+Vector3.RIGHT*.197*j
+		for k in ([0,1,2] if j==0 else [0]):
+			box(z.x,z.y-.137*k,z.z,.148,.037,.012,WHITE)
+		box(z.x+.059,z.y-.071,z.z,.034,.135,.014,WHITE)
+		box(z.x+(-.059 if j==0 else .059),z.y-.201,z.z,.034,.135,.014,WHITE)
+
+func field_kit(i):
+	var rear=-2.71 if i==11 else -1.88
+	var stop=rear-.71
+	for s in [-1,1]:
+		for k in 4:
+			var y=1.927+.192*k
+			rod(Vector3(stop,y,1.455*s),Vector3(rear+.68,y,1.455*s),.024,IRON,-1,6)
+			if s==1: rod(Vector3(stop,y,-1.455),Vector3(stop,y,1.455),.024,IRON,-1,6)
+		for k in 3:
+			var x=stop+.67*k
+			rod(Vector3(x,1.872,1.45*s),Vector3(x,2.533,1.45*s),.034,dark,-1,6)
+		pack(rear-.34,2.19,s*.907,.583)
+	box(rear-.37,1.912,0,.745,.112,2.847,dark)
+	if i==5:
+		rod(Vector3(-2.093,2.507,-.694),Vector3(-2.093,2.507,.517),.249,CLOTH)
+		for z in [-.493,.281]:
+			rod(Vector3(-2.093,2.507,z),Vector3(-2.093,2.507,z+.074),.259,IRON)
+		pack(-1.7,2.114,-1.618,.719)
+		box(.636,2.073,1.518,.57,.44,.066,dark,.022)
+		stencil(Vector3(.532,2.218,1.56))
+		netting()
+	elif i==11:
+		# Canvas bags, strapped tarpaulins, fuel cans and side identification chevrons.
+		for s in [-1,1]:
+			for k in 3: pack(-2.21+.675*k,2.12,s*1.72,.635)
+			for k in 2:
+				var p=Vector3(1.116,1.29,2.198*s)
+				var u=Vector3(.32 if k else -.32,-.314,0)
+				plate(p+u*.5,u,Vector3(.065 if k else -.065,.066,0),.008,WHITE)
+		for k in 3:
+			var z=(k-1)*.371
+			box(-3.04,2.29,z,.437,.676,.324,dark,.034,.98,.035)
+			box(-3.041,2.672,z,.231,.059,.088,IRON)
+		rod(Vector3(-2.413,2.779,-1.267),Vector3(-2.413,2.779,.406),.242,CLOTH)
+		for z in [-1.04,.037]: rod(Vector3(-2.413,2.779,z),Vector3(-2.413,2.779,z+.074),.25,dark)
+	else:
+		box(-2.486,2.334,0,.577,.624,1.271,dark,.064,.926,.06)
+		for j in 7: box(-2.5,2.652,.148*(j-3),.442,.05,.058,IRON)
+		for s in [-1,1]:
+			for j in 3:
+				box(-1.07-j*.375,2.62,s*1.05,.34,.261,.437,trim,.03,.969,.054)
+
+# Deterministic two-sided scrim strips follow the shoulder and the gun sleeve.
+func netting():
+	for j in 620:
+		var gun=j<109
+		var a=rng.randf_range(0,TAU) if gun else rng.randf_range(.71,3.91)
+		var u=rng.randf()
+		var p:Vector3
+		var tangent:Vector3
+		if gun:
+			p=Vector3(2.17+1.23*u,2.088+.21*sin(a),.21*cos(a))
+			tangent=Vector3.RIGHT
+		else:
+			var r=.83+u*1.12
+			p=Vector3(cos(a)*r-.265,2.776-.98*pow(u,3),sin(a)*r)
+			tangent=Vector3(-sin(a),0,cos(a))
+		var t=tangent*rng.randf_range(.054,.145)
+		var v=Vector3(rng.randf_range(-.107,.107),rng.randf_range(-.242,-.081),rng.randf_range(-.115,.115))
+		var c=Color(["8b855d","a69a6b","635f40","494e36","716c4d"][j%5])
+		var b=p+t+Vector3.UP*.068
+		var tip=p+v+t*.45
+		quad(p-t,b,tip,p+v-t*.58,c)
+		quad(p+v-t*.58,tip,b,p-t,c)
+
+func build(i:int,with_kit=true,rank=1):
+	field=with_kit
+	rng.seed=527
+	hull=Color(SCHEMES[i][2 if field else 1])
+	dark=hull.darkened(.29)
+	trim=hull.lightened(.113)
+	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	chassis(i)
 	turret(i)
 	barrel(i)
-	var mesh=ArrayMesh.new()
-	for emissive in parts:
-		var st=parts[emissive]
-		var mat=StandardMaterial3D.new()
-		mat.vertex_color_use_as_albedo=true
-		mat.vertex_color_is_srgb=true
-		mat.metallic=.32
-		mat.roughness=.42
-		if emissive:
-			mat.emission_enabled=true
-			mat.emission=lamp
-			mat.emission_energy_multiplier=1.18
-		st.set_material(mat)
-		st.index()
-		st.commit(mesh)
-	parts.clear()
-	return mesh
+	if field: field_kit(i)
+	for k in rank-1:
+		var x=4.534+k*.193
+		rod(Vector3(x,2.088,0),Vector3(x+.099,2.088,0),.149,WHITE,-1,18)
+	var mat=ShaderMaterial.new()
+	mat.shader=preload("res://armor.gdshader")
+	mat.set_shader_parameter("pattern",i if field else 0)
+	surface.set_material(mat)
+	surface.index()
+	return surface.commit()

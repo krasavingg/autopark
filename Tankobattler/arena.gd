@@ -16,15 +16,17 @@ const LEGEND_ATLAS={
 	17:preload("res://assets/legends/skin17.webp")
 }
 
-static func legend(node,i,at,size,heading,rank=1,marks=0,tint=Color.WHITE):
+static func legend(node,i,at,size,heading,rank=1,marks=0,tint=Color.WHITE,kit=true,shadow=true):
 	var step=TAU/16.0
 	var frame=roundi(heading/step)
-	var src=Rect2(posmod(frame,4)*160,(posmod(frame,16)/4)*160,160,160)
+	# Upper atlas half holds the factory model, lower half its field kit.
+	var src=Rect2(posmod(frame,4)*160,(posmod(frame,16)/4+4*int(kit))*160,160,160)
 	var span=size*1.14*(1.0+.085*(rank-1))
 	var dst=Rect2(-span*.5,-span*.5,span,span)
 	var angle=heading-frame*step
-	node.draw_set_transform(at+Vector2(.065,.085)*size,angle)
-	node.draw_texture_rect_region(LEGEND_ATLAS[i],dst,src,Color(0,0,0,.49*tint.a))
+	if shadow:
+		node.draw_set_transform(at+Vector2(.065,.085)*size,angle)
+		node.draw_texture_rect_region(LEGEND_ATLAS[i],dst,src,Color(0,0,0,.49*tint.a))
 	node.draw_set_transform(at,angle)
 	node.draw_texture_rect_region(LEGEND_ATLAS[i],dst,src,tint)
 	if marks:
@@ -56,6 +58,9 @@ static func size_at(y:float)->float:
 	return lerpf(63.0,78.0,depth(y))
 
 static func tank(node,index:int,at:Vector2,size:float,heading:float,tint=Color.WHITE,shadow=true,rank=1,marks=0):
+	if index in LEGEND_ATLAS:
+		legend(node,index,at,size,heading,rank,marks,tint,false,shadow)
+		return
 	# A front, rear and mirrored side view keep tracks under the hull when turning.
 	size*=1.0+.085*(rank-1)
 	var yaw=wrapf(heading,-PI,PI)
