@@ -39,7 +39,13 @@ func run():
 	tap(g,point)
 	assert(g.reaction_open and not g.paused())
 	await process_frame
-	assert(g.buttons.filter(func(b):return b[1]=="reaction_send").size()==6)
+	var sticker_buttons=g.buttons.filter(func(b):return b[1]=="reaction_send")
+	assert(sticker_buttons.size()==6)
+	assert(sticker_buttons.map(func(b):return b[2])==[0,1,2,3,4,5])
+	assert(sticker_buttons.all(func(b):return b[0].size.y>=96))
+	var atlas=g.REACTION_ATLAS
+	assert(atlas.get_width()%3==0 and atlas.get_height()%2==0)
+	assert(atlas.get_image().get_pixel(0,0).a<0.1)
 	var choice=g.buttons.filter(func(b):return b[1]=="reaction_send" and b[2]==2)[0]
 	tap(g,choice[0].get_center())
 	assert(not g.reaction_open and g.reaction_marks.has(0) and g.reaction_marks[0].idx==2)

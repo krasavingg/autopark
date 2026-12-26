@@ -56,7 +56,8 @@ var reaction_next=0
 var bot_reaction_next=0
 var reaction_rng=RandomNumberGenerator.new()
 const REACTION_NAMES=["Привет!","Класс!","Удачи!","Ого!","Славный бой!","Ой!"]
-const REACTION_ICONS=["insignia","trophy","shield","cross","check","timer"]
+# One original transparent 3×2 image atlas, with wire IDs unchanged.
+const REACTION_ATLAS=preload("res://assets/reactions/commanders.webp")
 
 var library_mode=false
 const KNOWLEDGE_SECTIONS=["library","catalog","schools","economy","help"]
@@ -1613,7 +1614,6 @@ func draw_matchups(x,w):
 			txt(leaderboard_nick(label,87,true,15),x+25,cy,87,15,tone,0,true)
 			txt(str(hp) if hp>0 else ("Тень" if ghost else "Вне"),x+w-43,cy,35,13,tone,2,true)
 			bar(x+25,cy+12,w-34,hp/50.,T if i==0 else R)
-			if reaction_marks.has(i): _draw_reaction(i,x,cy,w)
 			if wide_prep() and upgrade_time.size()>i and upgrade_time[i]>0 and hp>0:
 				var event=advances[i]
 				var caption="Ур. %d"%players[i].lv if event.level else ("★3" if event.three else "★2")
@@ -3915,66 +3915,81 @@ func _reaction_tick():
 			_set_reaction(candidates[reaction_rng.randi_range(0,candidates.size()-1)],reaction_rng.randi_range(0,5))
 	if changed or not reaction_marks.is_empty(): queue_redraw()
 
-func _draw_reaction(seat:int,x:float,cy:float,w:float):
+# Draw exactly one cell, keeping the transparent gutter and aspect ratio.
+func _draw_reaction_art(idx:int,center:Vector2,size:float,alpha:float=1.0):
+	var cell=Vector2(REACTION_ATLAS.get_width()/3.0,REACTION_ATLAS.get_height()/2.0)
+	var src=Rect2(Vector2(idx%3,floori(idx/3.0))*cell,cell)
+	var dim=cell/maxf(cell.x,cell.y)*size
+	canvas.draw_texture_rect_region(REACTION_ATLAS,Rect2(center-dim*.5,dim),src,Color(1,1,1,alpha))
+
+# Non-blocking, expressive sticker entrance and a short fade before expiry.
+func _draw_live_reaction(seat:int,center:Vector2,size:float):
 	var mark=reaction_marks[seat]
-	var idx=int(mark.idx)
-	var left_time=float(mark.until-Time.get_ticks_msec())
-	var slide=clampf((2500.0-left_time)/180.0,0.0,1.0)*6.0
-	var yy=cy-19-slide
-	rect(x+17,yy,w-20,28,Color("263b36"),G,6)
-	icon(REACTION_ICONS[idx],x+20,yy+4,20,G)
-	txt(REACTION_NAMES[idx],x+43,yy+14,w-47,13,W,0,true)
+	var remaining=float(mark.until-Time.get_ticks_msec())
+	var t=clampf((2500.0-remaining)/260.0,0.0,1.0)
+	var bounce=1.0+sin(t*PI)*.18
+	var scale_factor=lerpf(.65,1.0,t)*bounce
+	_draw_reaction_art(int(mark.idx),center+Vector2(0,8*(1-t)),size*scale_factor,clampf(remaining/230.0,0.0,1.0))
 
 # Only the player's own visible HQ opens the picker. It is not a modal:
 # the preparation countdown and the combat replay continue normally.
 func _can_open_reactions()->bool:
 	return mode in ["prep","battle","result"] and not tutorial and not course_active and panel=="" and not players.is_empty() and not pairs.is_empty() and view==0 and pairs[view][0]==0
 
+# The commander's emoji is anchored beside their HQ, never over the scoreboard.
 func _draw_hq_reactions(pair):
 	if mode not in ["prep","battle","result"] or tutorial or course_active: return
-	if reaction_marks.has(pair[1]) and pair[1]!=pair[0] and not supply_visible():
-		_draw_hq_reaction_bubble(pair[1],hq_point(true))
-	if reaction_marks.has(pair[0]):
-		_draw_hq_reaction_bubble(pair[0],hq_point(false))
-	if not _can_open_reactions(): return
 	var pos=hq_point(false)
-	var label="Реакции" if profile.reactions_enabled else "Реакции выкл."
-	# The entire bunker and the adjacent label are touch targets.
+	var visible_seats=[pair[0]]
+	if pair[1]!=pair[0] and not supply_visible():
+		visible_seats.append(pair[1])
+		if reaction_marks.has(pair[1]):
+			_draw_live_reaction(pair[1],hq_point(true)+Vector2(-120,6),100)
+	if reaction_marks.has(pair[0]):
+		_draw_live_reaction(pair[0],pos+Vector2(-120,0),110)
+	# If another battlefield or the shop hides a sender's HQ, reserve a set
+	# of independent positions in the empty lower ground margins instead.
+	# Nothing is drawn over names, HP bars, standings, shop or reserve.
+	var flanks=[left+70.0,left+195.0,347.0]
+	var hidden=[]
+	for seat in range(players.size()):
+		if not seat in visible_seats: hidden.append(seat)
+	for j in mini(hidden.size(),flanks.size()):
+		var seat=hidden[j]
+		if not reaction_marks.has(seat): continue
+		var point=Vector2(flanks[j],pos.y-8)
+		_draw_live_reaction(seat,point,76)
+		var label=names[seat].trim_suffix(" · Бот")
+		rect(point.x-53,point.y+25,106,20,Color("141c20e8"),Z,4)
+		txt(label,point.x-51,point.y+35,102,13,W,1,true)
+	if not _can_open_reactions(): return
+	# The entire bunker and the adjacent launcher are touch targets.
 	var x=pos.x-184.0
 	if not reaction_marks.has(0):
 		rect(x,pos.y-18,124,36,Color("141c20e8"),G if reaction_open else L,6)
-		icon("insignia",x+8,pos.y-10,20,G)
-		txt(label,x+32,pos.y,88,14,W,1,true)
+		_draw_reaction_art(0,Vector2(x+20,pos.y),36)
+		txt("Реакции" if profile.reactions_enabled else "Выкл.",x+38,pos.y,82,14,W,1,true)
 	hot(x,pos.y-36,240,72,"reaction_toggle")
 	if reaction_open: _draw_reaction_picker(pos)
-
-func _draw_hq_reaction_bubble(seat:int,pos:Vector2):
-	var mark=reaction_marks[seat]
-	var idx=int(mark.idx)
-	var remaining=float(mark.until-Time.get_ticks_msec())
-	var slide=clampf((2500.0-remaining)/180.0,0.0,1.0)*5.0
-	var x=pos.x-200.0-slide
-	var y=pos.y-19.0
-	rect(x,y,142,38,Color("263b36f8"),G,8)
-	icon(REACTION_ICONS[idx],x+8,y+8,22,G)
-	txt(REACTION_NAMES[idx],x+34,y+19,104,15,W,1,true)
 
 func _draw_reaction_picker(pos:Vector2):
 	var total=842.0
 	var x=pos.x-total*.5
-	var y=pos.y-57.0
-	rect(x-5,y-5,total+10,52,Color("141c20fc"),G,8)
-	hot(x-5,y-5,total+10,52,"reaction_noop")
-	# Reactions are unavailable against a server that has not been updated.
-	# Show the reason instead of silently hiding the control.
+	var y=pos.y-79.0
+	var height=100.0
+	rect(x-5,y-5,total+10,height+10,Color("141c20fc"),G,10)
+	hot(x-5,y-5,total+10,height+10,"reaction_noop")
 	if online_active and not net.supports_reactions:
-		txt("Реакции недоступны: сервер не поддерживает их или связь потеряна.",x+10,y+21,total-65,17,W,1,true)
+		txt("Реакции недоступны: сервер не поддерживает их или связь потеряна.",x+10,y+height*.5,total-65,17,W,1,true)
 	elif not profile.reactions_enabled:
-		txt("Реакции отключены",x+10,y+21,total-210,17,D,1,true)
-		btn(x+total-195,y,141,42,"Включить","reaction_mute",0,true,"",15)
+		txt("Реакции отключены",x+10,y+height*.5,total-210,17,D,1,true)
+		btn(x+total-195,y+27,141,46,"Включить","reaction_mute",0,true,"",15)
 	else:
 		var step=114.0
 		for idx in 6:
-			btn(x+idx*step,y,step-4,42,REACTION_NAMES[idx],"reaction_send",idx,false,REACTION_ICONS[idx],14)
-		btn(x+6*step,y,104,42,"Отключить","reaction_mute",0,false,"",14)
-	btn(x+total-48,y,48,42,"×","reaction_close",0,false,"",23)
+			var xx=x+idx*step
+			rect(xx,y,step-4,height,Color("222c2d"),L,8)
+			_draw_reaction_art(idx,Vector2(xx+(step-4)*.5,y+height*.5),108)
+			hot(xx,y,step-4,height,"reaction_send",idx)
+		btn(x+6*step,y+27,104,46,"Отключить","reaction_mute",0,false,"",14)
+	btn(x+total-48,y+27,48,46,"×","reaction_close",0,false,"",23)
