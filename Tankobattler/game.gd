@@ -3575,6 +3575,7 @@ var preview_paint=0
 func draw_paints():
 	rect(-240,122,1056,640,P,L,9)
 	wide_header(-240,122,1056,C.roster[tank_idx].name+"   /   Окраски","Примеряйте любой вариант. В бой попадёт только выбранная окраска.","box")
+	btn(584,136,153,51,"‹  Назад","close",0,false,"",19)
 	var unlocked=career.paints(tank_idx)
 	hangar_bay(Rect2(-214,216,615,319))
 	Arena.tank(canvas,tank_idx,Vector2(88,373),350 if absf(sin(paint_angle))>.75 else 210,paint_angle,career.COLORS[preview_paint],true,preview_rank)
