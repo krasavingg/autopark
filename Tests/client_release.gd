@@ -1,5 +1,12 @@
 extends SceneTree
 func _initialize(): call_deferred("run")
+func tap(g,point:Vector2):
+	for pressed in [true,false]:
+		var event=InputEventMouseButton.new()
+		event.button_index=MOUSE_BUTTON_LEFT
+		event.pressed=pressed
+		event.position=g.to_global(point)
+		g._unhandled_input(event)
 func run():
 	var g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -23,10 +30,19 @@ func run():
 	g.reaction_rng.seed=1234
 	g._reaction_tick()
 	var before=g.clock
-	g.act("reaction_toggle",0)
+	g.opened=true
+	g.redraw()
+	await process_frame
+	assert(g.supply_visible())
+	var point=g.hq_point(false)
+	assert(g.buttons.any(func(b):return b[1]=="reaction_toggle" and b[0].has_point(point)))
+	tap(g,point)
 	assert(g.reaction_open and not g.paused())
-	g.act("reaction_send",2)
-	assert(g.reaction_marks.has(0) and g.reaction_marks[0].idx==2)
+	await process_frame
+	assert(g.buttons.filter(func(b):return b[1]=="reaction_send").size()==6)
+	var choice=g.buttons.filter(func(b):return b[1]=="reaction_send" and b[2]==2)[0]
+	tap(g,choice[0].get_center())
+	assert(not g.reaction_open and g.reaction_marks.has(0) and g.reaction_marks[0].idx==2)
 	g.tick(0.1)
 	assert(g.clock<before)
 	for i in 50:
@@ -38,7 +54,27 @@ func run():
 	assert(g.reaction_marks.is_empty() and not g.profile.reactions_enabled)
 	g.act("reaction_mute",0)
 	assert(g.profile.reactions_enabled)
-	print("PASS: release UI, player and bot reactions, no pause or rules changes")
+	g.act("store_close",0)
+	await process_frame
+	tap(g,g.hq_point(false))
+	assert(g.reaction_open)
+	g.act("watch",1)
+	await process_frame
+	assert(not g.reaction_open and not g.buttons.any(func(b):return b[1]=="reaction_toggle"))
+	g.act("watch",0)
+	g.players[0].slots[0]={"i":0,"star":1}
+	g.launch()
+	g.panel=""
+	g.redraw()
+	await process_frame
+	assert(g.mode=="battle")
+	tap(g,g.hq_point(false))
+	assert(g.reaction_open and not g.paused())
+	await process_frame
+	assert(g.buttons.filter(func(b):return b[1]=="reaction_send").size()==6)
+	g.act("reaction_close",0)
+	assert(not g.reaction_open)
+	print("PASS: release UI, HQ tap with shop open/closed and during combat, spectator guard, player/bot reactions and uninterrupted timer")
 	g.queue_free()
 	await process_frame
 	quit()
