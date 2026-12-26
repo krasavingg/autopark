@@ -25,6 +25,7 @@ services:
       DATABASE_URL: postgresql://tankobattler:${POSTGRES_PASSWORD:?set password}@db:5432/tankobattler
       ALLOW_GUEST_LOGIN: ${ALLOW_GUEST_LOGIN:-false}
       ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
       NODE_OPTIONS: --max-old-space-size=512
       TRUST_PROXY: "1"
       GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}

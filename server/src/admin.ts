@@ -1,0 +1,76 @@
+import {Controller,Get,Headers,Inject,Query,Param,Res,Req,NotFoundException,HttpException} from '@nestjs/common';
+import {createHash,timingSafeEqual} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {STORE,Store} from './store';
+import {Lobby} from './lobby';
+import {monitorEventLoopDelay} from 'node:perf_hooks';
+type Response={setHeader(name:string,value:string):void;type(t:string):Response;send(body:string):void;};
+const digest=(s:string)=>createHash('sha256').update(s).digest();
+@Controller('admin')
+export class Admin {
+  private failures=new Map<string,{count:number;until:number}>();
+  private delay=monitorEventLoopDelay({resolution:20});
+  private cpuAt=process.hrtime.bigint();
+  private cpuUsage=process.cpuUsage();
+  private cpuPercent=0;
+  constructor(@Inject(STORE)private store:Store,private lobby:Lobby){this.delay.enable();}
+  onModuleDestroy(){this.delay.disable();}
+  private check(header:string|undefined,ip:string,res:Response){
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    const password=process.env.ADMIN_PASSWORD;
+    // Disabled by default and with weak configuration. No game token grants admin rights.
+    if(!password||password.length<24)throw new NotFoundException();
+    const now=Date.now();
+    for(const [key,value] of this.failures)if(value.until<=now)this.failures.delete(key);
+    const expected='admin:'+password;
+    const got=header?.startsWith('Basic ')&&header.length<2048?Buffer.from(header.slice(6),'base64').toString('utf8'):'';
+    if(timingSafeEqual(digest(got),digest(expected))){this.failures.delete(ip);return;}
+    const limit=this.failures.get(ip)??{count:0,until:now+60_000};
+    if(limit.count>=8)throw new HttpException('Too many requests',429);
+    if(this.failures.size<4096||this.failures.has(ip)){limit.count++;this.failures.set(ip,limit);}
+    res.setHeader('WWW-Authenticate','Basic realm="Tankobattler admin", charset="UTF-8"');
+    throw new HttpException('Authentication required',401);
+  }
+  @Get()
+  async page(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
+    this.check(h,req.ip??'',res);
+    res.type('html').send(await readFile(resolve(process.cwd(),'admin/index.html'),'utf8'));
+  }
+  @Get('style.css')
+  async css(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
+    this.check(h,req.ip??'',res);
+    res.type('text/css').send(await readFile(resolve(process.cwd(),'admin/style.css'),'utf8'));
+  }
+  @Get('app.js')
+  async js(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res()res:Response){
+    this.check(h,req.ip??'',res);
+    res.type('application/javascript').send(await readFile(resolve(process.cwd(),'admin/app.js'),'utf8'));
+  }
+  @Get('api/overview')
+  async overview(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response){
+    this.check(h,req.ip??'',res);
+    const now=process.hrtime.bigint(),elapsed=Number(now-this.cpuAt)/1000;
+    if(elapsed>=1e6){const used=process.cpuUsage(this.cpuUsage);this.cpuPercent=Math.round((used.user+used.system)/elapsed*100);this.cpuAt=now;this.cpuUsage=process.cpuUsage();}
+    const mem=process.memoryUsage();
+    const delay=this.delay.percentile(95)/1e6;this.delay.reset();
+    return {data:await this.store.analytics.overview(),live:this.lobby.monitoring(),system:{cpuPercent:this.cpuPercent,rssMB:Math.round(mem.rss/1048576),heapMB:Math.round(mem.heapUsed/1048576),eventLoopP95:Number(delay.toFixed(1)),uptime:Math.round(process.uptime())},at:Date.now()};
+  }
+  @Get('api/players')
+  async players(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Query('q')q:unknown,@Query('page')page:unknown){
+    this.check(h,req.ip??'',res);
+    return this.store.analytics.players(typeof q==='string'?q.slice(0,80):'',Math.max(0,Math.min(10000,Math.floor(Number(page)||0)))*50);
+  }
+  @Get('api/players/:id')
+  async detail(@Headers('authorization')h:string|undefined,@Req()req:{ip?:string},@Res({passthrough:true})res:Response,@Param('id')id:string){
+    this.check(h,req.ip??'',res);
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id))throw new NotFoundException();
+    const result=await this.store.analytics.detail(id);
+    if(!result)throw new NotFoundException();
+    return result;
+  }
+}

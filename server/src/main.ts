@@ -4,6 +4,7 @@ import {NestFactory} from '@nestjs/core';
 import {ApiBearerAuth,ApiBody,DocumentBuilder,SwaggerModule} from '@nestjs/swagger';
 import {STORE,Store,PgStore,MemoryStore,nickname} from './store';
 import {Lobby} from './lobby';
+import {Admin} from './admin';
 import {startPush} from './push';
 import {C,RULES_VERSION} from './game/catalog';
 
@@ -39,7 +40,7 @@ class Api{
   @Get('me/rank')@ApiBearerAuth()async rank(@Headers('authorization')header?:string){return this.store.rank((await this.auth(header)).id);}
   @Get('leaderboard')leaderboard(){return this.store.leaderboard();}
 }
-@Module({controllers:[Api],providers:[Lobby,{provide:STORE,useFactory:()=>{
+@Module({controllers:[Api,Admin],providers:[Lobby,{provide:STORE,useFactory:()=>{
   if(process.env.STORE==='memory'){
     if(process.env.NODE_ENV==='production')throw Error('Memory store forbidden in production');
     return new MemoryStore();
@@ -55,7 +56,7 @@ async function bootstrap(){
   const stopPush=await startPush(store);
   if(process.env.TRUST_PROXY==='1')app.getHttpAdapter().getInstance().set('trust proxy',1);
   if(process.env.ENABLE_SWAGGER==='true'){
-    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.10').addBearerAuth().build();
+    const config=new DocumentBuilder().setTitle('Tankobattler API').setVersion('0.2.11').addBearerAuth().build();
     SwaggerModule.setup('docs',app,SwaggerModule.createDocument(app,config));
   }
   lobby.attach(app.getHttpServer());

@@ -5,6 +5,34 @@ signal notifications_received(data:Dictionary)
 signal notification_received(data:Dictionary)
 signal push_registered(data:Dictionary)
 var supports_notifications=false
+var supports_telemetry=false
+var activity_events:Array=[]
+var next_activity_event=0
+const ACTIVITY_FILE="user://analytics_pending.json"
+
+func _save_activity_events():
+	var file=FileAccess.open(ACTIVITY_FILE,FileAccess.WRITE)
+	if file: file.store_string(JSON.stringify(activity_events))
+
+func track_event(operation:String,kind:String):
+	if token.is_empty() or operation.is_empty(): return
+	var event={"owner":token.sha256_text(),"operation":operation,"kind":kind}
+	if not activity_events.has(event):
+		activity_events.append(event)
+		if activity_events.size()>100: activity_events.pop_front()
+		_save_activity_events()
+
+func track_activity(state:String,version:String)->bool:
+	return supports_telemetry and _authorized and _send({"type":"activity","mode":state,"version":version})
+
+func _flush_activity_events():
+	if not supports_telemetry or not _authorized or Time.get_ticks_msec()<next_activity_event: return
+	next_activity_event=Time.get_ticks_msec()+2000
+	for event in activity_events:
+		if event is Dictionary and event.get("owner")==token.sha256_text():
+			_send({"type":"activity_event","operation":event.get("operation"),"kind":event.get("kind")})
+			break
+
 
 signal party_received(data:Dictionary)
 signal direct_received(kind:String,data:Dictionary)
@@ -52,6 +80,9 @@ var _connect_deadline := 0
 var _sync_deadline := 0
 
 func _ready() -> void:
+	if FileAccess.file_exists(ACTIVITY_FILE):
+		var pending:Variant=JSON.parse_string(FileAccess.get_file_as_string(ACTIVITY_FILE))
+		if pending is Array: activity_events=pending.slice(-100)
 	add_child(_http)
 	_http.timeout = 10
 	_http.max_redirects = 0
@@ -158,6 +189,7 @@ func connect_session(access_token: String) -> void:
 	supports_party=false
 	supports_direct=false
 	supports_notifications=false
+	supports_telemetry=false
 	_auth_sent = false
 	_action_pending = false
 	_sync_deadline=0
@@ -175,6 +207,7 @@ func _process(_delta: float) -> void:
 		while _peer.get_available_packet_count() > 0:
 			var message: Variant = JSON.parse_string(_peer.get_packet().get_string_from_utf8())
 			if message is Dictionary: _handle(message)
+		_flush_activity_events()
 	# Android can return with a half-open connection after a network change.
 	if _sync_deadline>0 and Time.get_ticks_msec()>_sync_deadline:
 		connect_session(token)
@@ -192,6 +225,10 @@ func _process(_delta: float) -> void:
 func _handle(message: Dictionary) -> void:
 	var data: Variant = message.get("data")
 	match message.get("type"):
+		"activity_event_ack":
+			if data is Dictionary:
+				activity_events=activity_events.filter(func(e):return not e is Dictionary or e.get("owner")!=token.sha256_text() or e.get("operation")!=data.get("operation") or e.get("kind")!=data.get("kind"))
+				_save_activity_events()
 		"notifications":
 			if data is Dictionary: notifications_received.emit(data)
 		"notification":
@@ -211,6 +248,7 @@ func _handle(message: Dictionary) -> void:
 			if data is Dictionary: social_received.emit(data)
 		"hello":
 			supports_notifications=data is Dictionary and data.get("notifications",false)
+			supports_telemetry=data is Dictionary and data.get("telemetry",false)
 			supports_party=data is Dictionary and data.get("party",false)
 			supports_direct=data is Dictionary and data.get("direct",false)
 			supports_social=data is Dictionary and data.get("social",false)
@@ -219,7 +257,7 @@ func _handle(message: Dictionary) -> void:
 				failed.emit("UPDATE_REQUIRED")
 				disconnect_session()
 			elif not _auth_sent:
-				_auth_sent = _send({"type":"auth", "token":token, "rulesVersion":RULES_VERSION})
+				_auth_sent = _send({"type":"auth", "token":token, "rulesVersion":RULES_VERSION,"telemetry":supports_telemetry})
 		"authenticated":
 			_authorized = true
 			profile = data

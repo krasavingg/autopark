@@ -2,6 +2,7 @@ import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {Pool} from 'pg';
+import {Analytics,PgAnalytics,MemoryAnalytics} from './analytics';
 import {Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {FriendChange,GameNotice,NoticeDraft,PendingPush,PushDevice} from './notification-types';
@@ -14,6 +15,7 @@ export interface Social {friends:Contact[];incoming:Contact[];outgoing:Contact[]
 const nameKey=(name:string)=>name.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
 const contact=({id,name,rating}:Profile)=>({id,name,rating});
 export interface Store {
+  analytics:Analytics;
   social(id:string):Promise<Social>;
   changeFriend(id:string,name:string,remove:boolean,target?:string):Promise<FriendChange>;
   addNotice(owner:string,notice:NoticeDraft):Promise<GameNotice>;
@@ -59,7 +61,8 @@ const LEADERBOARD_LIMIT=50;
 const compareRanking=(a:Profile,b:Profile)=>Number(b.games>0)-Number(a.games>0)||b.rating-a.rating||(a.id<b.id?-1:a.id>b.id?1:0);
 export class PgStore implements Store{
   private pool:Pool;
-  constructor(url:string){this.pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});}
+  analytics:Analytics;
+  constructor(url:string){this.pool=new Pool({connectionString:url,max:5,connectionTimeoutMillis:5000,idleTimeoutMillis:10000});this.analytics=new PgAnalytics(this.pool);}
   async init(){
     await this.pool.query(await readFile(resolve(process.cwd(),'sql/001_init.sql'),'utf8'));
     const db=await this.pool.connect();
@@ -100,6 +103,7 @@ export class PgStore implements Store{
         body text NOT NULL CHECK(char_length(body)<=160),created_at timestamptz NOT NULL DEFAULT now())`);
       await db.query('CREATE INDEX IF NOT EXISTS direct_messages_pair ON direct_messages(sender,recipient,created_at DESC)');
       await db.query(await readFile(resolve(process.cwd(),'sql/003_notifications.sql'),'utf8'));
+      await db.query(await readFile(resolve(process.cwd(),'sql/004_analytics.sql'),'utf8'));
       await db.query('COMMIT');
     }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
   }
@@ -237,6 +241,7 @@ export class PgStore implements Store{
 /** Explicitly selected by tests; never a silent database fallback. */
 export class MemoryStore implements Store{
   players=new Map<string,Profile>();sessions=new Map<string,{id:string;expires:number}>();matches=new Map<string,Completed>();
+  analytics=new MemoryAnalytics(this.players);
   async init(){} async close(){}
   private edges=new Set<string>();
   private notes=new Map<string,string>();

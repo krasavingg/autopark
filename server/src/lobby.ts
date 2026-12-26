@@ -7,9 +7,11 @@ import {rate,Rated} from './game/rating';
 import {RULES_VERSION} from './game/catalog';
 import {Profile,STORE,Store,nickname} from './store';
 import {NoticeDraft} from './notification-types';
+import {Activity,activityModes,eventKinds,EventKind} from './analytics';
+import {performance} from 'node:perf_hooks';
 interface Party{leader:string;members:string[]}
 interface Invite{from:string;until:number}
-interface Peer{registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Peer{telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
@@ -75,6 +77,33 @@ export class Lobby {
   private ticker?:ReturnType<typeof setInterval>;
   private heartbeat?:ReturnType<typeof setInterval>;
   private lastQueueUpdate=0;
+  private tickTimes:number[]=[];
+  private sampleAt=0;
+  private sampleBusy=false;
+  private recordActivity(peer:Peer,a:Activity){
+    if(!peer.profile)return;
+    const now=Date.now();
+    // In-memory presence is immediate; database updates are bounded and non-blocking.
+    const changed=peer.activity?.mode!==a.mode;
+    peer.activity=a;peer.activityAt=now;
+    if(peer.activityBusy||now-(peer.activityWriteAt??0)<(changed?5000:15000))return;
+    peer.activityWriteAt=now;peer.activityBusy=true;
+    void this.store.analytics.pulse(peer.profile.id,a).catch(()=>this.log.warn('Activity write failed')).finally(()=>peer.activityBusy=false);
+  }
+  private status(id:string,peer:Peer){
+    if(peer.telemetry&&(!peer.activityAt||Date.now()-peer.activityAt>60000||peer.activity?.mode==='background'))return 'background';
+    const match=this.entry(id)?.match;
+    if(match&&match.phase!=='end')return 'ranked';
+    if(this.queue.has(id))return 'queue';
+    return peer.telemetry?peer.activity?.mode??'unknown':'unknown';
+  }
+  monitoring(){
+    const connected=[...this.peers].filter(([,p])=>p.ws.readyState===WebSocket.OPEN).map(([id,p])=>({id,name:p.profile!.name,mode:this.status(id,p),version:p.activity?.version??null}));
+    const matches=[...this.matches.values()].map(e=>e.match).filter(m=>m.phase!=='end').map(m=>({id:m.id,phase:m.phase,round:m.turn,createdAt:m.createdAt,players:m.players.map(p=>({id:p.id,name:p.name,bot:p.bot,hp:p.hp,connected:this.peers.has(p.id)}))}));
+    const sorted=[...this.tickTimes].sort((a,b)=>a-b);
+    return {connections:this.ws?.clients.size??0,connected,online:connected.filter(p=>p.mode!=='background').length,matches,
+      tickP95:sorted.length?Math.round(sorted[Math.floor((sorted.length-1)*.95)]*100)/100:null};
+  }
   constructor(@Inject(STORE)private store:Store){}
   attach(server:HttpServer){
     this.ws=new WebSocketServer({noServer:true,maxPayload:8192,perMessageDeflate:false});
@@ -83,7 +112,7 @@ export class Lobby {
       if(this.ws!.clients.size>=512){socket.destroy();return;}
       this.ws!.handleUpgrade(req,socket,head,ws=>this.connect(ws));
     });
-    this.ticker=setInterval(()=>{try{this.tick(Date.now());}catch(e){this.log.error('Ticker failure',e instanceof Error?e.stack:undefined);}},100);
+    this.ticker=setInterval(()=>{const start=performance.now();try{this.tick(Date.now());}catch(e){this.log.error('Ticker failure',e instanceof Error?e.stack:undefined);}finally{this.tickTimes.push(performance.now()-start);if(this.tickTimes.length>600)this.tickTimes.shift();}},100);
     this.heartbeat=setInterval(()=>{
       for(const ws of this.ws!.clients){const p=(ws as WebSocket&{peer?:Peer}).peer;if(!p?.alive){ws.terminate();continue;}p.alive=false;ws.ping();}
     },15_000);
@@ -96,7 +125,7 @@ export class Lobby {
   private connect(ws:WebSocket){
     const peer:Peer={ws,loading:false,alive:true,lastWindow:Date.now(),messages:0,joinGeneration:0,authTimer:setTimeout(()=>ws.close(4001,'authenticate first'),5000)};
     (ws as WebSocket&{peer:Peer}).peer=peer;
-    ws.on('pong',()=>peer.alive=true);
+    ws.on('pong',()=>{peer.alive=true;if(!peer.telemetry&&peer.profile&&this.peers.get(peer.profile.id)===peer)this.recordActivity(peer,{mode:'unknown',version:null});});
     ws.on('error',()=>ws.terminate());
     ws.on('close',()=>{
       clearTimeout(peer.authTimer);
@@ -110,7 +139,7 @@ export class Lobby {
       if(!data||typeof data!=='object'||Array.isArray(data)){this.send(peer,'error',{code:'BAD_MESSAGE'});return;}
       void this.message(peer,data as Record<string,unknown>).catch(e=>{this.log.warn('Request failed: '+(e instanceof Error?e.message:'unknown'));this.send(peer,'error',{code:'SERVER_ERROR'});});
     });
-    this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,notifications:true,rulesVersion:RULES_VERSION});
+    this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,notifications:true,telemetry:true,rulesVersion:RULES_VERSION});
   }
   private send(peer:Peer,type:string,data:unknown){
     if(peer.ws.readyState!==WebSocket.OPEN)return;
@@ -138,9 +167,10 @@ export class Lobby {
         const profile=await this.store.authenticate(msg.token);
         if(peer.ws.readyState!==WebSocket.OPEN)return;
         if(!profile){peer.ws.close(4003,'invalid session');return;}
-        peer.profile=profile;clearTimeout(peer.authTimer);
+        peer.profile=profile;peer.telemetry=msg.telemetry===true;clearTimeout(peer.authTimer);
         const old=this.peers.get(profile.id);
         this.peers.set(profile.id,peer);old?.ws.close(4000,'another connection');
+        if(!peer.telemetry)this.recordActivity(peer,{mode:'unknown',version:null});
         this.send(peer,'authenticated',profile);this.sync(peer);this.pushParty(profile.id);await this.sendNotices(peer);
       }finally{peer.loading=false;}
       return;
@@ -148,6 +178,20 @@ export class Lobby {
     const id=peer.profile.id,entry=this.entry(id);
     if(this.peers.get(id)!==peer)return;
     switch(msg.type){
+      case 'activity': {
+        if(!peer.telemetry||typeof msg.mode!=='string'||!activityModes.includes(msg.mode as Activity['mode']))return;
+        if(typeof msg.version!=='string'||!/^\d{1,4}(\.\d{1,4}){1,3}$/.test(msg.version))return;
+        this.recordActivity(peer,{mode:msg.mode as Activity['mode'],version:msg.version});
+        return;
+      }
+      case 'activity_event': {
+        if(!peer.telemetry||Date.now()-(peer.eventAt??0)<500||typeof msg.kind!=='string'||!eventKinds.includes(msg.kind as typeof eventKinds[number])
+          ||typeof msg.operation!=='string'||!/^[-.0-9]{1,80}$/.test(msg.operation))return;
+        peer.eventAt=Date.now();
+        await this.store.analytics.event(id,msg.operation,msg.kind as EventKind);
+        this.send(peer,'activity_event_ack',{operation:msg.operation,kind:msg.kind});
+        return;
+      }
       case 'social':{
         if(peer.socialBusy)return;
         peer.socialBusy=true;
@@ -318,7 +362,9 @@ export class Lobby {
         if(typeof msg.matchId!=='string'||msg.matchId.length<1||msg.matchId.length>64){this.send(peer,'error',{code:'BAD_MATCH_ID'});return;}
         // Match-scoped and idempotent: a delayed retry must never surrender a new room.
         if(entry&&entry.match.id===msg.matchId){
+          const wasPlaying=entry.match.phase!=='end'&&entry.match.players.some(p=>p.id===id&&p.hp>0);
           entry.match.surrender(id,Date.now());
+          if(wasPlaying)void this.store.analytics.event(id,entry.match.id,'ranked_leave').catch(()=>this.log.warn('Leave analytics failed'));
           this.memberships.delete(id);peer.watch=undefined;
           // If everyone left, resolve a bot-only remainder immediately.
           if(entry.match.players.every(p=>p.bot||this.memberships.get(p.id)!==entry.match.id))entry.match.finishUnobserved(Date.now());
@@ -368,6 +414,11 @@ export class Lobby {
     }).catch(e=>{entry.retryAt=Date.now()+5000;this.log.error('Match persistence retry',e instanceof Error?e.stack:undefined);}).finally(()=>entry.saving=false);
   }
   private tick(now:number){
+    if(!this.sampleBusy&&now>=this.sampleAt){
+      this.sampleAt=now+60000;this.sampleBusy=true;
+      const count=[...this.peers].filter(([id,p])=>p.ws.readyState===WebSocket.OPEN&&this.status(id,p)!=='background').length;
+      void this.store.analytics.sample(count).catch(()=>this.log.warn('Online sample failed')).finally(()=>this.sampleBusy=false);
+    }
     for(const players of this.queue.drain(now)){
       const match=new Match(players,now),entry={match,persisted:false,saving:false,retryAt:0,ratings:null};
       this.matches.set(match.id,entry);

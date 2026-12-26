@@ -96,6 +96,31 @@ const PULSE=.27
 var preview_age=0.0
 var frame_node=Node2D.new()
 var app_suspended=false
+var activity_next=0
+var activity_state=""
+var activity_course_finished=""
+
+func report_activity(force=false):
+	if not net.is_authorized() or not net.supports_telemetry:
+		activity_state=""
+		return
+	var state="background" if app_suspended or not active else ("ranked" if online_active else ("queue" if net.queue_state!=null else ("tutorial" if course_active or tutorial and mode!="menu" else ("menu" if mode=="menu" else "offline"))))
+	var now=Time.get_ticks_msec()
+	if force or state!=activity_state or now>=activity_next:
+		if net.track_activity(state,CLIENT_VERSION):
+			activity_state=state
+			activity_next=now+20000
+
+func finish():
+	var was_battle=mode=="battle"
+	super.finish()
+	if not was_battle or online_active: return
+	if course_active and turn==2:
+		activity_course_finished=operation
+		net.track_event(operation,"course_complete")
+	elif not course_active and not tutorial and mode=="end":
+		net.track_event(operation,"offline_win" if players[0].hp>0 else "offline_loss")
+
 
 func _enter_tree():
 	lock_landscape()
@@ -317,6 +342,7 @@ func _notification(what):
 	# Real Android pause/resume is distinct from keyboard/window focus changes.
 	if what==NOTIFICATION_APPLICATION_PAUSED:
 		app_suspended=true
+		report_activity(true)
 		radio.stop()
 		active=false
 		reset_input()
@@ -359,6 +385,7 @@ func _input(event):
 		redraw()
 
 func _process(dt):
+	report_activity()
 	update_party_presence()
 	var now=Time.get_ticks_msec()
 	if push.poll() and panel=="notifications":redraw()
@@ -3163,6 +3190,7 @@ func begin_course():
 	if online_active or mode!="menu": return
 	course_active=true
 	start()
+	net.track_event(operation,"course_start")
 	players[0].coins=12
 	course_setup()
 	crew_line("course")
@@ -3177,6 +3205,7 @@ func course_setup():
 	redraw()
 
 func leave_course():
+	if course_active and activity_course_finished!=operation: net.track_event(operation,"course_leave")
 	reset_input()
 	clear_owned_card()
 	course_active=false
