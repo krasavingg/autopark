@@ -14,6 +14,7 @@ var online_rating=null
 var online_place=0
 var online_found=1
 var online_deadline=0
+var online_sync_at=0
 var online_retry=0
 var online_pairs=[]
 var online_flip=[]
@@ -302,6 +303,12 @@ func _online_authenticated(p):
 	refresh.emit()
 
 func _online_queue(q):
+	# The server has no active room for this account (e.g. API restart).
+	# Don't surrender or manufacture a result. Keep already received standings.
+	if online_active and mode!="end" and online_leave_pending.is_empty():
+		_clear_online_match()
+		panel="rank"
+		online_status="Матч больше недоступен"
 	if q is Dictionary:
 		online_found=int(q.found)
 		online_deadline=Time.get_ticks_msec()+maxi(0,int(q.deadline)-int(q.serverTime))
@@ -430,6 +437,7 @@ func _online_state(state):
 		online_leave_pending=""
 		online_leave_retry_at=0
 	var previous_phase=mode
+	var was_reconnecting=online_reconnecting
 	var previous_panel=panel
 	var previous_view=view
 	var previous_turn=turn
@@ -526,6 +534,12 @@ func _online_state(state):
 			if mode=="battle" and own_pair>=0 and int(state.watch)!=own_pair:
 				net.watch_field(own_pair)
 	online_deadline=Time.get_ticks_msec()+maxi(0,int(state.deadline)-int(state.serverTime))
+	# Battles stream every 100 ms, including while the other pair finishes.
+	# Preparation and results may legitimately be silent until their deadlines.
+	match mode:
+		"battle": online_sync_at=Time.get_ticks_msec()+3000
+		"prep","result": online_sync_at=online_deadline+1500
+		_: online_sync_at=0
 	if mode=="prep": clock=maxf(0.0,float(int(state.deadline)-int(state.serverTime))/1000.0)
 	if mode=="battle":
 		for i in online_pairs.size():
@@ -594,17 +608,21 @@ func _online_state(state):
 	elif previous_panel in ["options","leave_confirm"] and mode!="end" and not first:
 		panel=previous_panel
 		menu_open=true
-	if mode!="battle" or mode_changed or new_round or previous_view!=view or panel!=previous_panel: refresh.emit()
+	if mode!="battle" or mode_changed or new_round or previous_view!=view or panel!=previous_panel or was_reconnecting: refresh.emit()
 
 func _update_remote_strikes():
 	var now=Time.get_ticks_msec()
+	var changed=false
 	for i in online_strike_end.size():
 		if online_strike_end[i]==0: continue
 		var before=strikes[i]
 		strike_delays[i]=maxf(0.0,(online_strike_start[i]-now)/1000.0)
 		strikes[i]=-1.0 if strike_delays[i]>0.0 else maxf(0.0,(online_strike_end[i]-now)/1000.0)
+		if signf(before)!=signf(strikes[i]): changed=true
 		if i==view and strikes[i]>0.0 and (before<0.0 or floori((SALVO_DURATION-before)/1.05)<floori((SALVO_DURATION-strikes[i])/1.05)):
 			play_fx(preload("res://assets/audio/salvo.wav"))
+	# The watched simulation's clock stops at the last shot, before HQ damage.
+	if changed: refresh.emit()
 
 func online_watch(index):
 	if index<0 or index>=online_pairs.size(): return
@@ -670,6 +688,12 @@ func _send_online_leave():
 func _online_left(match_id):
 	if match_id!=online_leave_pending or match_id!=online_id: return
 	online_suppressed=match_id
+	_clear_online_match()
+	refresh.emit()
+
+func _clear_online_match():
+	online_sync_at=0
+	online_reconnecting=false
 	online_leave_pending=""
 	online_leave_retry_at=0
 	online_active=false
@@ -680,7 +704,6 @@ func _online_left(match_id):
 	selected=-1
 	mode="menu"
 	panel=""
-	refresh.emit()
 
 func online_leave_end():
 	online_request_leave()
@@ -714,6 +737,11 @@ func tick(dt):
 		super.tick(minf(dt,.15))
 		return
 	if not active: return
+	if online_sync_at>0 and now>=online_sync_at and net.is_authorized() and online_leave_pending.is_empty():
+		online_sync_at=0
+		online_reconnecting=true
+		net.resume_session()
+		refresh.emit()
 	if msg_age>0:
 		msg_age-=dt
 		if msg_age<=0: msg="";refresh.emit()

@@ -1823,6 +1823,9 @@ func draw_combat_screen(pair,p):
 	if pair[0]!=0:
 		stage="Пропуск • чужой бой" if online_active and online_bye else "Наблюдение"
 		skill=""
+	if online_active and mode=="battle":
+		if online_reconnecting: stage="Восстанавливаем связь…"
+		elif strikes[view]==0 and strikes.any(func(s):return s!=0): stage="Ждём другую пару"
 	txt(skill if skill!="" and stage=="Идёт бой" else stage,left+64,y+56,185,14,T,0)
 	var start=left+260
 	var step=minf(137.0,(403-start)/maxi(1,units.size()))
@@ -3344,7 +3347,8 @@ func draw_result():
 		btn(520,691,270,52,"В меню" if turn==2 else "Далее","next",0,true)
 	elif online_active:
 		var status="Рейтинг сохраняется…" if online_rating==null else "Рейтинг %+d"%online_rating
-		txt(status if mode=="end" else "Далее через %d с"%ceili(result_wait),48,718,438,18,T)
+		if mode!="end": status="Восстанавливаем связь…" if online_reconnecting else "Далее через %d с"%ceili(result_wait)
+		txt(status,48,718,438,18,T)
 		btn(509,691,281,52,"В меню" if mode=="end" else "Покинуть матч","online_leave",0,mode=="end")
 	elif mode=="end": btn(509,691,281,52,"В меню","menu",0,true)
 	else:

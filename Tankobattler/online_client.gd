@@ -235,10 +235,6 @@ func _process(_delta: float) -> void:
 			var message: Variant = JSON.parse_string(_peer.get_packet().get_string_from_utf8())
 			if message is Dictionary: _handle(message)
 		_flush_activity_events()
-	# Android can return with a half-open connection after a network change.
-	if _sync_deadline>0 and Time.get_ticks_msec()>_sync_deadline:
-		connect_session(token)
-		return
 	if state == WebSocketPeer.STATE_CLOSED or (not _authorized and Time.get_ticks_msec()>_connect_deadline):
 		var code=_peer.get_close_code()
 		_peer.close()
@@ -248,6 +244,9 @@ func _process(_delta: float) -> void:
 		party_state={}
 		party_received.emit(party_state)
 		disconnected.emit(code)
+	# Respect explicit session close codes even if a sync was outstanding.
+	elif _sync_deadline>0 and Time.get_ticks_msec()>_sync_deadline:
+		connect_session(token)
 
 func _handle(message: Dictionary) -> void:
 	var data: Variant = message.get("data")
@@ -309,10 +308,14 @@ func _handle(message: Dictionary) -> void:
 				_auth_sent = _send({"type":"auth", "token":token, "rulesVersion":RULES_VERSION,"telemetry":supports_telemetry,"channel":release_channel,"versionCode":release_code})
 		"authenticated":
 			_authorized = true
+			# Authentication is always followed by either match or queue.
+			_sync_deadline=Time.get_ticks_msec()+5000
 			profile = data
 			authenticated.emit(profile)
 		"queue":
 			_sync_deadline=0
+			match_state={}
+			_action_pending=false
 			queue_state = data
 			queue_changed.emit(data)
 		"match":
@@ -363,9 +366,9 @@ func rename_profile(nickname: String) -> bool:
 	return _authorized and _send({"type":"set_name","name":nickname})
 
 func resume_session() -> void:
-	if not _authorized: return
+	if not _authorized or _sync_deadline>0: return
 	if sync_state():
-		if not _sync_deadline: _sync_deadline=Time.get_ticks_msec()+5000
+		_sync_deadline=Time.get_ticks_msec()+5000
 	else:
 		connect_session(token)
 
