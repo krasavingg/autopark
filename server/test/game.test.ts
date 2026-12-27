@@ -44,7 +44,7 @@ test('shared stock includes offers and copies; freeze and automatic placement',(
   for(let n=30100;n<80000;n+=100){m.tick(n);if(m.phase==='prep'&&m.turn===2)break;}
   if(m.players[0].hp>0&&m.turn===2)assert.deepEqual(p.shop,shop);
 });
-test('battle is deterministic, bounded, and supports all 18 abilities',()=>{
+test('battle is deterministic, bounded, and supports all 36 abilities',()=>{
   for(let i=0;i<C.roster.length;i++){
     const cast=new Battle(new RNG(7),slot(i),slot(0));
     cast.units[0].rage=100;cast.units[0].hp*=.5;cast.units[1].p={x:cast.units[0].p.x,y:cast.units[0].p.y-1};
@@ -196,4 +196,60 @@ test('names, invitations, identity after rename, distinct recent human opponents
   const standings=rate([a,b].map((x,i)=>({...x.profile,place:i+1,bot:false,hp:50-i})));
   for(const key of ['m1','m2'])await store.complete({id:key,createdAt:1,finishedAt:2,rounds:1,standings});
   assert.deepEqual((await store.social(other)).recent.map(p=>p.name),['Барс']);
+});
+
+test('sales refund base plus two per promotion and release every merged copy',()=>{
+  const seen=new Set<string>();
+  for(let seed=0;seed<200;seed++){
+    const m=new Match(four(),0,seed),p=m.players[0];
+    const active=m.armies.slice().sort();
+    seen.add(active.join('/'));
+    assert.equal(new Set(active).size,3);
+    assert.deepEqual(m.view(p.id,1).armies,m.armies);
+    for(const q of m.players)for(const i of q.shop)assert(active.includes(C.roster[i].nation));
+    for(const [i,d] of C.roster.entries()){
+      if(!active.includes(d.nation)){assert.equal(m.stock()[i],0);continue;}
+      for(const star of [1,2,3]){
+        const before=m.stock()[i],coins=p.coins;
+        if(before<[0,1,3,9][star])continue;
+        p.slots[15]={i,star};
+        assert.equal(m.stock()[i],before-[0,1,3,9][star]);
+        m.action(p.id,{type:'sell',turn:m.turn,revision:p.revision,slot:15},100);
+        assert.equal(p.coins-coins,d.cost+2*(star-1));
+        assert.equal(m.stock()[i],before);
+      }
+    }
+  }
+  assert.equal(seen.size,20);
+});
+
+test('combined formation uses two different partner models on the field only',()=>{
+  for(let n=0;n<6;n++){
+    const offset=((n+1)%6)*6,army=C.NATIONS[C.roster[n*6].nation as keyof typeof C.NATIONS];
+    for(const [partner,slotIndex,eligible] of [[offset+1,7,true],[offset,7,false],[offset+1,15,false],[(offset+6)%36,7,false]] as const){
+      const team=Array<Slot>(23).fill(null);
+      for(let j=0;j<6;j++)team[j]={i:6*n+j,star:1};
+      team[6]={i:offset,star:1};team[slotIndex]={i:partner,star:1};
+      const battle=new Battle(new RNG(117),team,slot(1));
+      assert.equal(battle.units[0].synergy,eligible?army.combined:army.values[2]);
+    }
+  }
+});
+
+test('battle frames reproduce full views for each field without private state',()=>{
+  const m=new Match(four(),0,456);
+  const start=m.deadline;
+  m.tick(start);
+  for(const field of [0,1]){
+    const snapshots=four().map(p=>m.view(p.id,start,field));
+    m.tick(start+100*(field+1));
+    const frame=m.battleFrame(field,start+100*(field+1));
+    const wire=JSON.parse(m.encodeFrame(field,frame.serverTime)).data;
+    wire.battle.units=wire.battle.units.map(([uid,i,star,side,x,y,hp,maxhp,angle,cast_at,rage,shield,aux,dealt]:any[])=>({uid,i,star,side,p:{x,y},hp,maxhp,angle,cast_at,rage,shield,aux,dealt}));
+    assert.deepEqual(wire,JSON.parse(JSON.stringify(frame)));
+    assert.deepEqual(Object.keys(frame).sort(),['battle','battleStatuses','id','round','serverTime','watch']);
+    for(const [i,base] of snapshots.entries()){
+      assert.deepEqual({...base,...frame},m.view('player-'+i,frame.serverTime,field));
+    }
+  }
 });

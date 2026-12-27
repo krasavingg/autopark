@@ -12,6 +12,13 @@ func run():
 	root.add_child(view)
 	for i in g.C.roster.size():
 		if g.C.roster[i].cost!=5: continue
+		if i>=18:
+			view.display(i,0,false,false)
+			assert(view.tank.mesh.get_surface_count()>0)
+			assert(not g.career.legend_equipped(i))
+			g.act("career_select",i)
+			assert(g.tank_idx==i and g.online_styles()[i]<20)
+			continue
 		assert(i in g.career.LEGENDS and i in g.LegendModel.SCHEMES)
 		assert(g.Arena.LEGEND_ATLAS[i].get_size()==Vector2(640,1280))
 		view.display(i,0,false,false)
@@ -60,6 +67,7 @@ func run():
 	var saved=load("res://career.gd").new()
 	for i in [5,11,17]: assert(saved.legend_equipped(i))
 	assert(not saved.legend_unlocked(1))
+	g.act("career_select",17)
 	g.act("career_paint",0)
 	g.act("career_swatch",0)
 	g.act("career_apply",0)

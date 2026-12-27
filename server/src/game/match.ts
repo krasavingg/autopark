@@ -17,7 +17,7 @@ const PLANS=['m48 type59 m60 m109 bradley abrams t72 t90','t55 bmp1 isu t72 brem
 const names=['Барс','Буран','Искра','Механик','Гранит','Сокол','Кедр'];
 const validIndex=(v:unknown,n:number):v is number=>Number.isInteger(v)&&Number(v)>=0&&Number(v)<n;
 const fieldCount=(p:Player)=>p.slots.slice(0,15).filter(Boolean).length;
-const price=(u:Card)=>C.roster[u.i].cost*COPIES[u.star]-[0,0,1,3][u.star];
+export const price=(u:Card)=>C.roster[u.i].cost+2*(u.star-1);
 export function botsFor(players:Identity[]):Identity[]{
   const rating=Math.round(players.reduce((sum,p)=>sum+p.rating,0)/players.length);
   const used=new Set(players.map(p=>p.name.toLowerCase()));
@@ -27,6 +27,7 @@ export function botsFor(players:Identity[]):Identity[]{
   });
 }
 export class Match {
+  readonly armies:string[];
   readonly id=randomUUID();readonly createdAt:number;readonly players:Player[];
   readonly career:Record<string,MatchGoals>={};
   // One shuffled deck for all seats, isolated from the economy and combat RNG.
@@ -39,6 +40,9 @@ export class Match {
   lastResult:{round:number;pairs:Pair[];deltas:number[]} | null=null;
   constructor(identities:Identity[],now:number,seed=randomBytes(4).readUInt32LE()){
     if(identities.length!==4||new Set(identities.map(x=>x.id)).size!==4)throw Error('Four distinct seats required');
+    // Independent draw, sampled once per lobby, shared by all seats.
+    const bag=Object.keys(C.NATIONS), chooser=new RNG(seed^0x35ecb719);
+    this.armies=Array.from({length:3},()=>bag.splice(chooser.int(bag.length),1)[0]);
     const draft=new RNG(seed^0x1588);
     for(let i=8;i>0;i--){
       const j=draft.int(i+1);
@@ -49,7 +53,7 @@ export class Match {
     this.prepare(now);
   }
   stock(){
-    const stock=C.roster.map(d=>STOCK[d.cost]);
+    const stock=C.roster.map(d=>this.armies.includes(d.nation)?STOCK[d.cost]:0);
     for(const p of this.players)if(p.hp>0){
       for(const u of p.slots)if(u)stock[u.i]-=COPIES[u.star];
       for(const i of p.shop)if(i>=0)stock[i]--;
@@ -90,7 +94,7 @@ export class Match {
     for(let i=15;i<23&&fieldCount(p)<p.lv;i++)if(p.slots[i]){p.slots[p.slots.indexOf(null)]=p.slots[i];p.slots[i]=null;}
   }
   private bot(p:Player,seat:number){
-    const plan=PLANS[seat%PLANS.length],priority=(i:number)=>{const j=plan.indexOf(C.roster[i].id);return j<0?0:10-j;};
+    const plan=PLANS[seat%PLANS.length],priority=(i:number)=>{const j=plan.indexOf(C.roster[this.armies.indexOf(C.roster[i].nation)*6+i%6].id);return j<0?0:10-j;};
     const bank=p.hp<16?0:Math.min(16,Math.floor(this.turn/3)*8),style=seat%4;
     if(p.lv<Math.min(8,2+Math.floor((this.turn+1)/2))&&p.coins>=bank+3&&p.slots.filter(Boolean).length>=p.lv){p.coins-=3;this.experience(p,2);}
     for(let pass=0;pass<6;pass++){
@@ -264,20 +268,32 @@ export class Match {
     };
     return this.players.map(p=>({id:p.id,name:p.name,bot:p.bot,rating:p.rating,place:1+this.players.filter(q=>compare(q,p)>0).length,hp:p.hp}));
   }
+  // Only public, changing state. Identical for all spectators of this field.
+  battleFrame(selected:number,now:number,includeFx=true){
+    const b=this.battles[selected];
+    return {id:this.id,round:this.turn,serverTime:now,watch:selected,
+      battleStatuses:this.battles.map((fight,i)=>({result:fight.result,strikeStartAt:fight.result===null?0:this.strikeUntil[i]-(fight.result===0?0:3150),strikeUntil:this.strikeUntil[i]})),
+      battle:b?{...b.snapshot(includeFx),strikeStartAt:b.result===null?0:this.strikeUntil[selected]-(b.result===0?0:3150),strikeUntil:this.strikeUntil[selected],pair:this.pairs[selected]}:null,
+    };
+  }
+  encodeFrame(field:number,now:number){
+    const frame=this.battleFrame(field,now);
+    if(!frame.battle)throw Error('BAD_FIELD');
+    // Wire order matches online_client.gd. All values are absolute, never deltas.
+    const units=frame.battle.units.map(u=>[u.uid,u.i,u.star,u.side,u.p.x,u.p.y,u.hp,u.maxhp,u.angle,u.cast_at,u.rage,u.shield,u.aux,u.dealt]);
+    return JSON.stringify({type:'battle_frame',data:{...frame,battle:{...frame.battle,units}}});
+  }
   view(id:string,now:number,watch?:number,includeFx=true){
     const me=this.players.findIndex(p=>p.id===id&&!p.bot);
     if(me<0)throw Error('NOT_MEMBER');
     const ownPair=this.pairs.findIndex(p=>p.includes(me));
     const selected=validIndex(watch,this.pairs.length)?watch:Math.max(0,ownPair);
-    const b=this.battles[selected];
-    return {id:this.id,rulesVersion:RULES_VERSION,phase:this.phase,round:this.turn,serverTime:now,deadline:this.deadline,me,bye:this.bye,pairs:this.pairs,
+    return {...this.battleFrame(selected,now,includeFx),armies:this.armies,rulesVersion:RULES_VERSION,phase:this.phase,deadline:this.deadline,me,bye:this.bye,pairs:this.pairs,
       players:this.players.map((p,i)=>({id:p.id,name:p.name,bot:p.bot,rating:p.rating,styles:p.styles,hp:p.hp,lv:p.lv,ready:p.ready,eliminatedRound:p.eliminatedRound,
         slots:i===me? p.slots : this.phase==='prep'?this.scouting[i].slice(0,15):p.slots.slice(0,15),
         ...(i===me?{coins:p.coins,xp:p.xp,shop:p.shop,frozen:p.frozen,revision:p.revision,streak:p.streak,income:p.income,xpGain:p.xpGain,roundDamage:p.roundDamage}:{})})),
       choices:this.offers[me].slice(),orders:this.orders[me].slice(),
-      stock:this.phase==='prep'?this.stock():null,watch:selected,
-      battleStatuses:this.battles.map((fight,i)=>({result:fight.result,strikeStartAt:fight.result===null?0:this.strikeUntil[i]-(fight.result===0?0:3150),strikeUntil:this.strikeUntil[i]})),
-      battle:b?{...b.snapshot(includeFx),strikeStartAt:b.result===null?0:this.strikeUntil[selected]-(b.result===0?0:3150),strikeUntil:this.strikeUntil[selected],pair:this.pairs[selected]}:null,
+      stock:this.phase==='prep'?this.stock():null,
       report:(this.phase==='result'||this.phase==='end')&&this.lastResult?.round===this.turn&&ownPair>=0 ? this.battles[ownPair]?.report():undefined,
       results:this.lastResult,placements:this.phase==='end'?this.placements():null};
   }

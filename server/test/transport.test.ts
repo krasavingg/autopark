@@ -54,9 +54,11 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
     assert.equal(taken.status,409);
     clients[1].send({type:'set_name',name:'tester 0'});
     assert.equal((await clients[1].wait('error')).code,'NAME_TAKEN');
-    const styles=Array.from({length:18},(_,i)=>i===17?24:i===0?19:22);
+    const styles=Array.from({length:36},(_,i)=>i===17?24:i===0?19:22);
     clients.forEach(c=>c.send({type:'join',styles}));
     const states=await Promise.all(clients.map(c=>c.wait('match')));
+    assert.equal(new Set(states[0].armies).size,3);
+    for(const s of states){assert.deepEqual(s.armies,states[0].armies);assert.equal(s.stock.length,36);}
     assert(states.every(s=>s.id===states[0].id&&s.players.every((p:any)=>!p.bot)));
     // Validate model constraints on every peer's copy, including opponents.
     for(const state of states)for(const peer of state.players){

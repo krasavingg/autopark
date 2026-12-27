@@ -2,9 +2,29 @@ extends RefCounted
 ## High-resolution texture library. Atlas regions are immutable and shared.
 const ATLAS=preload("res://assets/redesign/icons.webp")
 const COMBAT=preload("res://assets/redesign/combat.webp")
-const ICONS=["insignia","coin","sound","music","menu","help","level","timer","shield","cross","refresh","lock","down","close","school","book","friends","trophy","link","arrow","box","freeze","star","pause","ru","us","cn","heavy","main","recon","support","artillery","spirit","headphones","settings","check"]
+const ICONS=["insignia","coin","sound","music","menu","help","level","timer","shield","cross","refresh","lock","down","close","school","book","friends","trophy","link","arrow","box","freeze","star","pause","ru","us","cn","heavy","main","recon","support","artillery","spirit","headphones","settings","check","de","gb","fr"]
 const FLAGS=["ru","us","cn"]
 static func icon(canvas,key,x,y,size,color=Color.WHITE,brightness=1.0):
+	if key in ["de","gb","fr"]:
+		var top=Vector2(x,y+size*.16)
+		var w=Vector2(size,0)
+		var h=Vector2(0,size*.68)
+		if key=="gb":
+			canvas.draw_rect(Rect2(top,w+h),Color("213971")*brightness)
+			for col in [Color.WHITE,Color("c63645")]:
+				var b=size*(.115 if col==Color.WHITE else .055)
+				canvas.draw_line(top,top+w+h,col*brightness,b,true)
+				canvas.draw_line(top+h,top+w,col*brightness,b,true)
+			for col in [Color.WHITE,Color("c63645")]:
+				var b=size*(.22 if col==Color.WHITE else .12)
+				canvas.draw_line(top+w*.5,top+h+w*.5,col*brightness,b)
+				canvas.draw_line(top+h*.5,top+w+h*.5,col*brightness,b)
+		else:
+			var colors=["18191b","c63645","ffcd49"] if key=="de" else ["234990","ffffff","d53442"]
+			var step=(h if key=="de" else w)/3
+			for j in 3:
+				canvas.draw_rect(Rect2(top+step*j,step+(w if key=="de" else h)),Color(colors[j])*brightness)
+		return
 	var i=ICONS.find(key)
 	if i<0: return
 	var shade=Color.WHITE if key in FLAGS or key in ["star","coin","trophy"] else Color.WHITE.lerp(color,.48)

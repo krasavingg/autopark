@@ -32,6 +32,10 @@ static func bonus(team, key, value, group):
 	for u in team:
 		if u and C.roster[u.i][key] == value:
 			types[u.i] = true
+	if key=="nation" and types.size()==6 and group.has("combined"):
+		var partners=team.filter(func(u):return u and C.roster[u.i].nation!=value)
+		if partners.size()==2 and partners[0].i!=partners[1].i and C.roster[partners[0].i].nation==C.roster[partners[1].i].nation:
+			return group.combined
 	var v = 0.0
 	for k in group.threshold.size():
 		if types.size() >= group.threshold[k]:
@@ -57,20 +61,35 @@ func dict_unit(card,d,pos,side,hp,mult,n,r,team):
 		"dmg":d.damage*mult*(1+n if d.nation=="us" else 1)*(1+r if d.role=="main" else 1),
 		"armor":d.armor+(r if d.role=="heavy" else 0),"cd":randf_range(.22,.6),"healcd":1.0,"taken":0.0,"blocked":0.0,"kills":0,"repaired":0.0,"fired":0,"death":-1.0,"dealt":0.0,"aim":pos,"old":pos,"angle":PI if side else 0.0,"old_angle":PI if side else 0.0,"target_uid":-1,"avoid":0.0,"cast_at":-2.0,"uid":units.size(),"heal":mult*(23+4*d.cost)*(1+r),
 		"reload":d.reload/(1+(n if d.nation=="cn" else 0)+(r if d.role=="recon" else 0)),
-		"role_bonus":r,"rage":15.0,"gain":1+bonus(team,"spirit","spirit",C.SPIRITS.spirit) if d.spirit else 1,
+		"synergy":n,"last_hit":-1,"reserve":0.0,"spent":false,"role_bonus":r,"rage":15.0,"gain":1+bonus(team,"spirit","spirit",C.SPIRITS.spirit) if d.spirit else 1,
 		"stun":0,"slow":0,"buff":0,"mark":0,"breach":0,"guard":0,"shield":0.0,"until":0,"aux":false,"parent_uid":-1,"expires":100}
 
+func linked(a):
+	for u in units:
+		if u.uid!=a.uid and u.side==a.side and not u.aux and u.hp>0 and a.p.distance_squared_to(u.p)<=2.25: return true
+	return false
+
 func hit(a,b,factor):
-	if b.hp<=0: return
+	if b.hp<=0 or factor<=0: return
 	var armor = clampf(b.armor+(.15 if b.guard>time else 0)-(.1 if b.breach>time else 0),0,.75)
+	var nation=C.roster[a.i].nation
+	if nation=="de" and a.last_hit==b.uid: factor*=1+a.synergy
+	if nation=="fr" and a.synergy>0 and linked(a): factor*=1+a.synergy
+	a.last_hit=b.uid
 	var damage = a.dmg*factor*(1-armor)*(1.25 if b.mark>time else 1)
 	var absorbed = minf(b.shield,damage)
 	b.shield -= absorbed
+	var extra=minf(b.reserve,damage-absorbed)
+	b.reserve-=extra
+	absorbed+=extra
 	var lost=minf(b.hp,damage-absorbed)
 	a.dealt+=lost
 	b.taken+=lost
 	b.blocked+=absorbed
 	b.hp = maxf(0,b.hp-damage+absorbed)
+	if not b.spent and b.hp>0 and b.hp<=b.maxhp*.5 and C.roster[b.i].nation=="gb":
+		b.spent=true
+		b.reserve=b.maxhp*b.synergy
 	if b.hp<=0:
 		b.down_at=time
 		b.death=time
@@ -90,7 +109,7 @@ func heal(a,u,v):
 
 func cast(a,b,foes,allies,wounded):
 	var id=C.roster[a.i].id
-	if id in ["m113","wz"] and wounded.is_empty(): return false
+	if id in ["m113","wz","berge","fv","dcl"] and wounded.is_empty(): return false
 	if C.ABILITIES[id].kind=="defense" and a.hp>=a.maxhp*.9 and a.p.distance_to(b.p)>C.roster[a.i].range+1: return false
 	a.rage=0
 	a.cd=maxf(a.cd,.24)
@@ -101,6 +120,62 @@ func cast(a,b,foes,allies,wounded):
 	casts.append(casting)
 	events.append("%.1f   %s   %s   %s"%[time,"▲" if a.side==0 else "▼",C.roster[a.i].name,C.ABILITIES[id].name])
 	match id:
+		"leo1":
+			hit(a,b,1.8)
+			b.breach=time+3
+		"luchs":
+			hit(a,b,.9)
+			b.mark=time+3
+		"pzh":
+			hit(a,b,1.05)
+			hit(a,b,1.05)
+		"leo4":
+			shield(a,.22)
+			a.guard=time+3
+		"berge":
+			heal(a,wounded[0],wounded[0].maxhp*.28)
+			wounded[0].stun=0
+		"leo7": hit(a,b,2.4 if a.last_hit==b.uid else 1.7)
+		"cent": hit(a,b,2.2 if b.hp>b.maxhp*.5 else 1.65)
+		"fv":
+			var v=wounded[0]
+			heal(a,v,v.maxhp*(.35 if v.hp<v.maxhp*.5 else .2))
+		"as90","caesar":
+			var slow=id=="as90"
+			for v in [b]+foes.filter(func(x):return x.uid!=b.uid):
+				if v.p.distance_to(b.p)<=(1.4 if slow else 1.5):
+					hit(a,v,(1.45 if v.uid==b.uid else .4) if slow else (1.3 if v.uid==b.uid else .5))
+					if slow: v.slow=time+2
+		"chief":
+			shield(a,.2)
+			a.guard=time+5
+		"warrior":
+			hit(a,b,1.55)
+			b.slow=time+4
+		"chall":
+			shield(a,.24)
+			var near=allies.filter(func(x):return x.uid!=a.uid and x.hp>0 and not x.aux)
+			near.sort_custom(func(x,y):return x.p.distance_squared_to(a.p)<y.p.distance_squared_to(a.p))
+			if near.size(): shield(near[0],.23)
+		"amx50":
+			hit(a,b,1.2)
+			shield(a,.12)
+		"amx10":
+			hit(a,b,1)
+			b.mark=time+2.5
+			b.slow=time+1
+		"amx30":
+			hit(a,b,1)
+			hit(a,b,1)
+			a.buff=time+2
+		"dcl":
+			var near=wounded.duplicate()
+			near.sort_custom(func(x,y):return x.p.distance_squared_to(a.p)<y.p.distance_squared_to(a.p))
+			heal(a,near[0],near[0].maxhp*.3)
+			shield(near[0],.09)
+		"leclerc":
+			hit(a,b,1.9)
+			if linked(a): hit(a,b,.55)
 		"t55": hit(a,b,2.2)
 		"bmp1":
 			hit(a,b,.8)

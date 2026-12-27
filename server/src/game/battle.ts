@@ -6,6 +6,7 @@ const direction=(a:Point,b:Point)=>{const d=distance(a,b)||1;return {x:(b.x-a.x)
 interface Unit {
   uid:number; parent:number|null;targetUid:number;avoid:number;i:number;star:number;side:number;p:Point;hp:number;maxhp:number;dmg:number;armor:number;
   taken:number;blocked:number;kills:number;repaired:number;fired:number;death:number;cd:number;healcd:number;dealt:number;aim:Point;angle:number;cast_at:number;heal:number;reload:number;role_bonus:number;
+  synergy:number;lastHit:number;reserve:number;spent:boolean;
   rage:number;gain:number;stun:number;slow:number;buff:number;mark:number;breach:number;guard:number;shield:number;until:number;
   aux:boolean;expires:number;
 }
@@ -13,6 +14,12 @@ export interface Shot {from:Point;to:Point;side:number;arc:boolean}
 export interface Cast {id:string;uid:number;from:Point;targets:Point[]}
 function bonus(team:Slot[],key:'nation'|'role'|'spirit',value:string,group:Group){
   const count=new Set(team.filter(u=>u&&C.roster[u.i][key]===value).map(u=>u!.i)).size;
+  // 6+2 requires two distinct vehicles from a single second army, never bench copies.
+  if(key==='nation'&&count===6&&group.combined!==undefined){
+    const partners=team.filter((u):u is NonNullable<Slot>=>!!u&&C.roster[u.i].nation!==value);
+    if(partners.length===2&&partners[0].i!==partners[1].i&&
+       C.roster[partners[0].i].nation===C.roster[partners[1].i].nation)return group.combined;
+  }
   return group.threshold.reduce((last,n,i)=>count>=n?group.values[i]:last,0);
 }
 /** Port of native battle.gd; 10 authoritative ticks/sec, no client RNG. */
@@ -31,17 +38,28 @@ export class Battle {
       this.units.push({uid:this.units.length,parent:null,targetUid:-1,avoid:0,i:card.i,star:card.star,side,p,hp,maxhp:hp,dmg:d.damage*mult*(d.nation==='us'?1+n:1)*(d.role==='main'?1+r:1),
         armor:d.armor+(d.role==='heavy'?r:0),cd:this.rng.range(.22,.6),healcd:1,taken:0,blocked:0,kills:0,repaired:0,fired:0,death:-1,dealt:0,aim:p,angle:side?Math.PI:0,cast_at:-2,
         heal:mult*(23+4*d.cost)*(1+r),reload:d.reload/(1+(d.nation==='cn'?n:0)+(d.role==='recon'?r:0)),
-        role_bonus:r,rage:15,gain:d.spirit?1+bonus(team,'spirit','spirit',C.SPIRITS.spirit):1,
+        synergy:n,lastHit:-1,reserve:0,spent:false,role_bonus:r,rage:15,gain:d.spirit?1+bonus(team,'spirit','spirit',C.SPIRITS.spirit):1,
         stun:0,slow:0,buff:0,mark:0,breach:0,guard:0,shield:0,until:0,aux:false,expires:100});
     });
   }
+  private linked(a:Unit){
+    return this.units.some(u=>u!==a&&u.side===a.side&&!u.aux&&u.hp>0&&distance2(a.p,u.p)<=2.25);
+  }
   private hit(a:Unit,b:Unit,factor:number){
-    if(b.hp<=0)return;
+    if(b.hp<=0||factor<=0)return;
     const armor=clamp(b.armor+(b.guard>this.time?.15:0)-(b.breach>this.time?.1:0),0,.75);
+    const nation=C.roster[a.i].nation;
+    if(nation==='de'&&a.lastHit===b.uid)factor*=1+a.synergy;
+    if(nation==='fr'&&a.synergy&&this.linked(a))factor*=1+a.synergy;
+    a.lastHit=b.uid;
     const damage=a.dmg*factor*(1-armor)*(b.mark>this.time?1.25:1);
-    const absorbed=Math.min(b.shield,damage);b.shield-=absorbed;
+    let absorbed=Math.min(b.shield,damage);b.shield-=absorbed;
+    const extra=Math.min(b.reserve,damage-absorbed);b.reserve-=extra;absorbed+=extra;
     const lost=Math.min(b.hp,damage-absorbed);
     a.dealt+=lost;b.taken+=lost;b.blocked+=absorbed;b.hp=Math.max(0,b.hp-damage+absorbed);
+    if(!b.spent&&b.hp>0&&b.hp<=b.maxhp*.5&&C.roster[b.i].nation==='gb'){
+      b.spent=true;b.reserve=b.maxhp*b.synergy;
+    }
     if(b.hp<=0){b.death=this.time;if(!b.aux)a.kills++;}
     b.rage+=(4+30*(damage-absorbed)/b.maxhp)*b.gain;this.casting?.targets.push(b.p);
   }
@@ -49,12 +67,42 @@ export class Battle {
   private heal(a:Unit,u:Unit,v:number){a.repaired+=Math.min(v,u.maxhp-u.hp);this.casting?.targets.push(u.p);u.hp=Math.min(u.maxhp,u.hp+v);}
   private cast(a:Unit,b:Unit,foes:Unit[],allies:Unit[],wounded:Unit[]){
     const id=C.roster[a.i].id,t=this.time;
-    if(['m113','wz'].includes(id)&&!wounded.length)return false;
+    if(['m113','wz','berge','fv','dcl'].includes(id)&&!wounded.length)return false;
     if(ABILITIES[id].kind==='defense'&&a.hp>=a.maxhp*.9&&distance(a.p,b.p)>C.roster[a.i].range+1)return false;
     a.rage=0;a.cd=Math.max(a.cd,.24);a.aim=b.p;a.cast_at=t;
     this.casting={id,uid:a.uid,from:a.p,targets:[]};this.casts.push(this.casting);
     this.events.push(t.toFixed(1)+' '+(a.side===0?'▲':'▼')+' '+C.roster[a.i].name+' / '+ABILITIES[id].name);
     switch(id){
+      case 'leo1':this.hit(a,b,1.8);b.breach=t+3;break;
+      case 'luchs':this.hit(a,b,.9);b.mark=t+3;break;
+      case 'pzh':this.hit(a,b,1.05);this.hit(a,b,1.05);break;
+      case 'leo4':this.shield(a,.22);a.guard=t+3;break;
+      case 'berge':this.heal(a,wounded[0],wounded[0].maxhp*.28);wounded[0].stun=0;break;
+      case 'leo7':this.hit(a,b,a.lastHit===b.uid?2.4:1.7);break;
+      case 'cent':this.hit(a,b,b.hp>b.maxhp*.5?2.2:1.65);break;
+      case 'fv':{const v=wounded[0];this.heal(a,v,v.maxhp*(v.hp<v.maxhp*.5?.35:.2));break;}
+      case 'as90':case 'caesar':{
+        const slow=id==='as90';
+        for(const v of [b,...foes.filter(x=>x!==b)])if(distance(v.p,b.p)<=(slow?1.4:1.5)){
+          this.hit(a,v,slow?(v===b?1.45:.4):(v===b?1.3:.5));
+          if(slow)v.slow=t+2;
+        }break;
+      }
+      case 'chief':this.shield(a,.2);a.guard=t+5;break;
+      case 'warrior':this.hit(a,b,1.55);b.slow=t+4;break;
+      case 'chall':{
+        this.shield(a,.24);
+        const v=allies.filter(x=>x!==a&&x.hp>0&&!x.aux).sort((x,y)=>distance2(x.p,a.p)-distance2(y.p,a.p))[0];
+        if(v)this.shield(v,.23);break;
+      }
+      case 'amx50':this.hit(a,b,1.2);this.shield(a,.12);break;
+      case 'amx10':this.hit(a,b,1);b.mark=t+2.5;b.slow=t+1;break;
+      case 'amx30':this.hit(a,b,1);this.hit(a,b,1);a.buff=t+2;break;
+      case 'dcl':{
+        const v=wounded.slice().sort((x,y)=>distance2(x.p,a.p)-distance2(y.p,a.p))[0];
+        this.heal(a,v,v.maxhp*.3);this.shield(v,.09);break;
+      }
+      case 'leclerc':this.hit(a,b,1.9);if(this.linked(a))this.hit(a,b,.55);break;
       case 't55': this.hit(a,b,2.2);break;
       case 'bmp1':this.hit(a,b,.8);b.mark=t+4;break;
       case 'isu':case 'm109':case 'plz':{
@@ -146,7 +194,7 @@ export class Battle {
       ({uid,parent,i,star,side,aux,dealt,taken,blocked,kills,repaired,fired,death,hp}));
   }
   snapshot(includeFx=true){
-    const units=this.units.map(u=>({uid:u.uid,i:u.i,star:u.star,side:u.side,p:u.p,hp:u.hp,maxhp:u.maxhp,angle:u.angle,cast_at:u.cast_at,rage:clamp(u.rage,0,100),shield:u.shield,aux:u.aux,dealt:u.dealt}));
+    const units=this.units.map(u=>({uid:u.uid,i:u.i,star:u.star,side:u.side,p:u.p,hp:u.hp,maxhp:u.maxhp,angle:u.angle,cast_at:u.cast_at,rage:clamp(u.rage,0,100),shield:u.shield+u.reserve,aux:u.aux,dealt:u.dealt}));
     return {tick:this.tick,result:this.result,units,shots:includeFx?this.shots:[],casts:includeFx?this.casts:[]};
   }
 }

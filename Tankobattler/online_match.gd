@@ -238,7 +238,7 @@ func online_open_rank():
 
 func online_styles():
 	var styles=[]
-	for i in 18:
+	for i in C.roster.size():
 		var lv=career.level(i)
 		var skin=5 if career.legend_equipped(i) else career.model(i).paint
 		styles.append(skin*4+int(lv>=5)+int(lv>=15)+int(lv>=25))
@@ -447,6 +447,7 @@ func _online_state(state):
 	if first: career.clear_report()
 	online_id=state.id
 	trial=false
+	armies=state.get("armies",["ru","us","cn"])
 	choices=state.get("choices",[]).map(func(n):return int(n))
 	orders=[state.get("orders",[]).map(func(n):return int(n)),[],[],[]]
 	tutorial=false

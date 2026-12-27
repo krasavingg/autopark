@@ -16,19 +16,49 @@ const LEGEND_ATLAS={
 	17:preload("res://assets/legends/skin17.webp")
 }
 
+const FRONT_ATLAS=[
+	preload("res://assets/fronts/vehicle18.webp"),
+	preload("res://assets/fronts/vehicle19.webp"),
+	preload("res://assets/fronts/vehicle20.webp"),
+	preload("res://assets/fronts/vehicle21.webp"),
+	preload("res://assets/fronts/vehicle22.webp"),
+	preload("res://assets/fronts/vehicle23.webp"),
+	preload("res://assets/fronts/vehicle24.webp"),
+	preload("res://assets/fronts/vehicle25.webp"),
+	preload("res://assets/fronts/vehicle26.webp"),
+	preload("res://assets/fronts/vehicle27.webp"),
+	preload("res://assets/fronts/vehicle28.webp"),
+	preload("res://assets/fronts/vehicle29.webp"),
+	preload("res://assets/fronts/vehicle30.webp"),
+	preload("res://assets/fronts/vehicle31.webp"),
+	preload("res://assets/fronts/vehicle32.webp"),
+	preload("res://assets/fronts/vehicle33.webp"),
+	preload("res://assets/fronts/vehicle34.webp"),
+	preload("res://assets/fronts/vehicle35.webp"),
+]
+static func front_tank(node,i,at,size,heading,rank,marks,tint,shadow):
+	var frame=posmod(roundi(heading/(TAU/16.0)),16)
+	var src=Rect2(frame%4*128,(frame/4+4*(clampi(rank,1,3)-1))*128,128,128)
+	draw_frame(node,FRONT_ATLAS[i-18],src,at,size,heading,rank,marks,tint,shadow)
+
 static func legend(node,i,at,size,heading,rank=1,marks=0,tint=Color.WHITE,kit=true,shadow=true):
 	var step=TAU/16.0
 	var frame=roundi(heading/step)
 	# Upper atlas half holds the factory model, lower half its field kit.
 	var src=Rect2(posmod(frame,4)*160,(posmod(frame,16)/4+4*int(kit))*160,160,160)
+	draw_frame(node,LEGEND_ATLAS[i],src,at,size,heading,rank,marks,tint,shadow)
+
+static func draw_frame(node,atlas,src,at,size,heading,rank,marks,tint,shadow):
+	var step=TAU/16.0
+	var frame=roundi(heading/step)
 	var span=size*1.14*(1.0+.085*(rank-1))
 	var dst=Rect2(-span*.5,-span*.5,span,span)
 	var angle=heading-frame*step
 	if shadow:
 		node.draw_set_transform(at+Vector2(.065,.085)*size,angle)
-		node.draw_texture_rect_region(LEGEND_ATLAS[i],dst,src,Color(0,0,0,.49*tint.a))
+		node.draw_texture_rect_region(atlas,dst,src,Color(0,0,0,.49*tint.a))
 	node.draw_set_transform(at,angle)
-	node.draw_texture_rect_region(LEGEND_ATLAS[i],dst,src,tint)
+	node.draw_texture_rect_region(atlas,dst,src,tint)
 	if marks:
 		node.draw_set_transform(at,heading)
 		for j in marks: node.draw_rect(Rect2(-span*.04,span*(-.30+j*.044),span*.08,span*.02),Color.WHITE)
@@ -58,6 +88,9 @@ static func size_at(y:float)->float:
 	return lerpf(63.0,78.0,depth(y))
 
 static func tank(node,index:int,at:Vector2,size:float,heading:float,tint=Color.WHITE,shadow=true,rank=1,marks=0):
+	if index>=18:
+		front_tank(node,index,at,size,heading,rank,marks,tint,shadow)
+		return
 	if index in LEGEND_ATLAS:
 		legend(node,index,at,size,heading,rank,marks,tint,false,shadow)
 		return

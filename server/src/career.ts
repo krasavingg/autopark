@@ -61,7 +61,7 @@ export function mergeCareer(s:CareerState,raw:unknown,base:unknown):CareerState{
     }
   }
   const models=OBJ(v.models),prior=OBJ(d.models);
-  for(let i=0;i<18;i++){
+  for(let i=0;i<36;i++){
     const m=OBJ(models[i]),old=OBJ(prior[i]),out:Model={};
     for(const key of modelFields)out[key]=Math.max(count(old[key]),count(m[key],key==='max_star'?3:undefined));
     out.paint=count(preferences&&m.paint!==undefined?m.paint:old.paint,4);
@@ -79,7 +79,7 @@ export function mergeCareer(s:CareerState,raw:unknown,base:unknown):CareerState{
   for(const i of validModels)if(!legendEarned(s,i))d.models[i].legend=false;
   if(preferences){
     d.pins=ids(v.pins,11).filter(x=>d.medals.includes(x)).slice(0,3);
-    d.favorite=count(v.favorite,17);
+    d.favorite=count(v.favorite,35);
     d.build=typeof v.build==='number'&&Number.isInteger(v.build)&&v.build>=-1&&v.build<=20?v.build:-1;
     const a=v.active_legend_goal;
     d.active_legend_goal=Array.isArray(a)&&a.length===2&&validModels.includes(a[0])&&Number.isInteger(a[1])&&a[1]>=0&&a[1]<3?a:[];

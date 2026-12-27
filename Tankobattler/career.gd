@@ -11,7 +11,7 @@ const MEDALS=[
 	["Снайпер","Уничтожить три машины одной за бой"],["Последний рубеж","Выиграть партию с 1 HP штаба"],
 	["Инженер","Восстановить 500 HP за раунд"],["Без потерь","Победить без потерь взводом от 4 машин"],
 	["Стальной кулак","Вывести три машины III ранга"],["Несокрушимый","Победить с целым штабом"],
-	["Гвардия","Достичь 30 уровня мастерства"],["Коллекционер","Сыграть всеми 18 моделями"],
+	["Гвардия","Достичь 30 уровня мастерства"],["Коллекционер","Сыграть всеми 36 моделями"],
 	["Полярный фронт","Получить все награды зимы"],["Ветеран","Провести 100 раундов"]]
 # Existing contracts are retained for migration of already earned skins.
 const LEGACY_LEGENDS={
@@ -248,7 +248,7 @@ func record(units,flip,round_no,delta,hq,won,receipt,now=int(Time.get_unix_time_
 	if delta>0 and own.size()>=4 and own.all(func(r):return r.hp>0): grant(5)
 	if own.filter(func(r):return r.star==3).size()>=3: grant(6)
 	if won and hq==50: grant(7)
-	if d.models.values().filter(func(m):return m.rounds>0).size()==18: grant(9)
+	if d.models.values().filter(func(m):return m.rounds>0).size()>=C.roster.size(): grant(9)
 	if d.rounds>=100: grant(11)
 	var gain=3+2*int(delta>0)
 	var add=[1,kills,int(delta>0),1,damage,int(delta>0)]
@@ -303,7 +303,7 @@ func merge_server(state:Dictionary,owner:String,accept_preferences:bool):
 			d[pair[1]]=values.map(func(n):return int(n)) if stamp>d[pair[0]] else [maxi(d[pair[1]][0],int(values[0])),maxi(d[pair[1]][1],int(values[1])),maxi(d[pair[1]][2],int(values[2]))]
 			d[pair[0]]=stamp
 	var remote_models=data.get("models",{})
-	for i in 18:
+	for i in C.roster.size():
 		var r=remote_models.get(str(i),{})
 		if not r is Dictionary: continue
 		var m=model(i)

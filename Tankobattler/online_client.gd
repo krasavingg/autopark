@@ -68,7 +68,7 @@ signal failed(code: String)
 signal disconnected(code: int)
 signal leaderboard_changed
 
-const RULES_VERSION := "native-0.2.5-online-0.2"
+const RULES_VERSION := "fronts-0.7.0"
 var api_url := ""
 var release_channel="unknown"
 var release_code=0
@@ -305,7 +305,7 @@ func _handle(message: Dictionary) -> void:
 				failed.emit("UPDATE_REQUIRED")
 				disconnect_session()
 			elif not _auth_sent:
-				_auth_sent = _send({"type":"auth", "token":token, "rulesVersion":RULES_VERSION,"telemetry":supports_telemetry,"channel":release_channel,"versionCode":release_code})
+				_auth_sent = _send({"type":"auth", "battleFrames":true, "token":token, "rulesVersion":RULES_VERSION,"telemetry":supports_telemetry,"channel":release_channel,"versionCode":release_code})
 		"authenticated":
 			_authorized = true
 			# Authentication is always followed by either match or queue.
@@ -318,6 +318,20 @@ func _handle(message: Dictionary) -> void:
 			_action_pending=false
 			queue_state = data
 			queue_changed.emit(data)
+		"battle_frame":
+			if match_state.get("phase")!="battle" or data.id!=match_state.get("id") or data.round!=match_state.round or data.watch!=match_state.watch:
+				resume_session()
+				return
+			# Keep the private roster and economy from our own full snapshot.
+			var units=[]
+			for u in data.battle.units:
+				units.append({"uid":u[0],"i":u[1],"star":u[2],"side":u[3],"p":{"x":u[4],"y":u[5]},
+					"hp":u[6],"maxhp":u[7],"angle":u[8],"cast_at":u[9],"rage":u[10],"shield":u[11],"aux":u[12],"dealt":u[13]})
+			data.battle.units=units
+			var next=match_state.duplicate()
+			for key in ["serverTime","battleStatuses","battle"]: next[key]=data[key]
+			match_state=next
+			match_changed.emit(match_state)
 		"match":
 			_sync_deadline=0
 			match_state = data

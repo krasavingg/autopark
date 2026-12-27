@@ -108,6 +108,10 @@ func skill(id,src,targets,t,body,angle=0.0):
 	if t>=1: return
 	fade=minf(1,(1-t)*5)
 	var dst=targets[0] if targets.size() else src
+	# Share effect families across machines with the same firing pattern.
+	id={"leo1":"m48","luchs":"bmp1","pzh":"t90","leo4":"m60","berge":"m113","leo7":"t55",
+		"cent":"t55","fv":"m113","as90":"plz","chief":"m60","warrior":"bmp1","chall":"abrams",
+		"amx50":"type59","amx10":"bmp1","caesar":"m109","amx30":"t90","dcl":"wz","leclerc":"type99"}.get(id,id)
 	match id:
 		"t55":
 			var r=38-24*phase(t,0,.35)

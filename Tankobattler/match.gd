@@ -8,6 +8,30 @@ var profile=preload("res://profile.gd").new()
 var names=["Вы","Барс","Буран","Искра"]
 var players=[]
 var shop=[]
+var armies=["ru","us","cn"]
+
+func select_armies():
+	var bag=C.NATIONS.keys()
+	bag.shuffle()
+	armies=bag.slice(0,3)
+
+func army_plan(style):
+	var ids=[]
+	for key in PLANS[style].split(" "):
+		for i in 18:
+			if C.roster[i].id==key:
+				ids.append(C.roster[C.NATIONS.keys().find(armies[i/6])*6+i%6].id)
+				break
+	return ids
+
+func legal_snapshot(board):
+	var out=board.duplicate(true)
+	for i in out.size():
+		var u=out[i]
+		if u and C.roster[u.i].nation not in armies:
+			var slot=C.NATIONS.keys().filter(func(n):return n not in armies).find(C.roster[u.i].nation)
+			u.i=C.NATIONS.keys().find(armies[slot])*6+u.i%6
+	return out
 var frozen=false
 var turn=1
 var selected=-1
@@ -165,7 +189,7 @@ func save():
 	if course_active: return
 	if mode not in ["prep","result"]: return
 	var data={}
-	for key in ["operation","trial","orders","choices","scouting","guide","players","shop","frozen","turn","pairs","clock","history","tutorial","rival","ranked","names","opened","mode","last_damage","report","finish_text"]: data[key]=get(key)
+	for key in ["armies","operation","trial","orders","choices","scouting","guide","players","shop","frozen","turn","pairs","clock","history","tutorial","rival","ranked","names","opened","mode","last_damage","report","finish_text"]: data[key]=get(key)
 	var file=FileAccess.open(SAVE,FileAccess.WRITE)
 	if file: file.store_var(data)
 	latest_save=ceili(clock)
@@ -183,6 +207,7 @@ func resume():
 	guide=0
 	result_wait=4.0
 	var data=FileAccess.open(SAVE,FileAccess.READ).get_var()
+	armies=["ru","us","cn"]
 	for key in data: set(key,data[key])
 	for p in players:
 		if not p.has("prior_level"): p.prior_level=p.lv
@@ -214,6 +239,8 @@ func start(teach=false,friend=null,rating=false,local_seats=[]):
 	orders=[[],[],[],[]]
 	choices=[]
 	tutorial=teach
+	if teach or course_active: armies=["ru","us","cn"]
+	else: select_armies()
 	menu_open=false
 	guide=0
 	rival=friend
@@ -226,7 +253,7 @@ func start(teach=false,friend=null,rating=false,local_seats=[]):
 	for k in names.size():
 		var slots=[]
 		slots.resize(23)
-		players.append({"hp":50,"coins":7,"lv":2,"xp":0,"slots":slots,"streak":0,"plan":PLANS[styles[k]].split(" ")})
+		players.append({"hp":50,"coins":7,"lv":2,"xp":0,"slots":slots,"streak":0,"plan":army_plan(styles[k])})
 	if ranked and not rival:
 		var pool=NICKS.POOL.duplicate()
 		pool.shuffle()
@@ -248,7 +275,7 @@ func start(teach=false,friend=null,rating=false,local_seats=[]):
 
 func stock_left():
 	var stock=[]
-	for d in C.roster: stock.append([0,24,18,15,12,10][d.cost])
+	for d in C.roster: stock.append([0,24,18,15,12,10][d.cost] if d.nation in armies else 0)
 	for q in players:
 		if q.hp>0 and not q.has("ghost_profile"):
 			for u in q.slots:
@@ -257,7 +284,8 @@ func stock_left():
 
 func offers(p):
 	var stock=stock_left()
-	if rival: stock.fill(1)
+	if rival:
+		for i in stock.size(): stock[i]=int(C.roster[i].nation in armies)
 	if not is_same(p,players[0]):
 		for i in shop:
 			if i>=0: stock[i]-=1
@@ -274,7 +302,7 @@ func offers(p):
 			cards.append(-1)
 			continue
 		var cost=1+rng.rand_weighted(weights)
-		weights.resize(18)
+		weights.resize(C.roster.size())
 		for i in stock.size():
 			weights[i]=maxi(0,stock[i]) if C.roster[i].cost==cost and cards.count(i)<3 else 0
 		var pick=rng.rand_weighted(weights)
@@ -373,7 +401,7 @@ func prepare():
 		var snap=rival.snaps[0]
 		for s in rival.snaps:
 			if s.round<=turn: snap=s
-		players[1].slots=snap.board
+		players[1].slots=legal_snapshot(snap.board)
 		pairs=[[0,1]]
 	else:
 		var live=[1,2,3].filter(func(i):return players[i].hp>0)
@@ -384,7 +412,7 @@ func prepare():
 				var chosen=snaps[0]
 				for s in snaps:
 					if s.round<=turn: chosen=s
-				p.slots=chosen.board.duplicate(true)
+				p.slots=legal_snapshot(chosen.board)
 		for j in live.size():
 			var p=players[live[(turn-1+j)%live.size()]]
 			if not p.has("ghost_profile"): ai(p)
@@ -397,7 +425,7 @@ func prepare():
 	refresh.emit()
 
 func price(u):
-	return C.roster[u.i].cost*[0,1,3,9][u.star]-[0,0,1,3][u.star]
+	return C.roster[u.i].cost+2*(u.star-1)
 
 func notice(s):
 	msg=s

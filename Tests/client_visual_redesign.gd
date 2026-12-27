@@ -24,12 +24,15 @@ func drag(src,dst):
 	g._unhandled_input(e)
 	click(dst,false)
 func run():
-	if not check(Visuals.ICONS.size()==36 and Visuals.ATLAS.get_size()==Vector2(768,768),"all 36 icon cells"): return
-	var areas=[]
+	if not check(Visuals.ICONS.size()==39 and Visuals.ATLAS.get_size()==Vector2(768,768),"all icons"): return
 	for i in 18:
-		var r=Visuals.vehicle_region(i)
-		if not check(Rect2(Vector2.ZERO,Visuals.VEHICLES.get_size()).encloses(r) and not areas.has(r),"unique vehicle atlas cell"): return
-		areas.append(r)
+		var atlas=Arena.FRONT_ATLAS[i].get_image()
+		for rank in range(1,4):
+			var mesh=preload("res://front_vehicles.gd").new().build(i+18,false,rank)
+			if not check(mesh.get_aabb().size.x>2,"front mesh"):return
+			for j in 16:
+				var frame=atlas.get_region(Rect2i(j%4*128,(j/4+4*(rank-1))*128,128,128))
+				if not check(frame.get_used_rect().has_area(),"empty front frame"):return
 	for direction in 3:
 		var atlas=[Arena.REAR,Arena.FRONT,Arena.FLANK][direction]
 		var frames=[]
@@ -86,7 +89,7 @@ func run():
 				var p=g.point(Vector2(x,y))
 				if not check(p.x>g.left+48 and p.x<405-48 and p.y>g.hq_point(true).y+80 and p.y<g.hq_point(false).y-84,"HUD safe projected centers"):return
 		if not check(button("squad_card") and not button("buy"),"squad cards, no battle purchases"):return
-	print("PASS: 54 vehicle views, projected field, supply overlay, 36 textured icons, 18 vehicle cells, shop and wide preparation at two aspect ratios, 23 hitboxes, drag both ways, HUD and HQ")
+	print("PASS: 54 vehicle views, projected field, supply overlay, 39 icons, 864 front frames, shop and wide preparation at two aspect ratios, 23 hitboxes, drag both ways, HUD and HQ")
 	g.queue_free()
 	await process_frame
 	quit(0)

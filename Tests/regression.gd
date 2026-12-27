@@ -19,7 +19,7 @@ func run():
 	g.act("panel","catalog")
 	await process_frame
 	await process_frame
-	for i in 18:
+	for i in g.C.roster.size():
 		g.info=i
 		g.show_panel("preview")
 		await process_frame
@@ -32,14 +32,14 @@ func run():
 		b.units[1].p=Vector2(0,2)
 		b.step()
 		assert(b.events.size()==1)
-	print("PASS 18 casts + previews")
+	print("PASS 36 casts + previews")
 	g.close()
 	g.start()
 	var samples=[]
 	var teams=[]
 	for k in 4:
 		var team=[]
-		for j in 8: team.append({"i":(j+4*k)%18,"star":2})
+		for j in 8: team.append({"i":(j+4*k)%g.C.roster.size(),"star":2})
 		teams.append(team)
 	for trial in 10:
 		var fields=[]

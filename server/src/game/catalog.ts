@@ -1,10 +1,10 @@
 import data from './catalog.json';
 export const C=data;
-export const RULES_VERSION='native-0.2.5-online-0.2';
+export const RULES_VERSION='fronts-0.7.0';
 export type UnitDef=typeof C.roster[number];
 export type Card={i:number;star:number};
 export type Slot=Card|null;
-export type Group={threshold:number[];values:number[]};
+export type Group={combined?:number;threshold:number[];values:number[]};
 export const STAR=[0,1,1.65,2.65];
 export const COPIES=[0,1,3,9];
 export const NATIONS=C.NATIONS as Record<string,Group>;

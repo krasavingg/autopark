@@ -82,6 +82,24 @@ var card_turn=-1
 var card_match=""
 var card_revision=-1
 const TIPS={
+	"leo1":"Держите линию огня. Повторное попадание по той же цели усиливается.",
+	"luchs":"Подсветка помогает всему взводу сосредоточить огонь.",
+	"pzh":"Дуплет особенно опасен для одной живучей машины.",
+	"leo4":"Выставляйте впереди, чтобы прикрыть ремонтную технику.",
+	"berge":"Оставьте в пределах 3,2 клетки от передовой.",
+	"leo7":"Выбирайте направление, где цель долго останется под прицелом.",
+	"cent":"Дайте ему выстрелить первым по неповреждённой цели.",
+	"fv":"Прикройте ремонтника. Он лучше помогает при критическом уроне.",
+	"as90":"Стреляйте по группам. Перезарядка поражённых машин замедляется.",
+	"chief":"Резервная броня включается один раз при 50% HP, если машина выжила.",
+	"warrior":"Замедление полезнее всего против скорострельных противников.",
+	"chall":"Поставьте рядом с машиной, которую хотите прикрыть.",
+	"amx50":"Защищайте соседей, чтобы сохранить бонус взаимодействия.",
+	"amx10":"Метка усиливает урон союзников. Нужен сосед в радиусе 1,5 клетки для бонуса Франции.",
+	"caesar":"Выгодно бить по плотно стоящим противникам.",
+	"amx30":"Соседняя машина любой армии поддержит взаимодействие.",
+	"dcl":"Расставляйте технику с учётом расстояния до ближайшего ремонтника.",
+	"leclerc":"Поставьте союзника в радиусе 1,5 клетки для дополнительного попадания.",
 	"t55":"Ставьте за бронёй. Усиленный выстрел добивает одну цель.",
 	"bmp1":"Ставьте рядом с основными танками, чтобы они били по отмеченной цели.",
 	"isu":"Держите позади. Залп особенно полезен против плотной группы.",
@@ -479,7 +497,7 @@ func _process(dt):
 		release_deadline=0
 		release_status="Нет ответа сервера. Попробуйте снова."
 		redraw()
-	if tank_idx in career.LEGENDS and (panel in ["legends","paints"] or (panel=="career" and section==0)):
+	if (tank_idx>=18 or tank_idx in career.LEGENDS) and (panel in ["legends","paints"] or (panel=="career" and section==0)):
 		if legend_yaw!=legend_target:
 			legend_yaw=move_toward(legend_yaw,legend_target,dt*3.1)
 			modal.queue_redraw()
@@ -1533,7 +1551,7 @@ func standings():
 
 func standing_number(seat):
 	if players[seat].hp<=0: return "–"
-	return str(standings().find(seat)+1)
+	return str(1+players.filter(func(p):return p.hp>players[seat].hp).size())
 
 func matchup_order():
 	var order=[]
@@ -1720,6 +1738,12 @@ func draw_wide_sidebar():
 			note="Дуэль" if fields.size()==1 else ("Вторая пара: итог" if strikes[1-view]==0 else "Вторая пара: бой")
 		txt(note,x,sy+18,w,14,D)
 
+func fronts_label(active):
+	var labels=[]
+	for key in C.NATIONS:
+		if (key in armies)==active: labels.append(C.NATIONS[key].name)
+	return ("В бою  " if active else "В бане  ")+" · ".join(labels)
+
 func draw_supply(p):
 	# A floating shop occupies the scouting area only. Own cells never move.
 	var x=left+14
@@ -1727,12 +1751,18 @@ func draw_supply(p):
 	var y=66
 	var card_w=(w-219)/5.0
 	rect(x,y,w,240,Color("14181af9"),Color("67604d"),7)
-	txt("МАГАЗИН",x+15,y+24,128,19,W,0,true)
+	txt("МАГАЗИН",x+15,y+14,128,15,W,0,true)
+	for j in armies.size(): icon(armies[j],x+17+j*32,y+22,23)
+	hot(x+10,y+4,128,42,"panel","syn")
 	icon("coin",x+148,y+11,25,G)
 	txt(str(p.coins),x+180,y+24,50,21,G,0,true)
-	txt("Доход от запаса +%d"%mini(p.coins/8,3),x+230,y+24,202,15,D,0)
-	var level="Ур. %d · %d/%d опыта"%[p.lv,p.xp,C.XP_REQ.get(str(p.lv),0)] if p.lv<8 else "Ур. 8 · максимум"
-	txt(level,x+441,y+24,w-630,15,A,0,true)
+	if turn==1 and not course_active:
+		txt(fronts_label(true),x+228,y+13,w-407,14,T,0,true)
+		txt(fronts_label(false),x+228,y+34,w-407,13,D,0)
+	else:
+		txt("Доход от запаса +%d"%mini(p.coins/8,3),x+230,y+24,202,15,D,0)
+		var level="Ур. %d · %d/%d опыта"%[p.lv,p.xp,C.XP_REQ.get(str(p.lv),0)] if p.lv<8 else "Ур. 8 · максимум"
+		txt(level,x+441,y+24,w-630,15,A,0,true)
 	btn(x+w-174,y+5,111,38,"Шансы","panel","odds",false,"",15)
 	small("store_close",x+w-50,y+5,"close")
 	for k in 5:
@@ -1900,6 +1930,7 @@ func synergy_details(side):
 	else:
 		var y=221
 		for e in state.entries:
+			if e.id in C.NATIONS and e.id not in armies: continue
 			var d=e.data
 			var active=e.level>0
 			var c=G if active else D
@@ -1908,11 +1939,12 @@ func synergy_details(side):
 			txt(d.name+"  ·  "+str(e.count),105,y+13,195,15,c,0,true)
 			var steps=[]
 			for i in d.threshold.size(): steps.append("%d → %d%%"%[d.threshold[i],roundi(d.values[i]*100)])
+			if d.has("combined") and d.combined>d.values[2]: steps.append("6+2 → %d%%"%roundi(d.combined*100))
 			txt("  |  ".join(steps),105,y+34,230,12,D,0)
 			txt(d.text,309,y+13,198,13,W,2)
 			txt("+%d%% активно"%roundi(e.value*100) if active else "Нужно ещё %d"%(d.threshold[0]-e.count),337,y+34,170,13,c,2,true)
 			y+=49
-		txt("Разные модели на поле. Золотые — активные.",60,678,456,14,D,0)
+		txt(fronts_label(false),60,678,456,14,D,0)
 	btn(60,700,221,48,"Синергии противника" if side==0 else "Синергии взвода","panel","enemy_syn" if side==0 else "syn")
 	btn(291,700,225,48,"Состав противника","panel","enemy",side==1)
 
@@ -2030,7 +2062,9 @@ func store_panel(top):
 	var cy=top+36
 	var ht=end-cy-94
 	rect(12,top,552,end-top,Color("181d1e"),L,4)
-	txt("Магазин",20,top+18,174,16,W,0,true)
+	txt("Магазин",20,top+18,102,16,W,0,true)
+	txt(fronts_label(true),121,top+18,301,13,T)
+	hot(118,top,300,35,"panel","syn")
 	txt("Шансы  ›",433,top+18,80,14,D)
 	hot(430,top,80,35,"panel","odds")
 	icon("close",531,top+9,20)
@@ -2220,7 +2254,7 @@ func draw_motion():
 			for j in 5:
 				var spark=pos+Vector2(22,0).rotated(j*1.25+sim.time*4)
 				canvas.draw_line(spark,spark+Vector2(4,-6),T,2,true)
-		if u.shield>0: canvas.draw_arc(pos,32,0,TAU,24,A,2)
+		if u.shield+u.get("reserve",0)>0: canvas.draw_arc(pos,32,0,TAU,24,A,2)
 		if u.get("stun",0.0)>sim.time: stars(3,pos.x+10,pos.y-22)
 	if mode!="battle": return
 	renderer.bind(canvas,glow)
@@ -2401,7 +2435,7 @@ func draw_account():
 	var stats=profile.rank_cache
 	rect(x,y,920,516,P,L)
 	wide_header(x,y,920,"Мой профиль","Аккаунт командира","insignia")
-	btn(b,y+65,494,43,"Безопасность и данные","safety_open",0,false,"shield",17)
+	btn(x+557,y+17,284,47,"Безопасность и данные","safety_open",0,false,"shield",17)
 	var area=Rect2(a,y+100,322,390)
 	var hero=holiday.hero if holiday.enabled else art.hero
 	canvas.draw_texture_rect_region(hero,area,Visuals.cover(hero,area,.48))
@@ -2550,7 +2584,7 @@ func draw_knowledge():
 	wide_header(x,y,1084,"База знаний","Техника, правила и развитие взвода","book")
 	var labels=["Обзор","Техника","Синергии","Экономика","Правила боя"]
 	var symbols=["book","box","insignia","coin","cross"]
-	var subtitles=["С чего начать","18 моделей","Школы и роли","Доход и развитие","Подготовка и бой"]
+	var subtitles=["С чего начать","36 моделей","Школы и роли","Доход и развитие","Подготовка и бой"]
 	for i in KNOWLEDGE_SECTIONS.size():
 		var yy=218+i*72
 		var chosen=panel==KNOWLEDGE_SECTIONS[i]
@@ -2568,7 +2602,7 @@ func draw_knowledge():
 		"library":
 			txt("Выберите, что хотите узнать",cx,228,cw,24,W,0,true)
 			var tiles=[
-				["box","Техника и способности","Узнайте характеристики всех 18 моделей, стоимость и роль. Сравните три ранга и посмотрите способности в действии.","catalog"],
+				["box","Техника и способности","36 моделей, 6 армий. Перед матчем случайно открываются три армии для всех игроков. Остальные три в бане до конца матча.","catalog"],
 				["insignia","Школы и синергии","Собирайте разные модели одной школы или роли, чтобы получить бонусы к взводу.","schools"],
 				["coin","Магазин и экономика","Обновляйте предложения, копите монеты и повышайте уровень командира.","economy"],
 				["cross","Как проходит бой","Разместите машины, наблюдайте сражение и защищайте свой штаб до победы.","help"]]
@@ -2580,7 +2614,7 @@ func draw_knowledge():
 		"economy":
 			txt("Управляйте монетами и уровнем",cx,228,cw,23,W,0,true)
 			var tiles=[
-				["refresh","Магазин","Обновить предложения — 2 монеты. Купить 2 опыта — 3 монеты. Заморозка бесплатна и сохраняет непроданные карточки."],
+				["refresh","Магазин","Обновить предложения — 2 монеты. Купить 2 опыта — 3 монеты. Заморозка бесплатна. Продажа за цену модели плюс 2 монеты за каждую звезду сверх первой."],
 				["coin","Доход за раунд","5 монет за раунд, +1 за победу, +1 за каждую третью победу подряд. За каждые два поражения подряд — ещё 1, максимум 3."],
 				["box","Накопления","8 монет → +1 монета\n16 монет → +2 монеты\n24 монеты и больше → +3 монеты"],
 				["level","Развитие","После раунда получите 1 опыт до 8 уровня. Уровень задаёт размер взвода. Три одинаковые машины одного ранга объединяются. Максимум — 3 звезды."]]
@@ -2610,15 +2644,15 @@ func draw_knowledge():
 
 func draw_knowledge_catalog(x,w):
 	txt("Техника и способности",x,222,w,25,W,0,true)
-	var nations=["ru","us","cn"]
+	var nations=C.NATIONS.keys()
 	for i in nations.size():
 		var nation=nations[i]
-		var xx=x+i*268
+		var xx=x+i*134
 		var selected_nation=nation==catalog_nation
-		rect(xx,245,262,51,Color("393122") if selected_nation else Color("181e1f"),G if selected_nation else L,7)
-		icon(nation,xx+14,258,25)
-		txt(C.NATIONS[nation].name,xx+53,270,190,20,G if selected_nation else W,0,true)
-		hot(xx,245,262,51,"catalog_nation",nation)
+		rect(xx,245,128,51,Color("393122") if selected_nation else Color("181e1f"),G if selected_nation else L,7)
+		icon(nation,xx+7,258,24)
+		txt(C.NATIONS[nation].name,xx+35,270,89,15,G if selected_nation else W,0,true)
+		hot(xx,245,128,51,"catalog_nation",nation)
 	var indices=[]
 	for i in C.roster.size():
 		if C.roster[i].nation==catalog_nation: indices.append(i)
@@ -2647,25 +2681,26 @@ func draw_knowledge_catalog(x,w):
 
 func draw_knowledge_synergies(x,w):
 	txt("Школы и синергии",x,222,w,25,W,0,true)
-	txt("Засчитываются разные модели на поле. Повторные машины не увеличивают счётчик.",x,249,w,16,D,0)
+	txt("Считаются разные модели. 6+2 — вся армия и две разные машины одной другой армии.",x,249,w,16,D,0)
 	var j=0
 	for table in [C.NATIONS,C.ROLES,C.SPIRITS]:
 		for key in table:
 			var d=table[key]
 			var xx=x+(j%3)*268
-			var yy=268+(j/3)*154
-			rect(xx,yy,262,144,Color("1b2122"),L,7)
+			var yy=268+(j/3)*117
+			rect(xx,yy,262,111,Color("1b2122"),L,7)
 			Syn.draw_symbol(canvas,key,xx+12,yy+12,36,G)
 			txt(d.name,xx+58,yy+28,192,19,W,0,true)
-			txt(d.text,xx+13,yy+66,236,16,D,0)
-			var tw=(236.0-6*(d.threshold.size()-1))/d.threshold.size()
-			for i in d.threshold.size():
+			txt(d.text,xx+13,yy+51,236,16,D,0)
+			var levels=d.threshold.size()+int(d.has("combined") and d.combined>d.values[2])
+			var tw=(236.0-6*(levels-1))/levels
+			for i in levels:
 				var tx=xx+13+i*(tw+6)
-				rect(tx,yy+85,tw,48,Color("2e2a20"),Color("78623c"),6)
-				txt("%d маш."%d.threshold[i],tx,yy+98,tw,12,D)
-				txt("+%d%%"%roundi(d.values[i]*100),tx,yy+117,tw,18,G,1,true)
+				rect(tx,yy+66,tw,39,Color("2e2a20"),Color("78623c"),6)
+				txt("6+2" if i==3 else "%d маш."%d.threshold[i],tx,yy+76,tw,12,D)
+				txt("+%d%%"%roundi((d.combined if i==3 else d.values[i])*100),tx,yy+94,tw,18,G,1,true)
 			j+=1
-	txt("Например: Т-55 + БМП-1 дают +18% прочности. Две Т-55 — нет.",x,750,w,15,T,0)
+	txt("Германия — та же цель. Британия — один резерв. Франция — союзник в 1,5 клетки.",x,750,w,15,T,0)
 
 func draw_knowledge_vehicle(preview):
 	var d=C.roster[info]
@@ -2967,7 +3002,7 @@ func demo(index,shift):
 	var side=shift+Vector2(399,298)
 	var id=C.roster[index].id
 	var a=C.ABILITIES[id]
-	var samples={"t90":[foe,foe],"bradley":[foe,foe,foe],"brem":[shift+Vector2(366,455)],
+	var samples={"chall":[src,ally],"pzh":[foe,foe],"amx30":[foe,foe],"leclerc":[foe,foe],"dcl":[ally],"fv":[ally],"berge":[ally],"caesar":[foe,side],"as90":[foe,side],"t90":[foe,foe],"bradley":[foe,foe,foe],"brem":[shift+Vector2(366,455)],
 		"abrams":[src,ally,shift+Vector2(407,412)],"m113":[ally],"wz":[ally,src],"type99":[foe,side],
 		"isu":[foe,side],"plz":[foe,side],"m109":[foe,side]}
 	var targets=samples.get(id,[foe] if a.kind=="attack" else [src])
@@ -3013,7 +3048,7 @@ func draw_lesson():
 		"Каждая карточка показывает цену, школу и роль. Купленный танк попадает в резерв. Три одинаковые машины одного ранга объединяются.",
 		"Нажмите на подсвеченную карточку Т-55. Она стоит одну монету.",
 		"Купите БМП-1. Две разные модели одной школы усилят друг друга.",
-		"Т-55 и БМП-1 дают +18% прочности. Золотой значок показывает активную синергию. Нажмите на строку синергий после обучения. Повторы не считаются.",
+		"Т-55 и БМП-1 дают +16% прочности. Золотой значок показывает активную синергию. Нажмите на строку синергий после обучения. Повторы не считаются.",
 		"Обновление меняет ассортимент. Опыт повышает лимит взвода. Заморозка сохраняет карточки. Каждые 8 монет дают ещё одну после боя.",
 		"Нажмите «В бой». Танки атакуют сами. Зелёная полоска показывает прочность, жёлтая — ярость. При 100 ярости машина применяет способность."
 	]
@@ -3059,7 +3094,7 @@ const BUILDS=[
 	["Артиллерийский кулак","САУ в тылу под прикрытием тяжёлых машин",[2,8,14,3,9]],
 	["Мобильная группа","Разведка и основные танки",[1,10,13,0,5]],
 	["Долгая оборона","Ремонт по центру, броня по флангам",[4,7,16,9,12]],
-	["Общевойсковой взвод","Школа СССР / РФ и разные роли",[0,1,2,3,4,5]]]
+	["Общевойсковой взвод","Первая доступная армия и разные роли",[0,1,2,3,4,5]]]
 var section=0
 var tank_idx=0
 var paint_angle=PI/2
@@ -3094,7 +3129,7 @@ func dispatch_career(key,k):
 			tank_idx=k
 			career.d.favorite=tank_idx
 		"career_rotate":
-			if tank_idx in career.LEGENDS: legend_target+=PI/4
+			if tank_idx>=18 or tank_idx in career.LEGENDS: legend_target+=PI/4
 			else: paint_angle+=PI/2
 		"career_legend":
 			if not career.LEGENDS.has(k): return
@@ -3193,7 +3228,8 @@ func draw_extension():
 				rect(x+22,y,1010,81,BG,G if career.d.build==j else L)
 				txt(b[0],x+38,y+24,370,19,G,0,true)
 				txt(b[1],x+38,y+55,510,15,D,0)
-				for n in b[2].size(): Arena.tank(canvas,b[2][n],Vector2(x+514+n*53,y+40),44,.2)
+				var available=available_build(j)
+				for n in available.size(): Arena.tank(canvas,available[n],Vector2(x+514+n*53,y+40),44,.2)
 				btn(x+836,y+14,180,53,"Снять" if career.d.build==j else "Подсвечивать","career_build",j,career.d.build==j)
 		4:
 			txt("Полярный фронт  ·  23 декабря — 10 января включительно",x+28,329,990,24,G,0,true)
@@ -3260,7 +3296,7 @@ func draw_hangar():
 	for j in 3:
 		btn(200+j*71,202,65,39,"★".repeat(j+1),"career_rank",j+1,preview_rank==j+1,"",16)
 	var side=absf(sin(paint_angle))>.75
-	if tank_idx in career.LEGENDS:
+	if tank_idx>=18 or tank_idx in career.LEGENDS:
 		legend_preview(tank_idx,Rect2(-153,242,504,246),career.legend_equipped(tank_idx),m.paint,preview_rank)
 	else:
 		draw_armour(tank_idx,Vector2(94,369),336 if side else 185,paint_angle,preview_rank,0)
@@ -3282,10 +3318,9 @@ func draw_hangar():
 		btn(601,439,188,49,LegendModel.SCHEMES[tank_idx][0],"career_legend",tank_idx,true,"",16)
 	else:
 		btn(455,439,334,49,"Все окраски  ·  "+career.PAINT[m.paint],"career_paint",0,false,"arrow",16)
-	for j in 3:
-		var nation=["ru","us","cn"][j]
-		btn(-230+j*189,519,180,47,C.NATIONS[nation].name,"career_select",j*6,tank_idx/6==j,nation,17)
-	txt("Просмотр ранга не меняет характеристики в бою",346,543,452,15,D,2)
+	for j in 6:
+		var nation=C.NATIONS.keys()[j]
+		btn(-230+j*174,519,166,47,C.NATIONS[nation].name,"career_select",j*6,tank_idx/6==j,nation,17)
 	for n in 6:
 		var idx=tank_idx/6*6+n
 		var xx=-230+n*174
@@ -3363,9 +3398,30 @@ func draw_report():
 	draw_scores(career.standings_for(page,report_metric),290,43,true)
 	for j in mini(3,career.notes.size()): txt(career.notes[j],-195,673+j*28,964,16,T,0)
 
+func available_build(index):
+	var sample=BUILDS[index][2]
+	if mode=="menu": return sample
+	if index==4:
+		var key="ru" if "ru" in armies else armies[0]
+		var base=C.NATIONS.keys().find(key)*6
+		return range(base,base+6)
+	var result=[]
+	for wanted in sample:
+		var role=C.roster[wanted].role
+		var pick=-1
+		for j in C.roster.size():
+			var unit=C.roster[j]
+			if unit.nation not in armies or unit.role!=role or j in result: continue
+			if j==wanted:
+				pick=j
+				break
+			if pick<0 or abs(unit.cost-C.roster[wanted].cost)<abs(C.roster[pick].cost-C.roster[wanted].cost): pick=j
+		if pick>=0: result.append(pick)
+	return result
+
 func shop_tag(p,i):
 	var build=career.d.build
-	var prefix="◆ " if build>=0 and i in BUILDS[build][2] else ""
+	var prefix="◆ " if build>=0 and build<BUILDS.size() and i in available_build(build) else ""
 	if p.slots.count({"i":i,"star":1})>=2: return prefix+"Объединение"
 	var board=p.slots.slice(0,15)
 	if null in board:
@@ -3411,7 +3467,7 @@ func draw_prediction():
 func draw_armour(i,pos,size,angle,rank,seat):
 	var tint=Color.WHITE
 	var marks=0
-	if seat>0 and online_active and players[seat].get("styles",[]).size()==18:
+	if seat>0 and online_active and players[seat].get("styles",[]).size()==C.roster.size():
 		var code=clampi(int(players[seat].styles[i]),0,23)
 		if code>=20 and i in career.LEGENDS:
 			Arena.legend(canvas,i,pos,size,angle,rank,code%4)
@@ -3706,7 +3762,8 @@ var legend_target=-.53
 func legend_preview(i,area,kit=true,paint=0,rank=1):
 	var tint=Color.WHITE if kit else career.COLORS[paint]
 	if DisplayServer.get_name()=="headless":
-		Arena.legend(canvas,i,area.get_center(),area.size.y*1.24,PI*.5,rank,0,tint,kit)
+		if i>=18: Arena.tank(canvas,i,area.get_center(),area.size.y*1.24,PI*.5,tint,true,rank)
+		else: Arena.legend(canvas,i,area.get_center(),area.size.y*1.24,PI*.5,rank,0,tint,kit)
 		return
 	if legend_view==null:
 		legend_view=LegendView.new()
@@ -3777,7 +3834,7 @@ func draw_paints():
 	btn(584,136,153,51,"‹  Назад","close",0,false,"",19)
 	var unlocked=career.paints(tank_idx)
 	hangar_bay(Rect2(-214,216,615,319))
-	if tank_idx in career.LEGENDS:
+	if tank_idx>=18 or tank_idx in career.LEGENDS:
 		legend_preview(tank_idx,Rect2(-182,229,547,267),false,preview_paint,preview_rank)
 	else:
 		Arena.tank(canvas,tank_idx,Vector2(88,373),350 if absf(sin(paint_angle))>.75 else 210,paint_angle,career.COLORS[preview_paint],true,preview_rank)

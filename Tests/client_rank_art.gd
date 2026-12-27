@@ -22,8 +22,8 @@ func run():
 	assert(g.standings()==[1,2,3,0])
 	assert(range(4).map(g.standing_number)==["4","1","2","2"])
 	var rows=g.buttons.filter(func(b):return b[1]=="watch")
-	assert(rows.size()==4)
-	for i in 4: assert(g.standings()[i] in g.pairs[rows[i][2]])
+	assert(rows.size()==g.pairs.size())
+	for i in g.pairs.size(): assert(rows.any(func(b):return b[2]==i))
 	g.players[1].hp=0
 	assert(g.standings()==[2,3,0,1] and g.standing_number(1)=="–")
 	g.online_active=true

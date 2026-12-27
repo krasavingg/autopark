@@ -21,7 +21,7 @@ func run():
 	g.act("nickname",0)
 	g.act("welcome_skip",0)
 	g.net.token=""
-	for dims in [Vector2(1080,612),Vector2(1480,680)]:
+	for dims in [Vector2(853,479),Vector2(1080,612),Vector2(1480,680)]:
 		g.fit(Rect2(Vector2.ZERO,dims))
 		g.close()
 		await process_frame
@@ -30,6 +30,12 @@ func run():
 		g.show_panel("account")
 		await process_frame
 		if not check(not g.name_edit.visible and safe_buttons(),"profile card"):return
+		var security=g.buttons.filter(func(b):return b[1]=="safety_open")[0][0]
+		var cross=g.buttons.filter(func(b):return b[1]=="close")[0][0]
+		if not check(security.end.x<cross.position.x and security.end.y<g.modal.position.y+174+79 and absf(security.get_center().y-cross.get_center().y)<2,"security fits header"):return
+		g.act("safety_open",0)
+		await process_frame
+		if not check(g.panel=="safety","open safety"):return
 		g.close()
 		g.show_panel("rank")
 		await process_frame
@@ -45,7 +51,7 @@ func run():
 		await process_frame
 		if not check(button("panel","catalog") and button("panel","schools") and button("panel","economy") and button("panel","help") and safe_buttons(),"knowledge navigation"):return
 		g.show_panel("catalog")
-		for nation in ["ru","us","cn"]:
+		for nation in g.C.NATIONS:
 			g.act("catalog_nation",nation)
 			await process_frame
 			var entries=g.buttons.filter(func(b):return b[1]=="inspect")
@@ -76,7 +82,7 @@ func run():
 	if not check(button("local_confirm_leave") and safe_buttons(),"destructive confirmation"):return
 	g.close()
 	if not check(g.mode=="prep" and g.panel=="","cancel exit"):return
-	print("PASS: new menus, ranked login/queue, knowledge sections, 18 models, rank and preview navigation, pause and exit")
+	print("PASS: new menus, ranked login/queue, knowledge sections, 36 models, rank and preview navigation, pause and exit")
 	g.music.stop()
 	g.fx.stop()
 	g.impact.stop()

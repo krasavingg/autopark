@@ -17,7 +17,7 @@ import {ReactionLimiter} from './reaction-limiter';
 import {ClientRelease,UpdatePolicy,clientRelease,emptyUpdatePolicy,updateRequired} from './updates';
 interface Party{leader:string;members:string[]}
 interface Invite{from:string;until:number}
-interface Peer{release?:ClientRelease;recoveryAt?:number;safety?:SafetyState;reportAt?:number;careerBusy?:boolean;careerAt?:number;telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
+interface Peer{frames?:boolean;release?:ClientRelease;recoveryAt?:number;safety?:SafetyState;reportAt?:number;careerBusy?:boolean;careerAt?:number;telemetry?:boolean;activity?:Activity;activityAt?:number;activityWriteAt?:number;activityBusy?:boolean;eventAt?:number;registeredPushAt?:number;available?:boolean;styles?:number[];dmAt?:number;socialBusy?:boolean;ws:WebSocket;profile?:Profile;watch?:{round:number;field:number};loading:boolean;alive:boolean;lastWindow:number;messages:number;joinGeneration:number;authTimer:ReturnType<typeof setTimeout>}
 interface Entry{reactionAt?:number;chatEvidence?:Map<string,{sender:string;text:string;recipients:string[]}>;chatAt?:Map<string,number>;match:Match;persisted:boolean;saving:boolean;retryAt:number;ratings:Rated[]|null}
 @Injectable()
 export class Lobby {
@@ -77,7 +77,7 @@ export class Lobby {
       if(peer){this.send(peer,'notification',item);await this.sendNotices(peer);}
     }catch{this.log.warn('Notification could not be stored');}
   }
-  private styles(raw:unknown){return Array.isArray(raw)&&raw.length===18?raw.map((v,i)=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<([5,11,17].includes(i)?24:20)?v:0):undefined;}
+  private styles(raw:unknown){return Array.isArray(raw)&&raw.length===36?raw.map((v,i)=>typeof v==='number'&&Number.isInteger(v)&&v>=0&&v<([5,11,17].includes(i)?24:20)?v:0):undefined;}
   private clean(raw:unknown,max:number){
     if(typeof raw!=='string'||raw.length>max*2)return null;
     const text=raw.normalize('NFC').replace(/[\p{Cc}\p{Cf}\s]+/gu,' ').trim();
@@ -189,9 +189,12 @@ export class Lobby {
     this.send(peer,'hello',{protocol:1,social:true,chat:true,party:true,direct:true,notifications:true,telemetry:true,career:true,safety:true,reactions:true,termsRequired:requiresTerms(),pushReady:pushReady(),rulesVersion:RULES_VERSION});
   }
   private send(peer:Peer,type:string,data:unknown){
+    this.sendEncoded(peer,JSON.stringify({type,data}));
+  }
+  private sendEncoded(peer:Peer,payload:string){
     if(peer.ws.readyState!==WebSocket.OPEN)return;
     if(peer.ws.bufferedAmount>1_000_000){peer.ws.close(4009,'slow connection');return;}
-    peer.ws.send(JSON.stringify({type,data}));
+    peer.ws.send(payload);
   }
   private entry(id:string){const key=this.memberships.get(id);return key?this.matches.get(key):undefined;}
   private sendView(peer:Peer,match:Match,includeFx:boolean){
@@ -216,7 +219,7 @@ export class Lobby {
         if(!profile||this.accountLocks.has(profile.id)){peer.ws.close(4003,'invalid session');return;}
         peer.safety=await this.store.safety(profile.id);
         if(peer.ws.readyState!==WebSocket.OPEN||this.accountLocks.has(profile.id))return;
-        peer.profile=profile;peer.release=clientRelease(msg.channel,msg.versionCode);peer.telemetry=msg.telemetry===true;clearTimeout(peer.authTimer);
+        peer.profile=profile;peer.release=clientRelease(msg.channel,msg.versionCode);peer.frames=msg.battleFrames===true;peer.telemetry=msg.telemetry===true;clearTimeout(peer.authTimer);
         const old=this.peers.get(profile.id);
         this.peers.set(profile.id,peer);old?.ws.close(4000,'another connection');
         if(!peer.telemetry)this.recordActivity(peer,{mode:'unknown',version:null});
@@ -451,7 +454,7 @@ export class Lobby {
             if(members.some(member=>{const p=this.peers.get(member);return !p||this.needsUpdate(p);})){this.send(peer,'error',{code:'PARTY_UPDATE_REQUIRED'});return;}
             if(!this.queue.joinGroup(identities,Date.now()))return;
             for(const profile of profiles){const p=this.peers.get(profile!.id)!;this.memberships.delete(profile!.id);p.watch=undefined;p.profile=profile!;this.sync(p);}
-            this.tick(Date.now());
+            // The 100 ms ticker batches joins across all rooms.
           }finally{peer.loading=false;}
           return;
         }
@@ -466,7 +469,7 @@ export class Lobby {
           if(this.peers.get(id)!==peer||generation!==peer.joinGeneration)return;
           if(this.needsUpdate(peer)){this.send(peer,'error',{code:'UPDATE_REQUIRED'});return;}
           this.queue.join({...profile,bot:false,styles},Date.now());this.sync(peer);
-          this.tick(Date.now());
+          // Do not run every active battle for each new queue entry.
         }finally{peer.loading=false;}
         return;
       }
@@ -509,6 +512,20 @@ export class Lobby {
       const peer=this.peers.get(p.id);
       if(peer&&this.memberships.get(p.id)===entry.match.id&&this.accepted(peer)&&!await this.store.blocked(sender,p.id))
         this.send(peer,'reaction',{matchId:entry.match.id,sender,reaction});
+    }
+  }
+  private broadcastFrames(match:Match,now:number){
+    const packets:string[]=[];
+    for(const [seat,p] of match.players.entries()){
+      if(p.bot||this.memberships.get(p.id)!==match.id)continue;
+      const peer=this.peers.get(p.id);
+      if(!peer)continue;
+      if(!peer.frames){this.sendView(peer,match,true);continue;}
+      // Discard superseded motion on slow sockets. Phase changes always use full views.
+      if(peer.ws.bufferedAmount>128*1024&&peer.ws.bufferedAmount<=1_000_000)continue;
+      const field=peer.watch?.round===match.turn?peer.watch.field:Math.max(0,match.pairs.findIndex(pair=>pair.includes(seat)));
+      packets[field]??=match.encodeFrame(field,now);
+      this.sendEncoded(peer,packets[field]);
     }
   }
   private broadcast(entry:Entry,includeFx:boolean){
@@ -557,7 +574,11 @@ export class Lobby {
     }
     for(const [id,entry] of this.matches){
       const m=entry.match;
-      if(m.tick(now))this.broadcast(entry,true);
+      const fighting=m.phase==='battle';
+      if(m.tick(now)){
+        if(fighting&&m.phase==='battle')this.broadcastFrames(m,now);
+        else this.broadcast(entry,true);
+      }
       if(m.phase!=='end'&&now>=(entry.reactionAt??0)){
         entry.reactionAt=now+12000+Math.random()*18000;
         const bots=m.players.filter(p=>p.bot&&p.hp>0);

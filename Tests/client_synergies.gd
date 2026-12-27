@@ -38,7 +38,7 @@ func run():
 	if not check(entry(Syn.entries(board),"ru").count==1 and entry(Syn.entries(board),"ru").value==0.0,"duplicate and reserve excluded"):return
 	board[2]={"i":1,"star":1}
 	var stats=Syn.entries(board)
-	if not check(stats.size()==9 and entry(stats,"ru").count==2 and is_equal_approx(entry(stats,"ru").value,.18),"nine categories, distinct models unlock school"):return
+	if not check(stats.size()==12 and entry(stats,"ru").count==2 and is_equal_approx(entry(stats,"ru").value,.16),"twelve categories, distinct models unlock school"):return
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.net.configure("http://127.0.0.1:1")
@@ -107,7 +107,7 @@ func run():
 	g.act("options",0)
 	await process_frame
 	if not check(button("local_leave"),"existing leave button preserved"):return
-	print("PASS: nine synergies, distinct models, reserve excluded, scouting privacy, both detail rows, owned tank tap, actual rank, sale, reserve, tap move, drag, stale sale guard, read-only models, battle and leave")
+	print("PASS: twelve synergies, distinct models, reserve excluded, scouting privacy, both detail rows, owned tank tap, actual rank, sale, reserve, tap move, drag, stale sale guard, read-only models, battle and leave")
 	g.queue_free()
 	await process_frame
 	quit(0)
