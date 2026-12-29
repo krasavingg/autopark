@@ -70,7 +70,8 @@ class Api{
     if(++lim.count>20)throw new HttpException('Too many requests',429);
     this.signupLimits.set(ip,lim);
     const accepted=body&&typeof body==='object'&&'termsVersion'in body&&body.termsVersion===TERMS_VERSION;
-    if(requiresTerms()&&!accepted)throw new BadRequestException('TERMS_REQUIRED');
+    // Older APKs interpret every HTTP 400 as a rejected nickname.
+    if(requiresTerms()&&!accepted)throw new HttpException('TERMS_REQUIRED',428);
     const name=nickname(body&&typeof body==='object'&&'name'in body?body.name:null);
     if(!name)throw new BadRequestException('NAME_REJECTED');
     const signupKey=body&&typeof body==='object'&&'signupKey'in body?body.signupKey:undefined;

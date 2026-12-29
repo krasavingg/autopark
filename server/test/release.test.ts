@@ -35,7 +35,12 @@ test('production-style HTTP rules, recovery, web and in-app erasure', {timeout:1
   try{
     let ready=false;for(let i=0;i<100;i++){try{ready=(await fetch(base+'/health')).ok;if(ready)break;}catch{}await pause(50);}assert(ready);
     assert.equal((await fetch(base+'/privacy')).status,200);assert.equal((await fetch(base+'/terms')).status,200);assert.equal((await fetch(base+'/delete-account')).status,200);
-    assert.equal((await post('/auth/guest',{name:'No consent'})).status,400);
+    for(const termsVersion of [undefined,0,2]){
+      const denied=await post('/auth/guest',{name:'No consent',termsVersion});
+      assert.equal(denied.status,428);
+      assert.deepEqual(await denied.json(),{statusCode:428,message:'TERMS_REQUIRED'});
+    }
+    assert.equal((await post('/auth/guest',{name:'Командир',termsVersion:1})).status,400);
     const response=await post('/auth/guest',{name:'Release tester',termsVersion:1});assert.equal(response.status,201);const u:any=await response.json();
     ws=new WebSocket('ws://127.0.0.1:'+port+'/ws');const inbox:any[]=[];ws.on('message',raw=>inbox.push(JSON.parse(raw.toString())));await once(ws,'open');
     const next=async(type:string)=>{for(let i=0;i<100;i++){const j=inbox.findIndex(m=>m.type===type);if(j>=0)return inbox.splice(j,1)[0].data;await pause(20);}throw Error('missing '+type);};

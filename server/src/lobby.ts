@@ -106,6 +106,14 @@ export class Lobby {
       return result;
     }finally{this.accountLocks.delete(id);}
   }
+  private sendProfile(peer:Peer,type:'authenticated'|'profile'){
+    const profile=peer.profile!;
+    // 0.7.0 reopens the rename dialog every tick when this flag is set,
+    // hiding the terms dialog. Defer only the UI flag, never the server gate.
+    if(profile.renameRequired&&!this.accepted(peer)){
+      this.send(peer,type,{...profile,renameRequired:false});
+    }else this.send(peer,type,profile);
+  }
   private async safetyState(peer:Peer){
     if(!peer.profile)return;
     peer.safety=await this.store.safety(peer.profile.id);
@@ -115,7 +123,7 @@ export class Lobby {
   async refreshModerated(id:string){
     const peer=this.peers.get(id);if(!peer)return;
     const profile=await this.store.profile(id);if(!profile)return;
-    peer.profile=profile;this.send(peer,'profile',profile);await this.safetyState(peer);await this.sendNotices(peer);
+    peer.profile=profile;this.sendProfile(peer,'profile');await this.safetyState(peer);await this.sendNotices(peer);
     if(profile.renameRequired){this.cancelSearch(id);this.leaveParty(id);}
   }
   private accepted(peer:Peer){return !requiresTerms()||(peer.safety?.terms??0)>=TERMS_VERSION;}
@@ -223,7 +231,7 @@ export class Lobby {
         const old=this.peers.get(profile.id);
         this.peers.set(profile.id,peer);old?.ws.close(4000,'another connection');
         if(!peer.telemetry)this.recordActivity(peer,{mode:'unknown',version:null});
-        this.send(peer,'authenticated',profile);this.send(peer,'safety',{...peer.safety,required:requiresTerms(),version:TERMS_VERSION});this.sync(peer);this.pushParty(profile.id);await this.sendNotices(peer);
+        this.sendProfile(peer,'authenticated');this.send(peer,'safety',{...peer.safety,required:requiresTerms(),version:TERMS_VERSION});this.sync(peer);this.pushParty(profile.id);await this.sendNotices(peer);
       }finally{peer.loading=false;}
       return;
     }
@@ -236,7 +244,13 @@ export class Lobby {
     }
     switch(msg.type){
       case 'safety_get':await this.safetyState(peer);return;
-      case 'terms_accept':if(msg.version===TERMS_VERSION){await this.store.acceptTerms(id);await this.safetyState(peer);}return;
+      case 'terms_accept':{
+        if(msg.version!==TERMS_VERSION)return;
+        await this.store.acceptTerms(id);
+        await this.safetyState(peer);
+        if(peer.profile.renameRequired&&this.accepted(peer))this.sendProfile(peer,'profile');
+        return;
+      }
       case 'recovery_issue':{
         if(Date.now()-(peer.recoveryAt??0)<1500){this.send(peer,'safety_result',{ok:false,action:'recovery'});return;}peer.recoveryAt=Date.now();
         this.send(peer,'recovery_code',{code:await this.store.issueRecovery(id)});await this.safetyState(peer);return;
@@ -425,7 +439,7 @@ export class Lobby {
           if(updated&&current?.profile){
             // A completed match can update the rating alongside the rename.
             current.profile=current.profile.games>updated.games?{...current.profile,name,renameRequired:false}:updated;
-            this.send(current,'profile',current.profile);
+            this.sendProfile(current,'profile');
           }else this.send(peer,'error',{code:'NAME_LOCKED'});
         }catch(e){
           if(e instanceof Error&&e.message==='NAME_TAKEN')this.send(peer,'error',{code:'NAME_TAKEN'});
@@ -546,7 +560,7 @@ export class Lobby {
         // account after the old result commits, without reopening the old room.
         if(this.memberships.get(p.id)===m.id)this.send(peer,'rating',{matchId:m.id,standings:entry.ratings});
         const profile=await this.store.profile(p.id);
-        if(profile&&this.peers.get(p.id)===peer&&profile.games>=peer.profile!.games){peer.profile=profile;this.send(peer,'profile',profile);}
+        if(profile&&this.peers.get(p.id)===peer&&profile.games>=peer.profile!.games){peer.profile=profile;this.sendProfile(peer,'profile');}
       }
     }).catch(e=>{entry.retryAt=Date.now()+5000;this.log.error('Match persistence retry',e instanceof Error?e.stack:undefined);}).finally(()=>entry.saving=false);
   }

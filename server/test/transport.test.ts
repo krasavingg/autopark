@@ -126,7 +126,10 @@ test('Nest HTTP guest + authenticated WebSocket + match of four real clients', {
   }finally{for(const ws of sockets)ws.terminate();process.kill('SIGTERM');await once(process,'exit');}
 });
 
-test('nickname required, editable between games on the same account, locked in queue',{timeout:5000},async()=>{
+for(const requireTerms of [false,true])test('legacy rename, consent='+requireTerms+', same account, locked in queue',{timeout:5000},async t=>{
+  const previous=process.env.REQUIRE_TERMS;
+  t.after(()=>{if(previous===undefined)delete process.env.REQUIRE_TERMS;else process.env.REQUIRE_TERMS=previous;});
+  process.env.REQUIRE_TERMS=String(requireTerms);
   const store=new MemoryStore(),guest=await store.guest('LegacyCommander');
   const player=store.players.get(guest.profile.id)!;
   Object.assign(player,{name:'Командир',rating:1174,games:16,wins:4});
@@ -144,7 +147,20 @@ test('nickname required, editable between games on the same account, locked in q
   try{
     await next('hello');
     send({type:'auth',token:guest.token,rulesVersion:RULES_VERSION});
-    const legacy=await next('authenticated');assert.equal(legacy.renameRequired,true);assert.notEqual(legacy.name,player.name);await next('queue');
+    const legacy=await next('authenticated');
+    assert.equal(legacy.renameRequired,!requireTerms);
+    assert.notEqual(legacy.name,player.name);
+    assert.equal((await next('safety')).terms,0);
+    await next('queue');
+    if(requireTerms){
+      send({type:'set_name',name:'Ранний'});
+      assert.equal((await next('error')).code,'TERMS_REQUIRED');
+      assert.equal(player.name,'Командир');
+      assert.equal((await store.profile(player.id))?.renameRequired,true);
+      send({type:'terms_accept',version:1});
+      assert.equal((await next('safety')).terms,1);
+      assert.deepEqual(await next('profile'),{...legacy,renameRequired:true});
+    }
     send({type:'join'});assert.equal((await next('error')).code,'NAME_REQUIRED');
     send({type:'career_sync',base:0,data:{xp:17,active_legend_goal:[5,1]}});
     const synced=await next('career');assert.equal(synced.data.xp,17);assert.deepEqual(synced.data.active_legend_goal,[5,1]);
